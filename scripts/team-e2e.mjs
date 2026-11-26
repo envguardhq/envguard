@@ -2,6 +2,8 @@
 /**
  * pnpm team:e2e – the team web end to end against real PostgreSQL (docker compose) and the system Chrome.
  * Uses its own database envguard_e2e (re-created every run), so the local database from pnpm local:* is never touched.
+ * E2E_DOCKER=1 (pnpm team:e2e:docker): the server runs from the envguard-server:local image instead of the host build,
+ * hardened like compose.yaml (read-only root, no capabilities, /data and /tmp as tmpfs).
  * Flow: seed → first login (new password + TOTP from the QR page) → overview → release diff → tokens (2FA confirm)
  * → users → audit → system → EN. Screenshots go to tmp/shots/team-*.png. Exit 1 on any failure.
  */
@@ -38,7 +40,11 @@ await admin.query('create database envguard_e2e');
 await admin.end();
 spawnSync(process.execPath, [join(repo, 'scripts/local.mjs'), 'up-playground'], { cwd: repo, stdio: 'ignore' });
 const playground = join(repo, 'tmp/local/shop-backend');
-const seed = spawnSync(process.execPath, [server, 'seed-demo', '--manifest', join(playground, 'history/env.manifest-1.2.0.json'), '--manifest', join(playground, 'env.manifest.json')], { env, encoding: 'utf8' });
+const DOCKER = process.env.E2E_DOCKER === '1';
+const dockerArgs = ['--rm', '--network', 'envguard-local_default', '-e', 'DATABASE_URL=postgres://envguard:envguard-local-only@postgres:5432/envguard_e2e', '--read-only', '--tmpfs', '/tmp', '--tmpfs', '/data:uid=1000,gid=1000,mode=700', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges'];
+const seed = DOCKER
+  ? spawnSync('docker', ['run', ...dockerArgs, '-v', `${playground}:/seed:ro`, 'envguard-server:local', 'seed-demo', '--manifest', '/seed/history/env.manifest-1.2.0.json', '--manifest', '/seed/env.manifest.json'], { encoding: 'utf8' })
+  : spawnSync(process.execPath, [server, 'seed-demo', '--manifest', join(playground, 'history/env.manifest-1.2.0.json'), '--manifest', join(playground, 'env.manifest.json')], { env, encoding: 'utf8' });
 if (seed.status !== 0) throw new Error(`seed-demo failed: ${seed.stderr}`);
 const creds = {
   email: /admin +(\S+)/.exec(seed.stdout)?.[1],
@@ -49,7 +55,10 @@ const creds = {
 step('database envguard_e2e seeded');
 
 // --- server ------------------------------------------------------------------------------------------------------
-const srv = spawn(process.execPath, [server, 'serve', '--port', String(PORT)], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+const srv = DOCKER
+  ? spawn('docker', ['run', ...dockerArgs, '--name', 'envguard-e2e', '-e', `ENVGUARD_PUBLIC_URL=${URL0}`, '-p', `127.0.0.1:${PORT}:8080`, 'envguard-server:local', 'serve'], { stdio: ['ignore', 'pipe', 'pipe'] })
+  : spawn(process.execPath, [server, 'serve', '--port', String(PORT)], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+if (DOCKER) step('server runs from the envguard-server:local image (read-only, no capabilities)');
 let serverErr = '';
 srv.stderr.on('data', (b) => (serverErr += b));
 await new Promise((resolve, reject) => {
@@ -272,5 +281,6 @@ try {
 } finally {
   await browser.close();
   srv.kill('SIGINT');
+  if (DOCKER) spawnSync('docker', ['rm', '-f', 'envguard-e2e'], { stdio: 'ignore' });
 }
 process.exit(failed ? 1 : 0);

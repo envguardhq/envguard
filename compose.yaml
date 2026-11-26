@@ -1,5 +1,8 @@
-# Local development and trying EnvGuard out (docs/LOCAL.md) – not a production setup.
-# PostgreSQL listens on 127.0.0.1 only; the password is for this throwaway local database.
+# Local EnvGuard (docs/LOCAL.md) – not a production setup.
+#   docker compose up -d --wait                     PostgreSQL only (for pnpm local:serve on the host)
+#   docker compose --profile app up -d --build      PostgreSQL + envguard-server with the web on http://localhost:8080
+# Everything listens on 127.0.0.1 only; the database password is for this throwaway local database.
+# The vault root key lives in the `envguard-data` volume – separate from `pgdata`, so a database backup never contains it.
 name: envguard-local
 services:
   postgres:
@@ -17,5 +20,30 @@ services:
       interval: 1s
       timeout: 3s
       retries: 30
+
+  server:
+    profiles: [app]
+    build: .
+    image: envguard-server:local
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://envguard:envguard-local-only@postgres:5432/envguard
+      # passkeys are bound to the host name the browser uses
+      ENVGUARD_PUBLIC_URL: http://localhost:8080
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - envguard-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
 volumes:
   pgdata: {}
+  envguard-data: {}

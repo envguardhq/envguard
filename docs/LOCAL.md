@@ -17,7 +17,21 @@ pnpm local:serve   # server + web na http://localhost:8080 (Ctrl-C ukončí)
 
 Dáta: databáza v Docker volume `envguard-local_pgdata`, koreňový kľúč vaultu a súbory Sendu v `tmp/local/data/` (mimo databázy, ako v produkcii). Ukážkový projekt pre CLI je v `tmp/local/shop-backend/`.
 
-Začať odznova (zmaže lokálnu databázu, kľúč vaultu aj `tmp/local`): `pnpm local:reset`, potom znova `local:up` a `local:seed`.
+Začať odznova (zmaže lokálnu databázu, kľúč vaultu – aj zväzok kontajnera – a `tmp/local`): `pnpm local:reset`, potom znova `local:up` a `local:seed` (alebo `docker:up` a `docker:seed`).
+
+## Alternatíva: všetko v Dockeri
+Server s webom beží aj ako kontajner (`envguard-server:local`, ~113 MB: Alpine + Node 24 + jeden zbalený súbor servera).
+```bash
+pnpm docker:up     # postaví obraz a spustí PostgreSQL + server na http://localhost:8080
+pnpm docker:seed   # raz: demo dáta cez kontajner (heslo a tokeny len raz)
+docker compose --profile app logs -f server
+docker compose --profile app down        # zastaví; dáta ostanú
+```
+- Server v kontajneri má súborový systém len na čítanie, žiadne capabilities a beží ako používateľ `node` (uid 1000).
+- Koreňový kľúč vaultu a súbory Sendu sú vo zväzku `envguard-data`, oddelene od databázy (`pgdata`). Záloha databázy tak kľúč neobsahuje.
+- Server na hoste (`pnpm local:serve`) aj v kontajneri používajú tú istú databázu, ale **iný priečinok s kľúčom vaultu** – vault zapnutý v jednom bude v druhom zamknutý. Používaj jeden spôsob, prípadne `pnpm local:reset` a začni odznova.
+- Obnova vaultu v kontajneri: `echo 'EGRK1-…' | docker compose --profile app run --rm -T server recover`.
+- `pnpm team:e2e:docker` a `pnpm send:e2e:docker` prejdú celé overenie proti obrazu.
 
 ## Čo si vyskúšať vo webe (http://localhost:8080)
 1. **Prihlásenie** `admin@envguard.local` + heslo zo seedu → nové heslo → naskenuj QR kód → kód z aplikácie.

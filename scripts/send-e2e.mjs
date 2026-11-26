@@ -42,14 +42,20 @@ await admin.connect();
 await admin.query('drop database if exists envguard_send_e2e with (force)');
 await admin.query('create database envguard_send_e2e');
 await admin.end();
-const seed = spawnSync(process.execPath, [server, 'seed-demo'], { env, encoding: 'utf8' });
+const DOCKER = process.env.E2E_DOCKER === '1';
+const dockerArgs = ['--rm', '--network', 'envguard-local_default', '-e', `DATABASE_URL=postgres://envguard:envguard-local-only@postgres:5432/envguard_send_e2e`, '-v', `${dataDir}:/data`, '--read-only', '--tmpfs', '/tmp', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges'];
+const seed = DOCKER
+  ? spawnSync('docker', ['run', ...dockerArgs, 'envguard-server:local', 'seed-demo'], { encoding: 'utf8' })
+  : spawnSync(process.execPath, [server, 'seed-demo'], { env, encoding: 'utf8' });
 if (seed.status !== 0) throw new Error(`seed-demo failed: ${seed.stderr}`);
 const creds = { email: /admin +(\S+)/.exec(seed.stdout)?.[1], password: /password +(\S+)/.exec(seed.stdout)?.[1] };
 step('database envguard_send_e2e seeded');
 
 // --- server ------------------------------------------------------------------------------------------------------
 // dual-stack (::) so the rate-limit check below can come from two client addresses (127.0.0.1 and ::1)
-const srv = spawn(process.execPath, [server, 'serve', '--port', String(PORT), '--host', '::'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+const srv = DOCKER
+  ? spawn('docker', ['run', ...dockerArgs, '--name', 'envguard-send-e2e', '-p', `127.0.0.1:${PORT}:8080`, 'envguard-server:local', 'serve'], { stdio: ['ignore', 'pipe', 'pipe'] })
+  : spawn(process.execPath, [server, 'serve', '--port', String(PORT), '--host', '::'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
 let serverErr = '';
 srv.stderr.on('data', (b) => (serverErr += b));
 await new Promise((resolve, reject) => {
@@ -225,13 +231,17 @@ try {
   await shot(page, 'audit');
   step('audit log lists send.create and send.open');
 
-  // rate limit per client address on the public endpoints (real server, real sockets)
-  const meta = (host) => fetch(`http://${host}:${PORT}/api/v1/s/${id}/meta`).then((r) => r.status);
-  let limited = false;
-  for (let i = 0; i < 31 && !limited; i++) limited = (await meta('127.0.0.1')) === 429;
-  if (!limited) throw new Error('no 429 after 31 requests from 127.0.0.1');
-  if ((await meta('[::1]')) !== 200) throw new Error('::1 was limited together with 127.0.0.1 (one global bucket?)');
-  step('public endpoints: 429 for 127.0.0.1 after 30 requests/min while ::1 still gets 200');
+  if (!DOCKER) {
+    // rate limit per client address on the public endpoints (real server, real sockets)
+    const meta = (host) => fetch(`http://${host}:${PORT}/api/v1/s/${id}/meta`).then((r) => r.status);
+    let limited = false;
+    for (let i = 0; i < 31 && !limited; i++) limited = (await meta('127.0.0.1')) === 429;
+    if (!limited) throw new Error('no 429 after 31 requests from 127.0.0.1');
+    if ((await meta('[::1]')) !== 200) throw new Error('::1 was limited together with 127.0.0.1 (one global bucket?)');
+    step('public endpoints: 429 for 127.0.0.1 after 30 requests/min while ::1 still gets 200');
+  } else {
+    step('public endpoints rate limit: skipped in Docker mode (behind port forwarding every client has the same address)');
+  }
 
   // leaks
   for (const r of requests) {
@@ -255,6 +265,7 @@ try {
 } finally {
   await browser.close();
   srv.kill('SIGINT');
+  if (DOCKER) spawnSync('docker', ['rm', '-f', 'envguard-send-e2e'], { stdio: 'ignore' });
   rmSync(dataDir, { recursive: true, force: true });
 }
 process.exit(failed ? 1 : 0);

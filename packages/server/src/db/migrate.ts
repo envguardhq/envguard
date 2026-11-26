@@ -21,7 +21,8 @@ export interface MigrationFile {
   statements: string[];
 }
 
-export const MIGRATIONS_DIR = fileURLToPath(new URL('../../migrations/', import.meta.url));
+/** Next to the sources in the repo; in the Docker image (one bundled file) ENVGUARD_MIGRATIONS_DIR points to them. */
+export const MIGRATIONS_DIR = process.env.ENVGUARD_MIGRATIONS_DIR ?? fileURLToPath(new URL('../../migrations/', import.meta.url));
 const LOCK_KEY = 7_315_420_101; // arbitrary constant shared by all envguard-server instances
 
 export class MigrationError extends Error {}

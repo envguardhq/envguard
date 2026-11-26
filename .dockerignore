@@ -1,0 +1,15 @@
+# only what the Dockerfile copies: manifests, lockfile, tsconfig and packages/* sources
+**/node_modules
+**/dist
+packages/server/bundle
+.git
+.claude
+tmp
+data
+docs
+examples
+scripts
+WORKLOG.md
+**/*.log
+**/.env
+**/.env.*

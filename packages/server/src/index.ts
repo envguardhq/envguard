@@ -30,7 +30,7 @@ const io: ServerIo = {
   },
   listen: (app, port, host, onReady) =>
     new Promise((resolve) => {
-      const server = serve({ fetch: app.fetch, port, hostname: host }, (info) => onReady(`http://${host === '127.0.0.1' ? 'localhost' : host}:${info.port}`));
+      const server = serve({ fetch: app.fetch, port, hostname: host }, (info) => onReady(`http://${host === '127.0.0.1' || host === '0.0.0.0' ? 'localhost' : host}:${info.port}`));
       const stop = () => server.close(() => resolve());
       process.once('SIGINT', stop);
       process.once('SIGTERM', stop);

@@ -4,7 +4,8 @@
  *   node scripts/local.mjs up      PostgreSQL (docker compose) + build + migrations
  *   node scripts/local.mjs seed    demo data on an empty database: admin, shop-backend, manifests 1.2.0 + 1.30.0, tokens
  *   node scripts/local.mjs serve   envguard-server with the web on http://localhost:8080
- *   node scripts/local.mjs reset   delete the local database volume (all local data)
+ *   node scripts/local.mjs reset   delete the local database and vault volumes (all local data)
+ *   node scripts/local.mjs docker-seed   demo data through the envguard-server image (pnpm docker:up first)
  * A CLI playground is prepared in tmp/local/shop-backend (file profiles only).
  */
 import { spawnSync } from 'node:child_process';
@@ -53,11 +54,14 @@ if (cmd === 'up') {
   run(process.execPath, [server, 'seed-demo', '--manifest', join(playground, 'history/env.manifest-1.2.0.json'), '--manifest', join(playground, 'env.manifest.json')]);
 } else if (cmd === 'serve') {
   run(process.execPath, [server, 'serve', '--port', process.env.PORT ?? '8080']);
+} else if (cmd === 'docker-seed') {
+  playgroundSetup();
+  run('docker', ['compose', '--profile', 'app', 'run', '--rm', '-v', `${playground}:/seed:ro`, 'server', 'seed-demo', '--manifest', '/seed/history/env.manifest-1.2.0.json', '--manifest', '/seed/env.manifest.json']);
 } else if (cmd === 'reset') {
-  run('docker', ['compose', 'down', '-v']);
+  run('docker', ['compose', '--profile', 'app', 'down', '-v']);
   rmSync(local, { recursive: true, force: true });
   console.log('Local database, vault root key and tmp/local removed.');
 } else {
-  console.error('Usage: node scripts/local.mjs up | seed | serve | reset');
+  console.error('Usage: node scripts/local.mjs up | seed | serve | docker-seed | reset');
   process.exit(2);
 }
