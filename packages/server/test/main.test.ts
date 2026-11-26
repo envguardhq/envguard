@@ -92,6 +92,61 @@ describe('envguard-server', () => {
     expect(h.listened).toEqual([{ port: 8080, host: '0.0.0.0' }]);
   });
 
+  it('create-admin prints a temporary password once on stdout; a second admin with that e-mail is refused', async () => {
+    const h = await harness();
+    await h.run('migrate');
+    expect(await h.run('create-admin', '--email', 'Boss@Example.com', '--name', 'Boss')).toBe(0);
+    const password = h.out.join('').trim();
+    expect(password).toMatch(/^[A-Za-z0-9_-]{20}$/);
+    expect(h.err.join('')).toMatch(/Admin boss@example\.com created/);
+    expect(h.err.join('')).not.toContain(password);
+    const [u] = (await h.pg.query<{ role: string; must_change_password: boolean; password_hash: string }>('select role, must_change_password, password_hash from users')).rows;
+    expect(u).toMatchObject({ role: 'admin', must_change_password: true });
+    expect(u?.password_hash).toMatch(/^\$argon2id\$/);
+    expect(JSON.stringify((await h.pg.query('select * from audit_events')).rows)).not.toContain(password);
+    expect(await h.run('create-admin', '--email', 'boss@example.com')).toBe(2);
+    expect(await h.run('create-admin', '--email', 'not-an-email')).toBe(2);
+  });
+
+  it('recover: the right key unlocks, a wrong key or a different existing key file is refused, the key comes only from stdin', async () => {
+    const h = await harness();
+    await h.run('migrate');
+    await h.run('create-admin', '--email', 'a@example.com');
+    const { Vault } = await import('../src/vault/vault.js');
+    const { FileKeyProvider } = await import('../src/vault/keys.js');
+    const { uuidv7 } = await import('../src/ids.js');
+    const { existsSync, unlinkSync, writeFileSync } = await import('node:fs');
+    const keyFile = join(h.io.env.ENVGUARD_DATA_DIR as string, 'root.key');
+    const [org] = (await h.pg.query<{ id: string }>('select id from organizations')).rows;
+    const v = new Vault(h.db, new FileKeyProvider(keyFile), () => h.now);
+    const userId = uuidv7();
+    const s = await v.startSetup(org?.id as string, userId);
+    const groups = (s.bundle as string).split('-').slice(1);
+    await v.confirmSetup(org?.id as string, userId, s.setupId, Object.fromEntries((s.ask as number[]).map((i) => [String(i), groups[i - 1] as string])));
+    unlinkSync(keyFile); // the "new server" has no key file
+
+    h.setStdin('');
+    expect(await h.run('recover')).toBe(2);
+    expect(h.err.join('')).toMatch(/Pipe the recovery key/);
+    h.setStdin('EGRK1-' + groups.slice().reverse().join('-'));
+    expect(await h.run('recover')).toBe(2); // checksum or check value does not match
+    expect(existsSync(keyFile)).toBe(false);
+    h.setStdin(`  ${s.bundle as string}\n`);
+    expect(await h.run('recover')).toBe(0);
+    expect(h.out.join('')).toMatch(/Root key verified and written/);
+    expect(existsSync(keyFile)).toBe(true);
+    expect(await h.run('recover')).toBe(0);
+    expect(h.out.join('')).toMatch(/already matches/);
+    writeFileSync(keyFile + '.x', '');
+    unlinkSync(keyFile);
+    writeFileSync(keyFile, `${Buffer.alloc(32, 5).toString('base64')}\n`);
+    expect(await h.run('recover')).toBe(2);
+    expect(h.err.join('')).toMatch(/never overwritten/);
+    expect(h.out.join('') + h.err.join('')).not.toContain(s.bundle as string);
+    const audit = (await h.pg.query<{ action: string }>(`select action from audit_events where action = 'vault.recover'`)).rows;
+    expect(audit).toHaveLength(2);
+  });
+
   it('usage errors exit 2', async () => {
     const h = await harness();
     await h.run('migrate');
