@@ -19,3 +19,4 @@ export { applyMigrations } from './diff/apply.js';
 export type { AppliedMigration, ApplyOptions } from './diff/apply.js';
 export { planSync, applySync } from './diff/plan.js';
 export type { SyncPlan, PlanItem, AskItem, SyncMeta } from './diff/plan.js';
+export { generateSecret } from './secrets/generate.js';
