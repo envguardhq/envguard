@@ -48,3 +48,45 @@ describe('dotenv CST parser', () => {
     expect(getValue(parse('A=1\nA=2\n'), 'A')).toBe('2');
   });
 });
+
+const entry = (text: string, key: string) =>
+  parse(text).nodes.find((n) => n.type === 'entry' && n.key === key);
+
+describe('quotes and escapes', () => {
+  it('decodes \\n, \\t, \\" and \\\\ inside double quotes', () => {
+    expect(getValue(parse('K="a\\nb"\n'), 'K')).toBe('a\nb');
+    expect(getValue(parse('K="tab\\there"\n'), 'K')).toBe('tab\there');
+    expect(getValue(parse('K="say \\"hi\\""\n'), 'K')).toBe('say "hi"');
+    expect(getValue(parse('K="back\\\\slash"\n'), 'K')).toBe('back\\slash');
+  });
+
+  it('keeps unknown escapes literally', () => {
+    expect(getValue(parse('K="a\\qb"\n'), 'K')).toBe('a\\qb');
+  });
+
+  it('keeps single-quoted values literal', () => {
+    expect(getValue(parse("K='a\\nb \"x\"'\n"), 'K')).toBe('a\\nb "x"');
+  });
+
+  it('does not treat # inside quotes as a comment', () => {
+    expect(entry('K="a # b"\n', 'K')).toMatchObject({ value: 'a # b', quote: 'double' });
+    expect(entry('K="a # b"\n', 'K')).not.toHaveProperty('inlineComment');
+    expect(entry("K='a # b'\n", 'K')).toMatchObject({ value: 'a # b', quote: 'single' });
+  });
+
+  it('allows a comment after the closing quote', () => {
+    expect(entry('K="v" # note\n', 'K')).toMatchObject({ value: 'v', inlineComment: 'note' });
+  });
+
+  it('marks text after the closing quote as invalid', () => {
+    expect(parse('K="v" junk\n').nodes[0]).toMatchObject({ type: 'invalid', line: 1 });
+  });
+
+  it('handles an escaped quote right before the closing quote', () => {
+    expect(getValue(parse('K="end\\""\n'), 'K')).toBe('end"');
+  });
+
+  it.each(['K="a\\nb"\n', 'K="say \\"hi\\"" # c\n', "K='x'\n", 'K="end\\\\"\n'])('round-trips %j', (text) => {
+    expect(serialize(parse(text))).toBe(text);
+  });
+});

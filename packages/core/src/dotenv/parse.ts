@@ -46,21 +46,44 @@ function stripEol(raw: string): string {
   return raw.replace(/\r?\n$/, '');
 }
 
-function parseValue(rest: string): { value: string; quote: Quote; inlineComment?: string } | null {
-  const trimmed = rest.trimEnd();
-  const first = trimmed[0];
-  if (first === '"' || first === "'") {
-    const end = trimmed.indexOf(first, 1);
-    if (end === -1) return null; // multi-line or broken quote → TODO in roadmap
-    const after = trimmed.slice(end + 1).trim();
-    if (after !== '' && !after.startsWith('#')) return null;
-    const result: { value: string; quote: Quote; inlineComment?: string } = {
-      value: trimmed.slice(1, end),
-      quote: first === '"' ? 'double' : 'single',
-    };
-    if (after.startsWith('#')) result.inlineComment = after.slice(1).trim();
-    return result;
+type ParsedValue = { value: string; quote: Quote; inlineComment?: string };
+
+const ESCAPES: Record<string, string> = { n: '\n', r: '\r', t: '\t', '"': '"', '\\': '\\' };
+
+/** Finds the closing double quote, honouring backslash escapes. Returns its index or -1. */
+function findClosingDouble(text: string, from: number): number {
+  for (let i = from; i < text.length; i++) {
+    if (text[i] === '\\') i++;
+    else if (text[i] === '"') return i;
   }
+  return -1;
+}
+
+function decodeDouble(inner: string): string {
+  return inner.replace(/\\(.)/gs, (all, ch: string) => ESCAPES[ch] ?? all);
+}
+
+/** Text after a closing quote may only be whitespace or a `# comment`. */
+function trailer(after: string, result: ParsedValue): ParsedValue | null {
+  const rest = after.trim();
+  if (rest === '') return result;
+  if (!rest.startsWith('#')) return null;
+  return { ...result, inlineComment: rest.slice(1).trim() };
+}
+
+function parseValue(rest: string): ParsedValue | null {
+  const first = rest[0];
+  if (first === '"') {
+    const end = findClosingDouble(rest, 1);
+    if (end === -1) return null;
+    return trailer(rest.slice(end + 1), { value: decodeDouble(rest.slice(1, end)), quote: 'double' });
+  }
+  if (first === "'") {
+    const end = rest.indexOf("'", 1);
+    if (end === -1) return null;
+    return trailer(rest.slice(end + 1), { value: rest.slice(1, end), quote: 'single' });
+  }
+  const trimmed = rest.trimEnd();
   const hash = trimmed.search(/\s#/);
   if (hash === -1) return { value: trimmed.trim(), quote: 'none' };
   return {
