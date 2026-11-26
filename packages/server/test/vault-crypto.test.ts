@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { aad, bundleGroups, decodeBundle, encodeBundle, keyCheck, newKey, open, ready, seal } from '../src/vault/crypto.js';
+import { aad, bundleGroups, decodeBundle, encodeBundle, keyCheck, keyFromRecoveryText, newKey, open, ready, seal, splitKey } from '../src/vault/crypto.js';
 
 beforeAll(async () => {
   await ready;
@@ -26,7 +26,7 @@ describe('vault crypto', () => {
     expect(decodeBundle(b)).toEqual(k);
     expect(decodeBundle(` ${b.toLowerCase().replace(/-/g, ' ')} `)).toEqual(k);
     const typo = b.slice(0, 10) + (b[10] === 'A' ? 'B' : 'A') + b.slice(11);
-    expect(() => decodeBundle(typo)).toThrow(/checksum|characters/);
+    expect(() => decodeBundle(typo)).toThrow(/checksum|characters/i);
     expect(() => decodeBundle('hello')).toThrow(/EGRK1/);
   });
 
@@ -35,5 +35,18 @@ describe('vault crypto', () => {
     expect(keyCheck(k)).toBe(keyCheck(Uint8Array.from(k)));
     expect(keyCheck(k)).not.toBe(keyCheck(newKey()));
     expect(keyCheck(k)).not.toContain(Buffer.from(k).toString('hex').slice(0, 16));
+  });
+
+  it('Shamir: any 3 of 5 shares rebuild the key; 2 are refused; a typo in a share is caught; a bundle still works', async () => {
+    const k = newKey();
+    const shares = await splitKey(k);
+    expect(shares).toHaveLength(5);
+    for (const sh of shares) expect(sh).toMatch(/^EGRS1(-[A-Z2-7]{1,5})+$/);
+    expect(await keyFromRecoveryText([shares[4], shares[0], shares[2]].join('\n'))).toEqual(k);
+    expect(await keyFromRecoveryText(`  ${shares[1]?.toLowerCase()}   ${shares[3]} ${shares[4]} `)).toEqual(k);
+    await expect(keyFromRecoveryText([shares[0], shares[1]].join('\n'))).rejects.toThrow(/at least 3/);
+    const bad = (shares[0] as string).slice(0, 12) + ((shares[0] as string)[12] === 'A' ? 'B' : 'A') + (shares[0] as string).slice(13);
+    await expect(keyFromRecoveryText([bad, shares[1], shares[2]].join(' '))).rejects.toThrow(/checksum|characters/i);
+    expect(await keyFromRecoveryText(encodeBundle(k))).toEqual(k);
   });
 });

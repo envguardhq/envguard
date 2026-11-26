@@ -3,6 +3,7 @@
  * for the root key check value. Nothing here is home-made crypto; base32 below is only an encoding for the bundle.
  */
 import sodium from 'libsodium-wrappers';
+import { combine, split } from 'shamir-secret-sharing';
 
 export const ready = sodium.ready;
 export const KEY_BYTES = 32;
@@ -73,26 +74,44 @@ function unbase32(text: string): Uint8Array {
   }
   return Uint8Array.from(out);
 }
-const checksum = (key: Uint8Array) => sodium.crypto_generichash(16, key, 'envguard bundle checksum').subarray(0, 2);
+const checksum = (bytes: Uint8Array, ctx: string) => sodium.crypto_generichash(16, bytes, ctx).subarray(0, 2);
 
-export function encodeBundle(key: Uint8Array): string {
-  const raw = new Uint8Array(KEY_BYTES + 2);
-  raw.set(key);
-  raw.set(checksum(key), KEY_BYTES);
-  const groups = base32(raw).match(/.{1,5}/g) ?? [];
-  return ['EGRK1', ...groups].join('-');
+/** PREFIX-XXXXX-… : base32 of the bytes + a 2-byte checksum, in groups of 5 (prefix EGRK1 = whole key, EGRS1 = a share). */
+function encodeText(prefix: string, bytes: Uint8Array): string {
+  const raw = new Uint8Array(bytes.length + 2);
+  raw.set(bytes);
+  raw.set(checksum(bytes, prefix), bytes.length);
+  return [prefix, ...(base32(raw).match(/.{1,5}/g) ?? [])].join('-');
+}
+function decodeText(prefix: string, text: string, length: number): Uint8Array {
+  const clean = text.toUpperCase().replace(/[\s-]/g, '');
+  if (!clean.startsWith(prefix)) throw new Error(`This is not an EnvGuard recovery ${prefix === 'EGRK1' ? 'key (it starts with EGRK1-)' : 'share (it starts with EGRS1-)'}`);
+  const raw = unbase32(clean.slice(prefix.length));
+  if (raw.length !== length + 2) throw new Error(`Recovery ${prefix === 'EGRK1' ? 'key' : 'share'} has the wrong length`);
+  const bytes = raw.subarray(0, length);
+  const sum = checksum(bytes, prefix);
+  if (sum[0] !== raw[length] || sum[1] !== raw[length + 1]) throw new Error('Checksum does not match – check for a typo');
+  return Uint8Array.from(bytes);
 }
 
+export const encodeBundle = (key: Uint8Array) => encodeText('EGRK1', key);
 /** Bundle text (spaces, dashes and case are forgiven) → key. A typo fails the checksum before anything else. */
-export function decodeBundle(text: string): Uint8Array {
-  const clean = text.toUpperCase().replace(/[\s-]/g, '');
-  if (!clean.startsWith('EGRK1')) throw new Error('This is not an EnvGuard recovery key (it starts with EGRK1-)');
-  const raw = unbase32(clean.slice(5));
-  if (raw.length !== KEY_BYTES + 2) throw new Error('Recovery key has the wrong length');
-  const key = raw.subarray(0, KEY_BYTES);
-  const sum = checksum(key);
-  if (sum[0] !== raw[KEY_BYTES] || sum[1] !== raw[KEY_BYTES + 1]) throw new Error('Recovery key checksum does not match – check for a typo');
-  return Uint8Array.from(key);
+export const decodeBundle = (text: string) => decodeText('EGRK1', text, KEY_BYTES);
+
+// --- option B: Shamir shares (shamir-secret-sharing, audited) – 5 shares, any 3 rebuild the key ---------------------
+export const SHARES = 5;
+export const THRESHOLD = 3;
+export async function splitKey(key: Uint8Array): Promise<string[]> {
+  return (await split(key, SHARES, THRESHOLD)).map((share) => encodeText('EGRS1', share));
+}
+
+/** A recovery text → root key: one EGRK1 bundle, or at least 3 EGRS1 shares (any order, separated by spaces/lines). */
+export async function keyFromRecoveryText(text: string): Promise<Uint8Array> {
+  const shares = text.toUpperCase().match(/EGRS1(?:[-\s]*(?!EGRS1|EGRK1)[A-Z2-7]{1,5})+/g);
+  if (!shares) return decodeBundle(text);
+  const decoded = shares.map((x) => decodeText('EGRS1', x, KEY_BYTES + 1));
+  if (decoded.length < THRESHOLD) throw new Error(`Enter at least ${THRESHOLD} of the ${SHARES} shares`);
+  return combine(decoded);
 }
 
 /** The groups of the bundle (without the EGRK1 prefix), numbered from 1 – the admin retypes some to confirm the backup. */

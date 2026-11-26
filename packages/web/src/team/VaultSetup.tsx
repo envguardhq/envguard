@@ -11,7 +11,9 @@ import { ErrorText, Field, btn, input } from './ui.js';
 
 export function VaultSetup({ s }: { s: Screen }) {
   const { t, go } = s;
-  const [setup, setSetup] = useState<{ setupId: string; bundle: string; ask: number[] } | null>(null);
+  const [method, setMethod] = useState<'bundle' | 'shamir'>('bundle');
+  const [setup, setSetup] = useState<{ setupId: string; method: 'bundle' | 'shamir'; bundle?: string; ask?: number[]; shares?: string[] } | null>(null);
+  const [sharesBack, setSharesBack] = useState('');
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [stored, setStored] = useState(false);
   const [done, setDone] = useState(false);
@@ -21,15 +23,16 @@ export function VaultSetup({ s }: { s: Screen }) {
 
   const start = () => {
     setError(null);
-    s.run(() => api.post<{ setupId: string; bundle: string; ask: number[] }>('/api/v1/vault/setup/start')).then(setSetup, (e: Error) => setError(e.message));
+    s.run(() => api.post<NonNullable<typeof setup>>('/api/v1/vault/setup/start', { method })).then(setSetup, (e: Error) => setError(e.message));
   };
   const confirm = () => {
     if (!setup) return;
     setError(null);
-    s.run(() => api.post('/api/v1/vault/setup/confirm', { setupId: setup.setupId, answers })).then(
+    s.run(() => api.post('/api/v1/vault/setup/confirm', setup.method === 'shamir' ? { setupId: setup.setupId, shares: sharesBack } : { setupId: setup.setupId, answers })).then(
       () => {
         setSetup(null); // the bundle leaves the page state as soon as it is not needed
         setAnswers({});
+        setSharesBack('');
         setDone(true);
       },
       (e: Error) => setError(e.message),
@@ -58,18 +61,27 @@ export function VaultSetup({ s }: { s: Screen }) {
       ) : (
         <>
           <div className="grid grid-cols-3 max-[1000px]:grid-cols-1 gap-4">
-            <div className={`${card} p-5 flex flex-col gap-2 border-2 !border-accent`}>
-              <div className="flex justify-between"><span className="text-2xl" aria-hidden="true">📄</span><span className="w-5 h-5 rounded-full border-[5px] border-accent" aria-hidden="true" /></div>
-              <h3 className="m-0 text-[17px]">{t('vsA')}</h3>
-              <p className="m-0 text-sm text-ink-2">{t('vsAText')}</p>
-              <Badge tone="added" className="self-start">{t('vsASimple')}</Badge>
-            </div>
-            <div className={`${card} p-5 flex flex-col gap-2 opacity-60`}>
-              <span className="text-2xl" aria-hidden="true">🧩</span>
-              <h3 className="m-0 text-[17px]">{t('vsB')}</h3>
-              <p className="m-0 text-sm text-ink-2">{t('vsBText')}</p>
-              <Badge tone="neutral" className="self-start">{t('vsSoon')}</Badge>
-            </div>
+            {([
+              ['bundle', '📄', 'vsA', 'vsAText', 'vsASimple', 'added'],
+              ['shamir', '🧩', 'vsB', 'vsBText', 'vsBSafer', 'secret'],
+            ] as const).map(([m, icon, title, text, badge, tone]) => (
+              <button
+                key={m}
+                type="button"
+                aria-pressed={method === m}
+                disabled={!!setup}
+                onClick={() => setMethod(m)}
+                className={`${card} p-5 flex flex-col gap-2 text-left cursor-pointer disabled:cursor-default ${method === m ? 'border-2 !border-accent' : ''}`}
+              >
+                <span className="flex justify-between w-full">
+                  <span className="text-2xl" aria-hidden="true">{icon}</span>
+                  <span className={`w-5 h-5 rounded-full ${method === m ? 'border-[5px] border-accent' : 'border-2 border-line'}`} aria-hidden="true" />
+                </span>
+                <span className="text-[17px] font-semibold">{t(title)}</span>
+                <span className="text-sm text-ink-2">{t(text)}</span>
+                <Badge tone={tone} className="self-start">{t(badge)}</Badge>
+              </button>
+            ))}
             <div className={`${card} p-5 flex flex-col gap-2 border-dashed opacity-60`}>
               <div className="flex justify-between"><span className="text-2xl" aria-hidden="true">☁️</span><Badge tone="renamed">Enterprise</Badge></div>
               <h3 className="m-0 text-[17px]">{t('vsC')}</h3>
@@ -90,12 +102,35 @@ export function VaultSetup({ s }: { s: Screen }) {
                 confirm();
               }}
             >
-              <h2 className="m-0 text-lg font-semibold">{t('vsSaveKey')}</h2>
+              <h2 className="m-0 text-lg font-semibold">{setup.method === 'shamir' ? t('vsSaveShares') : t('vsSaveKey')}</h2>
+              {setup.method === 'shamir' ? (
+                <>
+                  <p className="m-0 text-sm text-ink-2">{t('vsSharesText')}</p>
+                  <ol className="m-0 p-0 list-none flex flex-col gap-2">
+                    {(setup.shares ?? []).map((sh, i) => (
+                      <li key={sh} className="bg-navy rounded-[12px] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                        <span className="text-xs font-semibold text-[#A5B4FC]">{t('vsShareN', { n: i + 1 })}</span>
+                        <code className="font-mono text-[13px] text-white break-all flex-1" data-testid="recovery-share">{sh}</code>
+                        <button type="button" className="border border-navy-line bg-navy-2 text-white rounded-[10px] px-3 min-h-9 text-xs font-semibold cursor-pointer" onClick={() => navigator.clipboard?.writeText(sh)}>{t('copyValue')}</button>
+                      </li>
+                    ))}
+                  </ol>
+                  <p className="m-0 text-sm text-changed">{t('vsOnce')}</p>
+                  <label className="flex items-center gap-2.5 text-sm">
+                    <input type="checkbox" className="w-[18px] h-[18px] accent-accent" checked={stored} onChange={(e) => setStored(e.target.checked)} />
+                    {t('vsSharesStored')}
+                  </label>
+                  <Field label={t('vsSharesBack')}>
+                    <textarea className={`${input} font-mono min-h-24 py-2.5`} value={sharesBack} onChange={(e) => setSharesBack(e.target.value)} spellCheck={false} />
+                  </Field>
+                </>
+              ) : (
+                <>
               <div className="bg-navy rounded-[14px] p-5 flex flex-wrap items-center justify-between gap-3">
                 <code className="font-mono text-[17px] tracking-[0.04em] text-white break-all" data-testid="recovery-bundle">{setup.bundle}</code>
                 <div className="flex gap-2">
                   <button type="button" className="border border-navy-line bg-navy-2 text-white rounded-[10px] px-4 min-h-10 text-sm font-semibold cursor-pointer" onClick={() => print()}>{t('vsPrint')}</button>
-                  <button type="button" className="border border-navy-line bg-navy-2 text-white rounded-[10px] px-4 min-h-10 text-sm font-semibold cursor-pointer" onClick={() => navigator.clipboard?.writeText(setup.bundle).then(() => setCopied(true))}>{copied ? t('copied') : t('copyValue')}</button>
+                  <button type="button" className="border border-navy-line bg-navy-2 text-white rounded-[10px] px-4 min-h-10 text-sm font-semibold cursor-pointer" onClick={() => navigator.clipboard?.writeText(setup.bundle ?? '').then(() => setCopied(true))}>{copied ? t('copied') : t('copyValue')}</button>
                 </div>
               </div>
               <p className="m-0 text-sm text-changed">{t('vsOnce')}</p>
@@ -105,17 +140,19 @@ export function VaultSetup({ s }: { s: Screen }) {
                   {t('vsStored')}
                 </label>
                 <div className="flex gap-3">
-                  {setup.ask.map((i) => (
+                  {(setup.ask ?? []).map((i) => (
                     <Field key={i} label={t('vsGroup', { n: i })}>
                       <input className={`${input} font-mono w-28 uppercase`} maxLength={5} value={answers[String(i)] ?? ''} onChange={(e) => setAnswers((a) => ({ ...a, [String(i)]: e.target.value }))} />
                     </Field>
                   ))}
                 </div>
               </div>
+                </>
+              )}
               <ErrorText>{error}</ErrorText>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <span className="bg-changed-bg border border-[#FEDF89] rounded-[10px] px-3.5 py-2.5 text-[13px] text-changed">⚠ {t('vsWarn')}</span>
-                <button type="submit" className={btn.primary} disabled={!stored || setup.ask.some((i) => (answers[String(i)] ?? '').length !== 5 && (answers[String(i)] ?? '').length < 1)}>{t('vsConfirm')}</button>
+                <button type="submit" className={btn.primary} disabled={!stored}>{t('vsConfirm')}</button>
               </div>
             </form>
           )}

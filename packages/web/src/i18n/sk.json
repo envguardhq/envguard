@@ -421,7 +421,7 @@
   "vsASimple": "Jednoduché · pre malé tímy",
   "vsAText": "Kľúč sa zobrazí raz ako text. Uložíš ho do trezoru alebo správcu hesiel a vytlačíš.",
   "vsB": "B · Rozdelenie na časti",
-  "vsBText": "Kľúč sa rozdelí medzi viacerých ľudí (napr. 3 z 5).",
+  "vsBText": "Kľúč sa rozdelí na 5 častí pre 5 ľudí; na obnovu stačia ľubovoľné 3.",
   "vsC": "C · Cloud KMS",
   "vsCText": "Kľúč obalí AWS alebo Azure KMS.",
   "vsConfirm": "Overiť a zapnúť vault",
@@ -442,5 +442,11 @@
   "vsStep4": "Vault zapnutý",
   "vsStored": "Kľúč mám uložený na bezpečnom mieste mimo tohto servera",
   "vsTitle": "Zapnutie vaultu",
-  "vsWarn": "Vault sa zapne až po potvrdení zálohy. Kľúč nikdy neukladaj spolu so zálohou databázy."
+  "vsWarn": "Vault sa zapne až po potvrdení zálohy. Kľúč nikdy neukladaj spolu so zálohou databázy.",
+  "vsBSafer": "Bezpečnejšie · pre väčšie tímy",
+  "vsSaveShares": "Rozdaj 5 častí kľúča",
+  "vsSharesText": "Každú časť daj inému človeku (každý si ju uloží do svojho správcu hesiel). Na obnovu stačia ľubovoľné 3 – nikto sám nemá celý kľúč.",
+  "vsShareN": "Časť {n} z 5",
+  "vsSharesStored": "Všetkých 5 častí je rozdaných a uložených mimo tohto servera",
+  "vsSharesBack": "Na overenie vlož ľubovoľné 3 časti (každú na nový riadok)"
 }

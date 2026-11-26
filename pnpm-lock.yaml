@@ -248,6 +248,9 @@ importers:
       qrcode:
         specifier: ^1.5.4
         version: 1.5.4
+      shamir-secret-sharing:
+        specifier: ^0.0.4
+        version: 0.0.4
     devDependencies:
       '@electric-sql/pglite':
         specifier: ^0.6.0
@@ -1752,6 +1755,9 @@ packages:
   set-blocking@2.0.0:
     resolution: {integrity: sha512-KiKBS8AnWGEyLzofFfmvKwpdPzqiy16LvQfK3yv/fVH7Bj13/wl3JSR1J+rfgRE9q7xUJK4qvgS8raSOeLUehw==}
 
+  shamir-secret-sharing@0.0.4:
+    resolution: {integrity: sha512-ui8u/cIg2j16b9on/LH3V/glL6wHdwiTo/Iajzqx0STniBvuOzl6VYUxhrow3waF0dggovJfYiBZSWfTAN4XLQ==}
+
   sisteransi@2.0.0:
     resolution: {integrity: sha512-2WCqLdt12eN6ehLI50S2/ZxoowXU3DD1KVPRyVP0WEsFahrGZZmCdq1K59qjJljMRIDTwx1D9YaRK+hDneBUMg==}
     engines: {node: '>=20'}
@@ -2910,6 +2916,8 @@ snapshots:
   scheduler@0.28.0: {}
 
   set-blocking@2.0.0: {}
+
+  shamir-secret-sharing@0.0.4: {}
 
   sisteransi@2.0.0: {}
 

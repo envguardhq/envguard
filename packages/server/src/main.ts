@@ -190,7 +190,7 @@ export async function main(argv: string[], io: ServerIo): Promise<number> {
       // the recovery key is read from stdin (never an argument: it would stay in the shell history)
       parse({});
       const bundle = (await io.stdin()).trim();
-      if (!bundle) throw new UsageError('Pipe the recovery key (EGRK1-…) into envguard-server recover, e.g. from your password manager');
+      if (!bundle) throw new UsageError('Pipe the recovery key (EGRK1-…) or at least 3 shares (EGRS1-…, one per line) into envguard-server recover');
       const conn = await io.connect(url);
       try {
         const organizationId = await defaultOrganization(conn.db);

@@ -43,7 +43,9 @@ export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
   app.post('/api/v1/vault/setup/start', async (c) => {
     const u = ctx.user(c, 'system:manage');
     ctx.requireReauth(c);
-    return c.json(await vault.startSetup(u.organizationId, u.id));
+    const b = (await c.req.json().catch(() => ({}))) as { method?: string };
+    if (b.method !== undefined && b.method !== 'bundle' && b.method !== 'shamir') throw fail(400, 'method must be bundle (A) or shamir (B)');
+    return c.json(await vault.startSetup(u.organizationId, u.id, (b.method as 'bundle' | 'shamir' | undefined) ?? 'bundle'));
   });
 
   app.post('/api/v1/vault/setup/confirm', async (c) => {
@@ -51,7 +53,7 @@ export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
     ctx.requireReauth(c);
     const b = await body(c);
     const answers = b.answers && typeof b.answers === 'object' ? (b.answers as Record<string, string>) : {};
-    await vault.confirmSetup(u.organizationId, u.id, str(b.setupId, 'setupId'), answers);
+    await vault.confirmSetup(u.organizationId, u.id, str(b.setupId, 'setupId'), answers, typeof b.shares === 'string' ? b.shares : undefined);
     await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'vault.setup' });
     return c.json({ state: 'ready' });
   });

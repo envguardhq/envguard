@@ -410,7 +410,7 @@
   "vsASimple": "Simple · for small teams",
   "vsAText": "The key is shown once as text. Store it in a safe or a password manager and print it.",
   "vsB": "B · Split into shares",
-  "vsBText": "The key is split between several people (e.g. 3 of 5).",
+  "vsBText": "The key is split into 5 shares for 5 people; any 3 rebuild it.",
   "vsC": "C · Cloud KMS",
   "vsCText": "AWS or Azure KMS wraps the key.",
   "vsConfirm": "Verify and enable the vault",
@@ -431,5 +431,11 @@
   "vsStep4": "Vault enabled",
   "vsStored": "I stored the key in a safe place outside this server",
   "vsTitle": "Enable the vault",
-  "vsWarn": "The vault switches on only after the backup is confirmed. Never store the key together with the database backup."
+  "vsWarn": "The vault switches on only after the backup is confirmed. Never store the key together with the database backup.",
+  "vsBSafer": "Safer · for larger teams",
+  "vsSaveShares": "Hand out the 5 key shares",
+  "vsSharesText": "Give each share to a different person (each stores it in their password manager). Any 3 rebuild the key – nobody holds the whole key alone.",
+  "vsShareN": "Share {n} of 5",
+  "vsSharesStored": "All 5 shares are handed out and stored outside this server",
+  "vsSharesBack": "To verify, paste any 3 shares (one per line)"
 }

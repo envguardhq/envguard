@@ -8,7 +8,7 @@ import { and, desc, eq, max } from 'drizzle-orm';
 import { createFingerprinter } from '@envguard/core';
 import type { Db } from '../db/client.js';
 import { projects, vaultConfig, vaultKeys, vaultValues } from '../db/schema.js';
-import { aad, bundleGroups, decodeBundle, encodeBundle, keyCheck, newKey, open, ready, seal, wipe } from './crypto.js';
+import { aad, bundleGroups, encodeBundle, keyCheck, keyFromRecoveryText, newKey, open, ready, seal, splitKey, THRESHOLD, wipe } from './crypto.js';
 import type { KeyProvider } from './keys.js';
 
 export class VaultError extends Error {
@@ -30,7 +30,9 @@ interface Pending {
   organizationId: string;
   userId: string;
   key: Uint8Array;
+  method: 'bundle' | 'shamir';
   bundle: string;
+  shares: string[];
   ask: number[];
   expires: number;
   attempts: number;
@@ -77,8 +79,8 @@ export class Vault {
     return this.root;
   }
 
-  // --- setup (option A: recovery bundle) ---------------------------------------------------------------------------
-  async startSetup(organizationId: string, userId: string) {
+  // --- setup: A = recovery bundle, B = 5 Shamir shares (any 3 rebuild the key) -------------------------------------
+  async startSetup(organizationId: string, userId: string, method: 'bundle' | 'shamir' = 'bundle') {
     await ready;
     if (await this.config(organizationId)) throw new VaultError(409, 'The vault is already set up – a root key is never replaced');
     if (this.provider.kind !== 'file' || !this.provider.create) throw new VaultError(409, `Setup needs a key file; ${this.provider.describe()} is read-only`);
@@ -92,19 +94,28 @@ export class Vault {
     while (b === a) b = randomInt(1, groups + 1);
     const setupId = randomBytes(18).toString('base64url');
     const ask = [a, b].sort((x, y) => x - y);
-    this.pending.set(setupId, { organizationId, userId, key, bundle, ask, expires: this.now().getTime() + SETUP_TTL_MS, attempts: 0 });
-    return { setupId, bundle, ask };
+    const shares = method === 'shamir' ? await splitKey(key) : [];
+    this.pending.set(setupId, { organizationId, userId, key, method, bundle, shares, ask, expires: this.now().getTime() + SETUP_TTL_MS, attempts: 0 });
+    return method === 'shamir' ? { setupId, method, shares, threshold: THRESHOLD } : { setupId, method, bundle, ask };
   }
 
-  /** The admin retypes two groups of the bundle: proof that it was written down. Only then the key is stored and used. */
-  async confirmSetup(organizationId: string, userId: string, setupId: string, answers: Record<string, string>) {
+  /**
+   * Proof that the backup exists, only then the key is stored and used:
+   * A – the admin retypes two groups of the bundle; B – three of the five shares are entered back.
+   */
+  async confirmSetup(organizationId: string, userId: string, setupId: string, answers: Record<string, string>, sharesText?: string) {
     const p = this.pending.get(setupId);
     if (!p || p.organizationId !== organizationId || p.userId !== userId || p.expires < this.now().getTime()) {
       this.pending.delete(setupId);
       throw new VaultError(410, 'This setup expired – start again (a new key will be generated)');
     }
-    const groups = bundleGroups(p.bundle);
-    const ok = p.ask.every((i) => (answers[String(i)] ?? '').toUpperCase().replace(/\s/g, '') === groups[i - 1]);
+    let ok: boolean;
+    if (p.method === 'shamir') {
+      ok = await keyFromRecoveryText(sharesText ?? '').then((k) => keyCheck(k) === keyCheck(p.key), () => false);
+    } else {
+      const groups = bundleGroups(p.bundle);
+      ok = p.ask.every((i) => (answers[String(i)] ?? '').toUpperCase().replace(/\s/g, '') === groups[i - 1]);
+    }
     if (!ok) {
       p.attempts += 1;
       if (p.attempts >= SETUP_ATTEMPTS) {
@@ -112,14 +123,14 @@ export class Vault {
         wipe(p.key);
         throw new VaultError(410, 'Too many wrong attempts – start again (a new key will be generated)');
       }
-      throw new VaultError(400, `The groups ${p.ask.join(' and ')} do not match the recovery key`);
+      throw new VaultError(400, p.method === 'shamir' ? `Enter ${THRESHOLD} of the shares exactly as shown` : `The groups ${p.ask.join(' and ')} do not match the recovery key`);
     }
     if (await this.config(organizationId)) throw new VaultError(409, 'The vault is already set up');
     const provider = this.provider;
     if (!provider.create || !provider.remove) throw new VaultError(409, 'This key provider cannot store keys');
     provider.create(p.key);
     try {
-      await this.db.insert(vaultConfig).values({ organizationId, backupMethod: 'bundle', keyCheck: keyCheck(p.key), confirmedAt: this.now(), createdByUserId: userId });
+      await this.db.insert(vaultConfig).values({ organizationId, backupMethod: p.method, keyCheck: keyCheck(p.key), confirmedAt: this.now(), createdByUserId: userId });
     } catch (e) {
       provider.remove(); // never leave a key file without its database row
       throw e;
@@ -135,7 +146,7 @@ export class Vault {
     if (!config) throw new VaultError(409, 'The vault is not set up yet');
     let key: Uint8Array;
     try {
-      key = decodeBundle(bundle);
+      key = await keyFromRecoveryText(bundle);
     } catch (e) {
       throw new VaultError(400, (e as Error).message);
     }
@@ -150,8 +161,8 @@ export class Vault {
     await ready;
     const config = await this.config(organizationId);
     if (!config) throw new VaultError(409, 'This database has no vault to recover');
-    const key = decodeBundle(bundle);
-    if (keyCheck(key) !== config.keyCheck) throw new VaultError(400, 'This recovery key does not belong to this database (check value differs)');
+    const key = await keyFromRecoveryText(bundle);
+    if (keyCheck(key) !== config.keyCheck) throw new VaultError(400, 'This recovery key does not belong to this database (check value differs – or the shares are from different setups)');
     let existing: Uint8Array | null = null;
     try {
       existing = this.provider.read();

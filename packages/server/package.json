@@ -31,6 +31,7 @@
     "libsodium-wrappers": "^0.8.4",
     "otpauth": "^9.6.0",
     "pg": "^8.23.1",
-    "qrcode": "^1.5.4"
+    "qrcode": "^1.5.4",
+    "shamir-secret-sharing": "^0.0.4"
   }
 }

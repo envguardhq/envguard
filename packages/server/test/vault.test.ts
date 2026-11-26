@@ -118,6 +118,33 @@ describe('vault gate: the root key backup comes first', () => {
   });
 });
 
+describe('vault gate: option B (Shamir, 3 of 5)', () => {
+  it('five shares shown once; two are not enough to confirm; any three confirm, test and recover', async () => {
+    const t = await world();
+    await t.reauth();
+    const s = await t.b.req('POST', '/api/v1/vault/setup/start', { method: 'shamir' });
+    expect(s.json).toMatchObject({ method: 'shamir', threshold: 3 });
+    const shares = s.json.shares as string[];
+    expect(shares).toHaveLength(5);
+    expect((await t.b.req('POST', '/api/v1/vault/setup/confirm', { setupId: s.json.setupId, shares: shares.slice(0, 2).join('\n') })).status).toBe(400);
+    expect(existsSync(t.keyFile)).toBe(false);
+    expect((await t.b.req('POST', '/api/v1/vault/setup/confirm', { setupId: s.json.setupId, shares: [shares[4], shares[1], shares[3]].join('\n') })).status).toBe(200);
+    expect((await t.b.req('GET', '/api/v1/vault')).json).toMatchObject({ state: 'ready', backupMethod: 'shamir' });
+    expect((await t.b.req('POST', '/api/v1/vault/recovery-test', { bundle: [shares[0], shares[2], shares[4]].join(' ') })).status).toBe(200);
+    unlinkSync(t.keyFile);
+    const v = new Vault(t.db, new FileKeyProvider(t.keyFile), () => t.clock.now);
+    expect((await v.state(t.org)).state).toBe('locked');
+    expect(await v.recover(t.org, [shares[0], shares[1], shares[2]].join('\n'))).toBe('written');
+    expect((await v.state(t.org)).state).toBe('ready');
+    // the shares are nowhere after setup
+    const tables = JSON.stringify([await t.db.select().from(vaultConfig), await t.db.select().from(auditEvents)]);
+    for (const sh of shares) {
+      expect(tables).not.toContain(sh);
+      expect(t.logs.join('')).not.toContain(sh);
+    }
+  });
+});
+
 describe('vault values', () => {
   it('write, versions, rollback; reveal needs a fresh 2FA confirmation and is audited', async () => {
     const t = await world();

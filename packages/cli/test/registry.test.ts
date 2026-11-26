@@ -101,8 +101,8 @@ describe('envguard ↔ vault', () => {
     const { uuidv7 } = await import('../../server/src/ids.js');
     const adminId = uuidv7();
     const s = await vault.startSetup(w.org, adminId);
-    const groups = s.bundle.split('-').slice(1);
-    await vault.confirmSetup(w.org, adminId, s.setupId, Object.fromEntries(s.ask.map((i: number) => [String(i), groups[i - 1] as string])));
+    const groups = (s.bundle as string).split('-').slice(1);
+    await vault.confirmSetup(w.org, adminId, s.setupId, Object.fromEntries((s.ask as number[]).map((i: number) => [String(i), groups[i - 1] as string])));
     await vault.enableProject(w.org, w.p.id);
     const VALUE = `sk_live_from_vault_${SENTINEL}_x`;
     await vault.write(w.org, w.p.id, 'prod', 'payments/gateway', VALUE, null);
