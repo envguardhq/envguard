@@ -1,0 +1,15 @@
+---
+description: EnvGuard project rules
+alwaysApply: true
+---
+
+Follow the instructions in `CLAUDE.md` at the repository root – it holds the binding decisions, security rules and commands for this project.
+
+Key points:
+- Code, CLI output and commits in English; talk to the developer in Slovak.
+- Schema is YAML only (`env.schema.yaml`); no Zod DSL.
+- The `.env` parser must round-trip byte for byte.
+- Never print, log or send secret values; fingerprints only via HMAC-SHA256.
+- Crypto only via libsodium. Database: PostgreSQL only.
+
+Full analysis: `docs/ANALYSIS.md`. Current tasks: `docs/ROADMAP.md`.

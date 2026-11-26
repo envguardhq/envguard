@@ -1,0 +1,4 @@
+packages:
+  - "packages/*"
+  - "ee/*"
+minimumReleaseAge: 1440

@@ -1,0 +1,50 @@
+# EnvGuard – inštrukcie pre AI asistenta
+
+EnvGuard spravuje, porovnáva a migruje `.env` konfiguráciu medzi verziami aplikácie.
+Plná analýza: `docs/ANALYSIS.md`. Úlohy: `docs/ROADMAP.md`. Návrh UI: `docs/DESIGN.md` (statické HTML obrazoviek v `docs/design/static/`, snímky v `docs/design/screenshots/` – pri práci na webe sa ich drž).
+Pred väčšou zmenou si prečítaj príslušnú sekciu analýzy. Ak sa niečo v kóde rozchádza s analýzou, upozorni na to – neprepisuj rozhodnutia potichu.
+
+## Jazyk
+- Kód, identifikátory, commity, CLI výstup, chybové hlásenia: **angličtina**.
+- Web UI: SK + EN (JSON slovníky `sk.json`, `en.json`).
+- Komunikácia s vývojárom a dokumentácia v `docs/`: slovenčina.
+
+## Stack
+- TypeScript (strict), Node.js LTS, pnpm workspaces, Vitest.
+- `packages/core` – bez I/O, beží aj v prehliadači (YAML schéma, manifest, CST parser `.env`, diff, migrácie, generátor secrets).
+- `packages/cli` – príkazy `init, export, codegen, check, sync, diff, send, login, ui`; drivery `file`, `ssh`.
+- `packages/web` (fáza 2b/3), `packages/server` (fáza 3), `ee/` – Enterprise kód (vlastná licencia).
+- Server: PostgreSQL **len** (žiadne SQLite), Drizzle ORM + drizzle-kit, Hono alebo Fastify.
+- Kryptografia **len** cez libsodium (XChaCha20-Poly1305). Žiadna vlastná kryptografia.
+
+## Záväzné rozhodnutia (detail v docs/ANALYSIS.md → Prijaté rozhodnutia)
+1. Schéma je **len** `env.schema.yaml` (YAML 1.2, knižnica `yaml`). TS typy cez `envguard codegen`. Žiadny Zod DSL.
+2. V schéme sú povinné len názov premennej a `kind`. Kľúče začínajúce `$` sú rezervované (`$schema`, `$migrations`).
+3. Manifest je nemenný pre danú verziu. Neznáme polia sa ignorujú; odmietne sa len vyššia hlavná `manifestVersion`.
+4. Parser `.env` je CST: `serialize(parse(s)) === s` bajt po bajte. Neznáme riadky sa nikdy nemenia ani nemažú.
+5. Zápis `.env`: zámok → kontrola etagu → záloha `.env.bak.<ts>` (`cp -p`) → temp súbor + `fsync` + `rename`. Ponechať posledných 5 záloh.
+6. `ssh` driver používa systémový `ssh` a na serveri len `sh`, `cat`, `mv`, `flock` (fallback zámok cez `mkdir`). Na server sa nič neinštaluje.
+7. Predvolené hodnoty: `defaults = write | skip` v `.envguardrc` (predvolene `write`, značka `# envguard:default` na riadku nad hodnotou).
+8. Exit kódy CLI: 0 OK · 1 neočakávaná chyba · 2 chybné použitie · 3 treba sync · 4 neplatné hodnoty · 5 len varovania (`--strict`) · 6 cieľ nedostupný · 7 manifest nenájdený · 8 autentifikácia.
+9. DB: UUIDv7 ID, `organization_id` v každej tabuľke (prvý stĺpec indexov), audit log rozdelený po mesiacoch, žiadne PG enumy (`text` + `CHECK`), migrácie len dopredu, expand/contract.
+10. Vault: hierarchia kľúčov (koreňový → projekt → hodnota), pri každej hodnote `key_version`. Vault sa zapne až po potvrdenej zálohe koreňového kľúča (A balík / B Shamir / C KMS v Enterprise).
+
+## Bezpečnostné pravidlá (nikdy neporušiť)
+- Hodnota secretu nikdy nejde na stdout, do `--json`, logov, auditu, chybových hlásení ani na server (okrem vaultu).
+- Odtlačky secretov len cez HMAC-SHA256 (jednorazový kľúč pre lokálny diff, trvalý kľúč projektu pre snapshoty). Nikdy holý SHA-256.
+- Tokeny: prefix `egp_` (osobný) / `egd_` (deploy), na serveri len hash.
+- Nikdy `StrictHostKeyChecking=no`.
+- Pre každú novú funkciu, ktorá pracuje so secrets, pridaj test, že hodnota sa neobjaví vo výstupe.
+
+## Príkazy
+```bash
+pnpm install
+pnpm test          # všetky testy (Vitest)
+pnpm typecheck     # tsc --noEmit vo všetkých balíkoch
+pnpm build
+```
+
+## Ako pracovať
+- Malé, testované kroky. Najprv test, potom implementácia (hlavne parser, diff, migrácie).
+- Verejné API `core` exportuj len cez `packages/core/src/index.ts`.
+- Pri zmene formátu manifestu alebo schémy aktualizuj `schema/envguard-schema-v1.json` a `docs/ANALYSIS.md`.

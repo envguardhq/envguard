@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EnvGuard env.schema.yaml v1",
+  "description": "Draft – keep in sync with docs/ANALYSIS.md and packages/core/src/schema/types.ts.",
+  "type": "object",
+  "properties": {
+    "$schema": { "type": "string" },
+    "$migrations": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["since", "rename", "to"],
+            "properties": { "since": { "type": "string" }, "rename": { "type": "string" }, "to": { "type": "string" } },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": ["since", "remove"],
+            "properties": { "since": { "type": "string" }, "remove": { "type": "string" }, "reason": { "type": "string" } },
+            "additionalProperties": false
+          }
+        ]
+      }
+    }
+  },
+  "patternProperties": {
+    "^[A-Za-z_][A-Za-z0-9_]*$": { "$ref": "#/$defs/var" }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "scalar": { "type": ["string", "number", "boolean"] },
+    "var": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": {
+        "kind": { "enum": ["secret", "select", "string", "url", "email", "number", "port", "boolean"] },
+        "required": { "type": "boolean", "default": true },
+        "default": { "$ref": "#/$defs/scalar" },
+        "options": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "pattern": { "type": "string", "format": "regex" },
+        "min": { "type": "number" },
+        "max": { "type": "number" },
+        "generate": { "type": "string", "pattern": "^((hex|base64|base64url|alnum):[0-9]+|uuid)$" },
+        "label": { "type": "string" },
+        "hint": { "type": "string" },
+        "placeholder": { "type": "string" },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": { "required": { "type": "boolean" }, "default": { "$ref": "#/$defs/scalar" } },
+            "additionalProperties": false
+          }
+        },
+        "source": { "type": "string", "pattern": "^vault:.+" },
+        "since": { "type": "string" },
+        "deprecated": { "type": "string" }
+      },
+      "additionalProperties": true
+    }
+  }
+}
