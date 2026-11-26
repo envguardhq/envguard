@@ -165,3 +165,18 @@ describe('export, spacing and empty values', () => {
     expect(parse('MY KEY=v\n').nodes[0]).toMatchObject({ type: 'invalid' });
   });
 });
+
+describe('interpolation is kept verbatim', () => {
+  it.each([
+    ['K=${BASE}/x\n', '${BASE}/x'],
+    ['K="${BASE}/x"\n', '${BASE}/x'],
+    ["K='${BASE}'\n", '${BASE}'],
+    ['K=$BASE\n', '$BASE'],
+    ['K="${A:-fallback} and $B"\n', '${A:-fallback} and $B'],
+    ['K="\\${NOT}"\n', '\\${NOT}'],
+  ])('%j → %j', (text, value) => {
+    const doc = parse('BASE=https://shop.sk\n' + text);
+    expect(getValue(doc, 'K')).toBe(value);
+    expect(getValue(doc, 'BASE')).toBe('https://shop.sk');
+  });
+});
