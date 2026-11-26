@@ -1,0 +1,173 @@
+/**
+ * envguard-server <command>
+ *   migrate [--dry-run]                       apply pending migrations (or list them)
+ *   create-project <slug> [--name N]          first steps before users exist
+ *   create-token --project <slug> --scopes a,b [--type deploy|pat] [--env E] [--name N] [--expires-days 90]
+ *   serve [--port 8080] [--host 127.0.0.1]    migrate, prepare audit partitions, serve the API
+ * Configuration: DATABASE_URL. Exit codes: 0 OK, 1 error, 2 usage.
+ */
+import { parseArgs, type ParseArgsConfig } from 'node:util';
+import { createProject, defaultOrganization, findProject } from './admin.js';
+import { createApp } from './app.js';
+import { dropAuditPartitionsBefore, ensureAuditPartitions } from './db/audit-partitions.js';
+import type { Db } from './db/client.js';
+import { MigrationError, migrate, type SqlClient } from './db/migrate.js';
+import { auditEvents, SCOPES, type Scope } from './db/schema.js';
+import { createToken, type TokenType } from './tokens.js';
+
+export interface Connection {
+  db: Db;
+  /** Pool-level queries (DDL for audit partitions). */
+  sql: SqlClient;
+  /** A dedicated connection – the migration lock is per session. */
+  dedicated(): Promise<SqlClient & { release(): void }>;
+  close(): Promise<void>;
+}
+
+export interface ServerIo {
+  env: Record<string, string | undefined>;
+  stdout(text: string): void;
+  stderr(text: string): void;
+  connect(url: string): Promise<Connection>;
+  now(): Date;
+  /** Starts the HTTP server; resolves when it stops. */
+  listen(app: ReturnType<typeof createApp>, port: number, host: string, onReady: (url: string) => void): Promise<void>;
+}
+
+type Options = NonNullable<ParseArgsConfig['options']>;
+const AUDIT_DAYS = 90;
+class UsageError extends Error {}
+
+export async function main(argv: string[], io: ServerIo): Promise<number> {
+  const [command, ...rest] = argv;
+  try {
+    if (!command || command === '--help' || command === 'help') {
+      io.stdout('Usage: envguard-server migrate [--dry-run] | create-project <slug> | create-token --project <slug> --scopes a,b | serve [--port 8080]\n');
+      return command ? 0 : 2;
+    }
+    const url = io.env.DATABASE_URL;
+    if (!url) throw new UsageError('DATABASE_URL is not set (postgres://user:password@host:5432/envguard)');
+    const parse = <O extends Options>(options: O, positionals = false) => {
+      try {
+        return parseArgs({ args: rest, options, allowPositionals: positionals, strict: true });
+      } catch (e) {
+        throw new UsageError((e as Error).message);
+      }
+    };
+
+    if (command === 'migrate') {
+      const { values } = parse({ 'dry-run': { type: 'boolean' } });
+      const conn = await io.connect(url);
+      const client = await conn.dedicated();
+      try {
+        const r = await migrate(client, { dryRun: Boolean(values['dry-run']) });
+        if (values['dry-run']) io.stdout(r.pending.length ? `Pending:\n${r.pending.map((n) => `  ${n}\n`).join('')}` : 'Database is up to date\n');
+        else io.stdout(r.applied.length ? `Applied:\n${r.applied.map((n) => `  ${n}\n`).join('')}` : 'Database is up to date\n');
+      } finally {
+        client.release();
+        await conn.close();
+      }
+      return 0;
+    }
+
+    if (command === 'create-project') {
+      const { values, positionals } = parse({ name: { type: 'string' } }, true);
+      const slug = positionals[0];
+      if (!slug || positionals.length > 1) throw new UsageError('Usage: envguard-server create-project <slug> [--name "Shop backend"]');
+      if (!/^[a-z0-9][a-z0-9._-]{0,99}$/.test(slug)) throw new UsageError('Project slug: lowercase letters, digits, . _ - (as in env.schema.yaml project)');
+      const conn = await io.connect(url);
+      try {
+        if (await findProject(conn.db, await defaultOrganization(conn.db), slug)) throw new UsageError(`Project ${slug} already exists`);
+        const p = await createProject(conn.db, { slug, ...(values.name ? { name: values.name } : {}) });
+        io.stdout(`Created project ${slug} (${p.id})\n`);
+      } finally {
+        await conn.close();
+      }
+      return 0;
+    }
+
+    if (command === 'create-token') {
+      const { values } = parse({
+        project: { type: 'string' },
+        scopes: { type: 'string' },
+        type: { type: 'string' },
+        env: { type: 'string' },
+        name: { type: 'string' },
+        'expires-days': { type: 'string' },
+      });
+      const type = (values.type ?? 'deploy') as TokenType;
+      if (type !== 'deploy' && type !== 'pat') throw new UsageError('--type must be deploy or pat');
+      const scopes = (values.scopes ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+      const unknown = scopes.filter((s) => !(SCOPES as readonly string[]).includes(s));
+      if (!scopes.length || unknown.length) throw new UsageError(`--scopes: comma-separated, from ${SCOPES.join(', ')}${unknown.length ? ` (unknown: ${unknown.join(', ')})` : ''}`);
+      if (type === 'deploy' && !values.project) throw new UsageError('A deploy token needs --project');
+      const days = Number(values['expires-days'] ?? 90);
+      if (!Number.isInteger(days) || days < 1 || days > 3650) throw new UsageError('--expires-days must be a whole number of days (1–3650)');
+      const conn = await io.connect(url);
+      try {
+        const organizationId = await defaultOrganization(conn.db);
+        const project = values.project ? await findProject(conn.db, organizationId, values.project) : undefined;
+        if (values.project && !project) throw new UsageError(`Project ${values.project} not found (envguard-server create-project ${values.project})`);
+        const now = io.now();
+        const expiresAt = new Date(now.getTime() + days * 86_400_000);
+        const t = await createToken(conn.db, {
+          organizationId,
+          type,
+          name: values.name ?? `${type}${values.project ? ` ${values.project}` : ''}${values.env ? `/${values.env}` : ''}`,
+          scopes: scopes as Scope[],
+          expiresAt,
+          ...(project ? { projectId: project.id } : {}),
+          ...(values.env ? { env: values.env } : {}),
+        });
+        await ensureAuditPartitions(conn.sql, now);
+        await conn.db.insert(auditEvents).values({ organizationId, occurredAt: now, actorType: 'system', actorId: t.id, action: 'token.create', projectId: project?.id ?? null, env: values.env ?? null });
+        // the token goes to stdout alone (easy to capture); everything else to stderr
+        io.stderr(`Token ${t.id} (${type}, ${scopes.join(' ')}) expires ${expiresAt.toISOString().slice(0, 10)}. It is shown only now – store it as ENVGUARD_TOKEN.\n`);
+        io.stdout(`${t.token}\n`);
+      } finally {
+        await conn.close();
+      }
+      return 0;
+    }
+
+    if (command === 'serve') {
+      const { values } = parse({ port: { type: 'string' }, host: { type: 'string' } });
+      const port = Number(values.port ?? io.env.PORT ?? 8080);
+      if (!Number.isInteger(port) || port < 0 || port > 65535) throw new UsageError('--port must be 0–65535');
+      const host = values.host ?? io.env.HOST ?? '127.0.0.1';
+      const conn = await io.connect(url);
+      try {
+        const client = await conn.dedicated();
+        try {
+          const r = await migrate(client);
+          if (r.applied.length) io.stderr(`Applied migrations: ${r.applied.join(', ')}\n`);
+        } finally {
+          client.release();
+        }
+        const maintain = async () => {
+          const now = io.now();
+          await ensureAuditPartitions(conn.sql, now);
+          const dropped = await dropAuditPartitionsBefore(conn.sql, new Date(now.getTime() - AUDIT_DAYS * 86_400_000));
+          if (dropped.length) io.stderr(`Audit retention (${AUDIT_DAYS} days): dropped ${dropped.join(', ')}\n`);
+        };
+        await maintain();
+        const timer = setInterval(() => maintain().catch((e: Error) => io.stderr(`envguard-server: audit maintenance failed: ${e.message}\n`)), 86_400_000);
+        timer.unref();
+        const app = createApp({ db: conn.db, sql: conn.sql, now: io.now, log: (l) => io.stderr(`${l}\n`) });
+        await io.listen(app, port, host, (u) => io.stdout(`envguard-server listening on ${u}\n`));
+        clearInterval(timer);
+      } finally {
+        await conn.close();
+      }
+      return 0;
+    }
+    throw new UsageError(`Unknown command ${command}`);
+  } catch (e) {
+    if (e instanceof UsageError) {
+      io.stderr(`error: ${e.message}\n`);
+      return 2;
+    }
+    io.stderr(`error: ${e instanceof MigrationError ? e.message : `${(e as Error).name}: ${(e as Error).message}`}\n`);
+    return 1;
+  }
+}

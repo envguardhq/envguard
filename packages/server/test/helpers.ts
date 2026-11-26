@@ -1,0 +1,74 @@
+import { readFileSync } from 'node:fs';
+import { PGlite } from '@electric-sql/pglite';
+import { beforeAll } from 'vitest';
+import { drizzle } from 'drizzle-orm/pglite';
+import { compileManifest, loadSchema, manifestHash } from '@envguard/core';
+import { createApp } from '../src/app.js';
+import { createProject } from '../src/admin.js';
+import type { Db } from '../src/db/client.js';
+import { migrate } from '../src/db/migrate.js';
+import * as schema from '../src/db/schema.js';
+import { organizations } from '../src/db/schema.js';
+import { createToken, type TokenType } from '../src/tokens.js';
+import type { Scope } from '../src/db/schema.js';
+
+const examples = new URL('../../../examples/shop-backend/', import.meta.url);
+export const MANIFEST_1_2 = readFileSync(new URL('history/env.manifest-1.2.0.json', examples), 'utf8');
+const SCHEMA = readFileSync(new URL('env.schema.yaml', examples), 'utf8');
+
+/** A valid manifest JSON for the example schema (the current schema, with its migrations). */
+export async function manifestJson(version: string, project = 'shop-backend', extra: Record<string, unknown> = {}): Promise<string> {
+  const m = await compileManifest(loadSchema(SCHEMA).schema, { project, version, createdAt: '2026-11-26T07:00:00.000Z' });
+  const body = { ...m, ...extra };
+  return JSON.stringify({ ...body, sha256: await manifestHash(body) });
+}
+
+// one PGlite template per test file, cloned per test: a clone is ~5× cheaper than starting PGlite. The templates are
+// built in beforeAll (hook timeout), so no single test pays for the start and none runs near the test timeout.
+let empty: PGlite;
+let migrated: PGlite;
+beforeAll(async () => {
+  empty = await PGlite.create();
+  migrated = await PGlite.create();
+  await migrate(migrated);
+}, 60_000);
+/** A fresh database for one test – empty, or with all migrations applied. */
+export async function freshPg(opts: { migrated?: boolean } = {}): Promise<PGlite> {
+  return (await (opts.migrated ? migrated : empty).clone()) as PGlite; // clone() is typed as the interface, returns a PGlite
+}
+
+export async function setup(start = new Date('2026-11-26T07:00:00Z')) {
+  const pg = await freshPg({ migrated: true });
+  const db = drizzle(pg, { schema }) as unknown as Db;
+  const clock = { now: start };
+  const logs: string[] = [];
+  const app = createApp({ db, sql: pg, now: () => clock.now, log: (l) => logs.push(l) });
+  const responses: string[] = [];
+
+  async function call(method: string, path: string, token?: string, body?: string, headers: Record<string, string> = {}) {
+    const res = await app.request(path, {
+      method,
+      headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...headers },
+      ...(body !== undefined ? { body } : {}),
+    });
+    const text = await res.text();
+    responses.push(text);
+    return { status: res.status, text, json: text ? (JSON.parse(text) as any) : undefined };
+  }
+
+  async function token(input: { type?: TokenType; scopes: Scope[]; projectId?: string; organizationId: string; env?: string; expiresAt?: Date }) {
+    return createToken(db, {
+      type: input.type ?? 'deploy',
+      name: 'test',
+      expiresAt: input.expiresAt ?? new Date('2027-01-01T00:00:00Z'),
+      ...input,
+    });
+  }
+
+  async function org(name: string) {
+    const [row] = await db.insert(organizations).values({ name }).returning({ id: organizations.id });
+    return (row as { id: string }).id;
+  }
+
+  return { pg, db, app, clock, logs, responses, call, token, org, createProject: (slug: string, organizationId: string) => createProject(db, { slug, organizationId }) };
+}

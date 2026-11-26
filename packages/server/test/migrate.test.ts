@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { PGlite } from '@electric-sql/pglite';
 import { describe, expect, it } from 'vitest';
+import { freshPg } from './helpers.js';
 import { MIGRATIONS_DIR, migrate, readMigrations } from '../src/db/migrate.js';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'eg-mig-'));
@@ -17,7 +18,7 @@ const exists = async (pg: PGlite, table: string) => (await pg.query<{ r: string 
 
 describe('migrate', () => {
   it('applies all migrations once, a second run applies nothing', async () => {
-    const pg = new PGlite();
+    const pg = await freshPg();
     const first = await migrate(pg);
     expect(first.applied).toEqual(readMigrations().map((m) => m.name));
     expect(await exists(pg, 'manifests')).toBe(true);
@@ -26,7 +27,7 @@ describe('migrate', () => {
   });
 
   it('--dry-run lists pending migrations and changes nothing', async () => {
-    const pg = new PGlite();
+    const pg = await freshPg();
     const r = await migrate(pg, { dryRun: true });
     expect(r.applied).toEqual([]);
     expect(r.pending).toEqual(readMigrations().map((m) => m.name));
@@ -36,7 +37,7 @@ describe('migrate', () => {
 
   it('refuses to start when an applied migration was edited', async () => {
     const dir = copyMigrations();
-    const pg = new PGlite();
+    const pg = await freshPg();
     await migrate(pg, { dir });
     const file = join(dir, '0000_init.sql');
     writeFileSync(file, `${readFileSync(file, 'utf8')}\n-- edited later\n`);
@@ -45,7 +46,7 @@ describe('migrate', () => {
   });
 
   it('refuses a database that is newer than this server', async () => {
-    const pg = new PGlite();
+    const pg = await freshPg();
     await migrate(pg);
     await pg.query(`insert into envguard_migrations (name, checksum) values ('9999_future.sql', 'x')`);
     await expect(migrate(pg)).rejects.toThrow(/9999_future\.sql.*newer than this server/);
@@ -54,7 +55,7 @@ describe('migrate', () => {
   it('refuses a new migration that sorts before an applied one', async () => {
     const dir = copyMigrations();
     writeFileSync(join(dir, '0002_b.sql'), 'create table b (organization_id uuid not null);');
-    const pg = new PGlite();
+    const pg = await freshPg();
     await migrate(pg, { dir });
     writeFileSync(join(dir, '0001_a.sql'), 'create table a (organization_id uuid not null);');
     await expect(migrate(pg, { dir })).rejects.toThrow(/0001_a\.sql.*before 0002_b\.sql/);
@@ -63,7 +64,7 @@ describe('migrate', () => {
   it('a failing migration is rolled back completely and not recorded', async () => {
     const dir = copyMigrations();
     writeFileSync(join(dir, '0001_bad.sql'), 'create table half (organization_id uuid not null);\n--> statement-breakpoint\nselect * from no_such_table;');
-    const pg = new PGlite();
+    const pg = await freshPg();
     await expect(migrate(pg, { dir })).rejects.toThrow(/0001_bad\.sql/);
     expect(await exists(pg, 'manifests')).toBe(true); // 0000 committed on its own
     expect(await exists(pg, 'half')).toBe(false);
@@ -74,7 +75,7 @@ describe('migrate', () => {
   });
 
   it('every tenant table has organization_id first in every index; no PG enums', async () => {
-    const pg = new PGlite();
+    const pg = await freshPg();
     await migrate(pg);
     const idx = await pg.query<{ index: string; first: string }>(`
       select i.indexrelid::regclass::text as index, a.attname as first
@@ -90,7 +91,7 @@ describe('migrate', () => {
   });
 
   it('audit_events is partitioned by month', async () => {
-    const pg = new PGlite();
+    const pg = await freshPg();
     await migrate(pg);
     const r = await pg.query<{ strategy: string }>(`select partstrat as strategy from pg_partitioned_table where partrelid = 'audit_events'::regclass`);
     expect(r.rows).toEqual([{ strategy: 'r' }]);

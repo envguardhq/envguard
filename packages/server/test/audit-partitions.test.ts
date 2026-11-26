@@ -1,5 +1,6 @@
-import { PGlite } from '@electric-sql/pglite';
+import type { PGlite } from '@electric-sql/pglite';
 import { describe, expect, it } from 'vitest';
+import { freshPg } from './helpers.js';
 import { dropAuditPartitionsBefore, ensureAuditPartitions } from '../src/db/audit-partitions.js';
 import { migrate } from '../src/db/migrate.js';
 import { uuidv7 } from '../src/ids.js';
@@ -11,7 +12,7 @@ const parts = async (pg: PGlite) =>
 
 describe('audit partitions', () => {
   it('creates this month and the next two across a year boundary, idempotently', async () => {
-    const pg = new PGlite();
+    const pg = await freshPg();
     await migrate(pg);
     await ensureAuditPartitions(pg, new Date('2026-11-20T10:00:00Z'));
     await ensureAuditPartitions(pg, new Date('2026-11-20T10:00:00Z'));
@@ -25,7 +26,7 @@ describe('audit partitions', () => {
   });
 
   it('drops only whole months that ended before the cutoff', async () => {
-    const pg = new PGlite();
+    const pg = await freshPg();
     await migrate(pg);
     await ensureAuditPartitions(pg, new Date('2026-11-05T00:00:00Z'));
     expect(await dropAuditPartitionsBefore(pg, new Date('2026-12-15T00:00:00Z'))).toEqual(['audit_events_y2026m11']);
