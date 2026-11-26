@@ -18,7 +18,7 @@ describe('GET /api/info', () => {
       versions: ['1.2.0', '1.30.0'],
       latest: '1.30.0',
       profiles: [
-        { name: 'local', target: `file://${join(dir, '.env')}`, confirm: false, env: 'local' },
+        { name: 'local', target: 'file:./.env', confirm: false, env: 'local' },
         { name: 'prod', target: `ssh://deploy@app1:${join(dir, 'srv/.env')}`, confirm: true, env: 'prod' },
       ],
     });
@@ -61,7 +61,8 @@ describe('GET /api/compare', () => {
     const r = await get('/api/compare?left=local&right=prod');
     expect(r.status).toBe(200);
     expect(JSON.stringify(r.body)).not.toContain(SENTINEL);
-    expect(r.body.left).toEqual({ profile: 'local', target: `file://${join(dir, '.env')}`, exists: true, version: '1.30.0', confirm: false });
+    expect(r.body.left).toEqual({ profile: 'local', target: 'file:./.env', exists: true, version: '1.30.0', confirm: false });
+    expect(r.body.items.find((i: { key: string }) => i.key === 'MAIL_HOST')).toMatchObject({ renamedTo: 'SMTP_HOST', removedSince: null });
     expect(r.body.right).toMatchObject({ profile: 'prod', version: '1.2.0', confirm: true });
     const byKey = Object.fromEntries(r.body.items.map((i: { key: string }) => [i.key, i]));
     expect(byKey.APP_KEY).toMatchObject({ sensitive: true, same: true, left: { state: 'set', fingerprint: expect.stringMatching(/^[0-9a-f]{8}$/) } });
@@ -109,7 +110,7 @@ describe('API review fixes', () => {
     const r = await serve(dir).then((s) => s.get('/api/info'));
     expect(r.status).toBe(200);
     expect(r.body.profiles.find((p: { name: string }) => p.name === 'broken')).toEqual({ name: 'broken', error: 'ssh profile path must be absolute: relative/.env' });
-    expect(r.body.profiles.find((p: { name: string }) => p.name === 'local').target).toContain('file://');
+    expect(r.body.profiles.find((p: { name: string }) => p.name === 'local').target).toBe('file:./.env');
   });
 
   it('CLI diff refuses to go backwards (exit 2)', async () => {

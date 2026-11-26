@@ -47,12 +47,18 @@ export function listManifests(ctx: Context, opts: UiOptions): Manifest[] {
   return [...byVersion.values()].sort((a, b) => compareVersions(a.version, b.version));
 }
 
+/** `file:///home/x/app/.env` → `file:./.env` when the file is inside the project (shorter, like the design). */
+export function displayTarget(ctx: Context, target: string): string {
+  const prefix = `file://${ctx.root}/`;
+  return target.startsWith(prefix) ? `file:./${target.slice(prefix.length)}` : target;
+}
+
 export function createApi(ctx: Context, opts: UiOptions = {}): ApiHandler {
   const profiles = () =>
     profileNames(ctx.config.values).map((name) => {
       try {
         const t = openTarget(ctx, name); // describes only – nothing is read here
-        return { name, target: t.driver.describe(), confirm: t.confirm, env: t.env };
+        return { name, target: displayTarget(ctx, t.driver.describe()), confirm: t.confirm, env: t.env };
       } catch (e) {
         return { name, error: (e as Error).message }; // one broken profile must not break the UI
       }
@@ -92,10 +98,11 @@ export function createApi(ctx: Context, opts: UiOptions = {}): ApiHandler {
     const [l, r] = await Promise.all([left.driver.read(), right.driver.read()]);
     const [ld, rd] = [parseEnv(l.text), parseEnv(r.text)];
     const items = await compareEnvs(ld, rd, { manifest, fingerprint: await createFingerprinter() });
-    const removed = traceMigrations(items.map((i) => i.key), manifest.migrations).removed;
+    const trace = traceMigrations(items.filter((i) => !manifest.vars[i.key]).map((i) => i.key), manifest.migrations);
+    const renamedTo = new Map([...trace.renamed].map(([to, r]) => [r.from, to]));
     const check = checkEnv(manifest, rd, { env: right.env, defaults: right.defaults });
     const side = (t: typeof left, read: typeof l, doc: typeof ld) => ({
-      profile: t.name, target: t.driver.describe(), exists: read.exists, version: readHeader(doc)?.version ?? null, confirm: t.confirm,
+      profile: t.name, target: displayTarget(ctx, t.driver.describe()), exists: read.exists, version: readHeader(doc)?.version ?? null, confirm: t.confirm,
     });
     return {
       manifestVersion: manifest.version,
@@ -104,7 +111,8 @@ export function createApi(ctx: Context, opts: UiOptions = {}): ApiHandler {
       items: items.map((i) => ({
         ...i,
         since: manifest.vars[i.key]?.since ?? null,
-        removedSince: manifest.vars[i.key] ? null : (removed.get(i.key)?.since ?? null),
+        removedSince: manifest.vars[i.key] ? null : (trace.removed.get(i.key)?.since ?? null),
+        renamedTo: manifest.vars[i.key] ? null : (renamedTo.get(i.key) ?? null),
       })),
       rightCheck: {
         exitCode: exitCodeOf(check, false),

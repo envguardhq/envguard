@@ -11,11 +11,13 @@
     "test:watch": "vitest",
     "typecheck": "pnpm -r typecheck",
     "build": "pnpm -r build",
-    "build:bin": "pnpm -r build && pnpm --filter @envguard/cli build:bin"
+    "build:bin": "pnpm -r build && pnpm --filter @envguard/cli build:bin",
+    "ui:shot": "pnpm build && node scripts/ui-shot.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.0.0",
     "fast-check": "^4.11.0",
+    "playwright": "^1.65.1",
     "typescript": "^7.0.0",
     "vitest": "^5.0.0"
   }

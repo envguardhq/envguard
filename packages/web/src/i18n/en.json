@@ -11,7 +11,6 @@
   "retry": "Try again",
   "tokenMissing": "The access token is missing. Open the URL printed by envguard ui.",
   "noManifest": "The project has no manifest yet. Run envguard export.",
-
   "title": "What the upgrade brings",
   "from": "From version",
   "to": "To version",
@@ -22,11 +21,20 @@
   "removed": "Removed",
   "prep": "Deploy readiness",
   "prep1": "Sync handles ",
-  "prepAuto": { "one": "{n} change automatically", "other": "{n} changes automatically" },
+  "prepAuto": {
+    "one": "{n} change automatically",
+    "other": "{n} changes automatically"
+  },
   "prep2": ". The operator needs to make ",
-  "prepDec": { "one": "{n} decision", "other": "{n} decisions" },
+  "prepDec": {
+    "one": "{n} decision",
+    "other": "{n} decisions"
+  },
   "prep3": " and provide ",
-  "prepKey": { "one": "{n} external key", "other": "{n} external keys" },
+  "prepKey": {
+    "one": "{n} external key",
+    "other": "{n} external keys"
+  },
   "prepEnd": ".",
   "prepNothing": ". Nothing is needed from the operator.",
   "chipSelect": "{n}× choice from options",
@@ -55,7 +63,6 @@
   "removedSince": "Since v{since}",
   "removedSafe": "sync comments it out safely",
   "noChanges": "No variables changed between these versions.",
-
   "inspectorTitle": "Environment comparison",
   "modeLabel": "Mode",
   "local": "Local",
@@ -77,15 +84,24 @@
   "footerLocal": "Secrets are never shown. Fingerprint = HMAC-SHA256 with a one-time key for this comparison.",
   "noVersion": "no version",
   "noFile": "file does not exist",
-  "ctaMissing": { "one": "{profile} is on {version} – {n} variable missing for v{to}", "other": "{profile} is on {version} – {n} variables missing for v{to}" },
+  "ctaMissing": {
+    "one": "{profile} is on {version} – {n} variable missing for v{to}",
+    "other": "{profile} is on {version} – {n} variables missing for v{to}"
+  },
   "ctaPending": "{profile} needs a sync to v{to}",
   "ctaUpToDate": "{profile} is up to date for v{to}",
-  "ctaAdds": "Sync adds {keys}",
+  "ctaAdds": "adds {keys}",
   "ctaRenames": "renames {keys}",
   "ctaComments": "comments out {keys}",
   "ctaFixes": "fixes {keys}",
   "ctaBackup": "It creates a backup before writing.",
   "ctaNothing": "Nothing to sync.",
   "and": " and ",
-  "ctaBtn": "Run sync on {profile}"
+  "ctaBtn": "Run sync on {profile}",
+  "ctaSync": "Sync",
+  "notInSchema": "not in schema",
+  "emptyValue": "(empty)",
+  "pickProfile": "Choose an environment",
+  "close": "Close",
+  "renamedTo": "will be renamed to {key}"
 }

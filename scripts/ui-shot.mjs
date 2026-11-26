@@ -1,0 +1,127 @@
+#!/usr/bin/env node
+/**
+ * pnpm ui:shot – screenshots of the local UI for visual comparison with docs/design/screenshots.
+ * 1. builds demo data in tmp/demo from examples/shop-backend (file profiles only – never ssh anywhere)
+ * 2. starts the real CLI: node packages/cli/dist/index.js ui --no-open
+ * 3. Playwright (Chromium, headless, 1440 px, SK) – every request outside 127.0.0.1 is blocked and fails the run
+ * 4. saves tmp/shots/{Main,Inspector}.png, checks that no secret value reached the page, stops the server (exit 0)
+ */
+import { spawn, spawnSync } from 'node:child_process';
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright';
+
+const repo = join(dirname(fileURLToPath(import.meta.url)), '..');
+const demo = join(repo, 'tmp/demo');
+const shots = join(repo, 'tmp/shots');
+const cli = join(repo, 'packages/cli/dist/index.js');
+const SENTINEL = 'envguard-demo-sentinel';
+
+function eg(args) {
+  const r = spawnSync(process.execPath, [cli, ...args], { cwd: demo, encoding: 'utf8', env: { ...process.env, HOME: join(demo, 'home'), NO_COLOR: '1' } });
+  if (r.status !== 0) throw new Error(`envguard ${args.join(' ')} → ${r.status}\n${r.stdout}${r.stderr}`);
+  return r.stdout;
+}
+
+// --- demo data -----------------------------------------------------------------
+rmSync(demo, { recursive: true, force: true });
+mkdirSync(join(demo, 'home'), { recursive: true });
+cpSync(join(repo, 'examples/shop-backend/env.schema.yaml'), join(demo, 'env.schema.yaml'));
+cpSync(join(repo, 'examples/shop-backend/history'), join(demo, 'history'), { recursive: true });
+writeFileSync(
+  join(demo, '.envguardrc'),
+  `project = shop-backend
+manifest = ./env.manifest.json
+
+[profile.local]
+path = ./.env
+
+[profile.prod]
+path = ./prod.env
+confirm = true
+env = production
+`,
+);
+const example = readFileSync(join(repo, 'examples/shop-backend/.env.example'), 'utf8');
+writeFileSync(join(demo, '.env'), example.replace('sk_test_example', `sk_test_${SENTINEL}`));
+writeFileSync(
+  join(demo, 'prod.env'),
+  `# envguard: version=1.2.0
+APP_KEY=base64:cHJvZC1rZXktZXhhbXBsZS1ub3QtcmVhbC0wMDAwMDA=
+APP_ENV=production
+DATABASE_URL=postgres://shop:${SENTINEL}@db1.int:5432/shop
+LOG_LEVEL=warn
+MAIL_HOST=smtp.example.com
+SMTP_PORT=587
+SESSION_TTL=7200
+LEGACY_CACHE=memcached://10.0.0.5
+PAYMENT_API_KEY=sk_live_${SENTINEL}
+`,
+);
+eg(['export', '--version', '1.30.0', '--git-sha', 'demo']);
+eg(['sync', '--profile', 'local', '--accept-defaults', '--non-interactive']);
+
+// --- server --------------------------------------------------------------------
+const server = spawn(process.execPath, [cli, 'ui', '--no-open'], { cwd: demo, env: { ...process.env, HOME: join(demo, 'home') } });
+const url = await new Promise((resolve, reject) => {
+  let out = '';
+  server.stdout.on('data', (b) => {
+    out += b;
+    const m = /(http:\/\/127\.0\.0\.1:\d+\/#token=[\w-]+)/.exec(out);
+    if (m) resolve(m[1]);
+  });
+  server.stderr.on('data', (b) => process.stderr.write(b));
+  server.on('exit', (code) => reject(new Error(`envguard ui exited early (${code})`)));
+  setTimeout(() => reject(new Error('envguard ui did not print a URL')), 10_000);
+});
+const origin = new URL(url).origin;
+
+// --- browser -------------------------------------------------------------------
+let browser;
+try {
+  browser = await chromium.launch({ headless: true });
+} catch {
+  browser = await chromium.launch({ headless: true, channel: 'chrome' }); // no Playwright download (CDN) – use the installed Chrome
+}
+const blocked = [];
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+await page.route('**/*', (route) => {
+  const u = route.request().url();
+  if (u.startsWith(origin)) return route.continue();
+  blocked.push(u);
+  return route.abort();
+});
+await page.addInitScript(() => localStorage.setItem('envguard.lang', 'sk'));
+mkdirSync(shots, { recursive: true });
+
+async function shot(name, ready) {
+  await page.waitForSelector(ready, { timeout: 10_000 });
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForTimeout(150);
+  const html = await page.content();
+  if (html.includes(SENTINEL)) throw new Error(`${name}: a secret value reached the page`);
+  await page.screenshot({ path: join(shots, `${name}.png`), fullPage: true });
+  console.log(`saved tmp/shots/${name}.png`);
+}
+
+let failed = false;
+try {
+  await page.goto(url);
+  await shot('Main', 'text=Zmeny premenných');
+  await page.click('text=Environment Inspector');
+  await shot('Inspector', '[data-ready="inspector"]');
+  if (blocked.length) throw new Error(`requests outside 127.0.0.1 were attempted: ${blocked.join(', ')}`);
+} catch (e) {
+  failed = true;
+  console.error(String(e));
+} finally {
+  await browser.close();
+  server.kill('SIGINT');
+  const code = await new Promise((r) => server.on('exit', r));
+  if (code !== 0) {
+    console.error(`envguard ui exited with ${code} after SIGINT`);
+    failed = true;
+  }
+}
+process.exit(failed ? 1 : 0);

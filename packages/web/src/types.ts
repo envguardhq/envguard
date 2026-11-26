@@ -31,7 +31,7 @@ export interface Side {
   confirm: boolean;
 }
 
-export type CompareRow = CompareItem & { since: string | null; removedSince: string | null };
+export type CompareRow = CompareItem & { since: string | null; removedSince: string | null; renamedTo?: string | null };
 
 export interface CompareResponse {
   manifestVersion: string;

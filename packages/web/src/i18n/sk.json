@@ -11,7 +11,6 @@
   "retry": "Skúsiť znova",
   "tokenMissing": "Chýba prístupový token. Otvor adresu, ktorú vypísal príkaz envguard ui.",
   "noManifest": "Projekt zatiaľ nemá manifest. Spusti envguard export.",
-
   "title": "Čo prinesie prechod na novú verziu",
   "from": "Z verzie",
   "to": "Na verziu",
@@ -22,11 +21,23 @@
   "removed": "Odstránené",
   "prep": "Príprava na deploy",
   "prep1": "Sync zvládne ",
-  "prepAuto": { "one": "{n} zmenu automaticky", "few": "{n} zmeny automaticky", "other": "{n} zmien automaticky" },
+  "prepAuto": {
+    "one": "{n} zmenu automaticky",
+    "few": "{n} zmeny automaticky",
+    "other": "{n} zmien automaticky"
+  },
   "prep2": ". Od operátora bude treba ",
-  "prepDec": { "one": "{n} rozhodnutie", "few": "{n} rozhodnutia", "other": "{n} rozhodnutí" },
+  "prepDec": {
+    "one": "{n} rozhodnutie",
+    "few": "{n} rozhodnutia",
+    "other": "{n} rozhodnutí"
+  },
   "prep3": " a ",
-  "prepKey": { "one": "{n} externý kľúč", "few": "{n} externé kľúče", "other": "{n} externých kľúčov" },
+  "prepKey": {
+    "one": "{n} externý kľúč",
+    "few": "{n} externé kľúče",
+    "other": "{n} externých kľúčov"
+  },
   "prepEnd": ".",
   "prepNothing": ". Od operátora nebude treba nič.",
   "chipSelect": "{n}× výber z možností",
@@ -55,7 +66,6 @@
   "removedSince": "Od v{since}",
   "removedSafe": "sync ju bezpečne zakomentuje",
   "noChanges": "Medzi týmito verziami sa premenné nezmenili.",
-
   "inspectorTitle": "Porovnanie prostredí",
   "modeLabel": "Režim",
   "local": "Lokálny",
@@ -77,15 +87,25 @@
   "footerLocal": "Secrets sa nezobrazujú. Odtlačok = HMAC-SHA256 s jednorazovým kľúčom tohto porovnania.",
   "noVersion": "bez verzie",
   "noFile": "súbor neexistuje",
-  "ctaMissing": { "one": "{profile} je na {version} – chýba {n} premenná pre v{to}", "few": "{profile} je na {version} – chýbajú {n} premenné pre v{to}", "other": "{profile} je na {version} – chýba {n} premenných pre v{to}" },
+  "ctaMissing": {
+    "one": "{profile} je na {version} – chýba {n} premenná pre v{to}",
+    "few": "{profile} je na {version} – chýbajú {n} premenné pre v{to}",
+    "other": "{profile} je na {version} – chýba {n} premenných pre v{to}"
+  },
   "ctaPending": "{profile} potrebuje sync na v{to}",
   "ctaUpToDate": "{profile} je aktuálny pre v{to}",
-  "ctaAdds": "Sync doplní {keys}",
+  "ctaAdds": "doplní {keys}",
   "ctaRenames": "premenuje {keys}",
   "ctaComments": "zakomentuje {keys}",
   "ctaFixes": "opraví {keys}",
   "ctaBackup": "Pred zápisom vytvorí zálohu.",
   "ctaNothing": "Nie je čo synchronizovať.",
   "and": " a ",
-  "ctaBtn": "Spustiť sync na {profile}"
+  "ctaBtn": "Spustiť sync na {profile}",
+  "ctaSync": "Sync",
+  "notInSchema": "mimo schémy",
+  "emptyValue": "(prázdne)",
+  "pickProfile": "Vyber prostredie",
+  "close": "Zavrieť",
+  "renamedTo": "premenuje sa na {key}"
 }

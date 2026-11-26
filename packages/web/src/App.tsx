@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, takeToken } from './api.js';
 import { initialLang, saveLang, translate, type Key, type Lang } from './i18n.js';
 import { Layout, type Page } from './Layout.js';
+import { targetProfile } from './model.js';
+import { ReleaseDiff } from './ReleaseDiff.js';
 import type { Info } from './types.js';
 import { Message } from './ui.js';
 
@@ -41,6 +43,7 @@ export function App() {
   else if (error) content = <Message title={t('errorTitle')} text={error} />;
   else if (!info) content = <p className="text-ink-2">{t('loading')}</p>;
   else if (!info.latest) content = <Message title={t('errorTitle')} text={t('noManifest')} />;
+  else if (page === 'diff') content = <ReleaseDiff info={info} t={t} profile={targetProfile(info.profiles)} />;
   else content = <p className="text-ink-2">{page}</p>;
 
   return (
