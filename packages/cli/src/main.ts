@@ -5,6 +5,7 @@ import * as config from './commands/config.js';
 import * as init from './commands/init.js';
 import * as exportCmd from './commands/export.js';
 import * as codegen from './commands/codegen.js';
+import * as schema from './commands/schema.js';
 import * as check from './commands/check.js';
 import * as sync from './commands/sync.js';
 import * as diff from './commands/diff.js';
@@ -21,6 +22,7 @@ const COMMANDS: Record<string, Command> = {
   init,
   export: exportCmd,
   codegen,
+  schema,
   check,
   sync,
   diff,

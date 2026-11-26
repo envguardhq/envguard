@@ -3,17 +3,19 @@
  *   diff --from old.json [--to new.json]   version vs. version (manifests only; --to defaults to the project manifest)
  *   diff <profile>                         local vs. profile (values)
  *   diff <profileA> <profileB>             profile vs. profile
- * Sensitive values are never printed: only SET / EMPTY / MISSING and whether both sides match.
+ * Sensitive values are never printed: only SET / EMPTY / MISSING and whether both sides match – except with --reveal
+ * (interactive terminal, confirmed, recorded in the server's audit log before anything is shown).
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { hostname } from 'node:os';
 import pc from 'picocolors';
-import { compareEnvs, createFingerprinter, diffManifests, isVersion, parse as parseEnv, parseManifest, type CompareItem, type Manifest, type SideValue } from '@envguard/core';
+import { compareEnvs, createFingerprinter, diffManifests, getValue, isVersion, parse as parseEnv, parseManifest, type CompareItem, type Manifest, type SideValue } from '@envguard/core';
 import { parse } from '../args.js';
 import { context, type Context } from '../context.js';
 import { ExitCode } from '../exit-codes.js';
 import { CliError, type Io } from '../io.js';
-import { fetchManifest, registryOf } from '../registry.js';
+import { call, fetchManifest, registryOf } from '../registry.js';
 import { loadManifest, openTarget } from '../target.js';
 
 export const help = 'Compare versions or environments (secrets masked)';
@@ -71,12 +73,34 @@ function side(s: SideValue): string {
   return s.value ?? 'SET';
 }
 
-async function envDiff(ctx: Context, left: string, right: string, manifest: Manifest | undefined, json: boolean): Promise<number> {
+async function envDiff(ctx: Context, left: string, right: string, manifest: Manifest | undefined, json: boolean, reveal: boolean): Promise<number> {
   const a = openTarget(ctx, left);
   const b = openTarget(ctx, right);
   const [ta, tb] = await Promise.all([a.driver.read(), b.driver.read()]);
-  const items = await compareEnvs(parseEnv(ta.text), parseEnv(tb.text), { ...(manifest ? { manifest } : {}), fingerprint: await createFingerprinter() });
+  const [da, db] = [parseEnv(ta.text), parseEnv(tb.text)];
+  const items = await compareEnvs(da, db, { ...(manifest ? { manifest } : {}), fingerprint: await createFingerprinter() });
   const io = ctx.io;
+  const revealed = new Set<string>();
+  if (reveal) {
+    // --reveal (docs/ANALYSIS.md → Bezpečnosť): interactive terminal only, confirmed, recorded in the audit log first
+    const keys = items.filter((i) => i.sensitive && !i.same && (i.left.state === 'set' || i.right.state === 'set')).map((i) => i.key);
+    if (!keys.length) io.stderr('Nothing to reveal: no secret differs.\n');
+    else if (await (io.prompter as NonNullable<Io['prompter']>).confirm(`Show ${keys.length} secret value(s) in plain text? (${keys.join(', ')})`, false)) {
+      const reg = registryOf(ctx);
+      if (reg) {
+        const envs = [...new Set([a.env, b.env])];
+        await call(reg, 'POST', `/api/v1/projects/${encodeURIComponent(ctx.config.values.get('project')?.value ?? manifest?.project ?? '')}/reveals`, { envs, keys, host: hostname() });
+      } else {
+        io.stderr('warning: no registry configured – this reveal is not recorded in any audit log\n');
+      }
+      for (const k of keys) revealed.add(k);
+      for (const i of items) {
+        if (!revealed.has(i.key)) continue;
+        if (i.left.state === 'set') i.left = { ...i.left, value: getValue(da, i.key) as string };
+        if (i.right.state === 'set') i.right = { ...i.right, value: getValue(db, i.key) as string };
+      }
+    }
+  }
   if (json) {
     io.stdout(`${JSON.stringify({ left: { profile: left, target: a.driver.describe() }, right: { profile: right, target: b.driver.describe() }, items }, null, 2)}\n`);
     return ExitCode.Ok;
@@ -90,12 +114,16 @@ async function envDiff(ctx: Context, left: string, right: string, manifest: Mani
   const mark = (i: CompareItem) => (i.same ? c.green('=') : c.yellow('≠'));
   for (const i of items) io.stdout(`  ${mark(i)} ${i.key.padEnd(kw)} ${side(i.left).padEnd(lw)} ${side(i.right)}${i.sensitive && !i.same && i.left.state === 'set' && i.right.state === 'set' ? c.dim('  (values differ)') : ''}\n`);
   const diff = items.filter((i) => !i.same).length;
-  io.stdout(`\n  ${diff} different · ${items.length - diff} same${items.some((i) => i.sensitive) ? ' · secrets are shown only as SET' : ''}\n`);
+  const note = revealed.size ? ` · ${revealed.size} secret value(s) revealed` : items.some((i) => i.sensitive) ? ' · secrets are shown only as SET' : '';
+  io.stdout(`\n  ${diff} different · ${items.length - diff} same${note}\n`);
   return ExitCode.Ok;
 }
 
 export async function run(args: string[], io: Io): Promise<number> {
-  const { values: opts, positionals } = parse(args, { from: { type: 'string' }, to: { type: 'string' }, manifest: { type: 'string' }, json: { type: 'boolean' } }, { positionals: true });
+  const { values: opts, positionals } = parse(args, { from: { type: 'string' }, to: { type: 'string' }, manifest: { type: 'string' }, json: { type: 'boolean' }, reveal: { type: 'boolean' } }, { positionals: true });
+  if (opts.reveal && opts.json) throw new CliError(ExitCode.Usage, '--reveal never goes with --json – secret values are not written to machine output');
+  if (opts.reveal && (!io.isTTY || !io.prompter)) throw new CliError(ExitCode.Usage, '--reveal works only in an interactive terminal');
+  if (opts.reveal && opts.from !== undefined) throw new CliError(ExitCode.Usage, '--reveal compares environments (envguard diff <profile> --reveal), not versions');
   const ctx = context(io);
   if (opts.from !== undefined) {
     if (positionals.length) throw new CliError(ExitCode.Usage, 'Use either --from/--to (versions) or profile names, not both');
@@ -113,5 +141,5 @@ export async function run(args: string[], io: Io): Promise<number> {
     if (opts.manifest) throw e;
     manifest = undefined; // no project manifest yet: every value is treated as sensitive
   }
-  return envDiff(ctx, left, right, manifest, Boolean(opts.json));
+  return envDiff(ctx, left, right, manifest, Boolean(opts.json), Boolean(opts.reveal));
 }

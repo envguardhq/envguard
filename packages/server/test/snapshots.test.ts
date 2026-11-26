@@ -78,4 +78,15 @@ describe('snapshots', () => {
       expect((await post(bad)).status, JSON.stringify(bad)).toBe(400);
     }
   });
+
+  it('reveal records: names only, a token bound to prod may record only prod', async () => {
+    const t = await world();
+    const post = (token: string, body: unknown) => t.call('POST', `${base}/reveals`, token, JSON.stringify(body));
+    expect((await post(t.any, { envs: ['local', 'prod'], keys: ['PAYMENT_API_KEY'], host: 'laptop' })).status).toBe(201);
+    expect((await post(t.prod, { envs: ['local', 'prod'], keys: ['PAYMENT_API_KEY'] })).status).toBe(403);
+    expect((await post(t.any, { envs: ['prod'], keys: ['PAYMENT_API_KEY=sk_live_x'] })).status).toBe(400);
+    expect((await post(t.any, { envs: [], keys: ['A'] })).status).toBe(400);
+    const rows = (await t.db.select().from(auditEvents)).filter((e) => e.action === 'env.reveal');
+    expect(rows.map((e) => [e.env, e.key, e.host])).toEqual([['local', 'PAYMENT_API_KEY', 'laptop'], ['prod', 'PAYMENT_API_KEY', 'laptop']]);
+  });
 });

@@ -140,6 +140,32 @@ export function snapshotRoutes(app: Hono<Env>, ctx: AppCtx) {
     return c.json(row);
   });
 
+  /**
+   * `envguard diff --reveal` records here BEFORE it shows values in the terminal (names only). A token bound to an
+   * environment may record only that one. The CLI refuses to reveal when this call fails.
+   */
+  app.post('/api/v1/projects/:p/reveals', async (c) => {
+    // recording what one saw needs only access to the project – any of these scopes
+    const have = c.get('principal').permissions;
+    const p = await ctx.project(c, ['manifest:read', 'env:read', 'env:report'].find((x) => have.has(x)) ?? 'manifest:read');
+    const b = (await c.req.json().catch(() => undefined)) as { envs?: unknown; keys?: unknown; host?: unknown } | undefined;
+    const envs = Array.isArray(b?.envs) ? b.envs : [];
+    const keys = Array.isArray(b?.keys) ? b.keys : [];
+    if (!envs.length || envs.length > 2 || envs.some((e) => typeof e !== 'string' || !ENV.test(e))) throw fail(400, 'envs: one or two environment names');
+    if (!keys.length || keys.length > 500 || keys.some((k) => typeof k !== 'string' || !KEY.test(k))) throw fail(400, 'keys: variable names');
+    if (p.principal.env && envs.some((e) => e !== p.principal.env)) throw fail(403, `Token is valid only for environment ${p.principal.env}`);
+    const at = ctx.now();
+    await ctx.prepareAudit(at);
+    await db.transaction(async (tx) => {
+      for (const env of envs as string[]) {
+        for (const key of keys as string[]) {
+          await ctx.audit({ organizationId: p.organizationId, occurredAt: at, ...ctx.actor(c), action: 'env.reveal', projectId: p.id, env, key, host: typeof b?.host === 'string' ? b.host.slice(0, 200) : null }, tx);
+        }
+      }
+    });
+    return c.json({ recorded: envs.length * keys.length }, 201);
+  });
+
   /** Environments with their latest snapshot summary (overview, inspector). */
   app.get('/api/v1/projects/:p/envs', async (c) => {
     const p = await ctx.project(c, 'env:read');

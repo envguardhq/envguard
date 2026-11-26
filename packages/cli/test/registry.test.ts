@@ -168,3 +168,49 @@ describe('envguard ↔ vault', () => {
     expect(chk.stderr).not.toMatch(/vault not checked/);
   });
 });
+
+describe('envguard diff --reveal', () => {
+  const tty = (answer: boolean) => ({
+    isTTY: true,
+    prompter: { select: async () => '', text: async () => '', confirm: async () => answer },
+  });
+
+  it('terminal + confirmation only, recorded in the audit log before values are shown; never with --json', async () => {
+    const w = await world();
+    writeFileSync(join(w.root, '.envguardrc'), `project = shop-backend\nregistry = ${URL0}\nmanifest = ./env.manifest.json\n\n[profile.local]\npath = ./.env\n\n[profile.prod]\npath = ./prod.env\nenv = prod\n`);
+    writeFileSync(join(w.root, '.env'), `APP_ENV=local\nPAYMENT_API_KEY=sk_test_local_value\n`);
+    await w.cli(['export', '--version', '1.30.0'], { env: { ENVGUARD_TOKEN: w.pat } });
+    const env = { ENVGUARD_TOKEN: w.pat };
+
+    expect((await w.cli(['diff', 'prod', '--reveal'], { env })).code).toBe(2); // no terminal
+    expect((await w.cli(['diff', 'prod', '--reveal', '--json'], { env, ...tty(true) })).code).toBe(2);
+
+    const declined = await w.cli(['diff', 'prod', '--reveal'], { env, ...tty(false) });
+    expect(declined.code).toBe(0);
+    expect(declined.stdout).not.toContain(SENTINEL);
+    expect(declined.stdout).not.toContain('sk_test_local_value');
+
+    const offline = (async () => {
+      throw new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } });
+    }) as unknown as typeof fetch;
+    const failed = await w.cli(['diff', 'prod', '--reveal'], { env, fetch: offline, ...tty(true) });
+    expect(failed.code).toBe(6); // the audit could not be written → nothing is revealed
+    expect(failed.stdout + failed.stderr).not.toContain(SENTINEL);
+
+    const shown = await w.cli(['diff', 'prod', '--reveal'], { env, ...tty(true) });
+    expect(shown.code).toBe(0);
+    expect(shown.stdout).toContain(`sk_live_${SENTINEL}`);
+    expect(shown.stdout).toContain('sk_test_local_value');
+    expect(shown.stdout).toMatch(/secret value\(s\) revealed/);
+    const { auditEvents } = await import('../../server/src/db/schema.js');
+    const rows = (await w.t.db.select().from(auditEvents)).filter((e) => e.action === 'env.reveal');
+    expect(rows.map((e) => `${e.env}:${e.key}`).sort()).toEqual(expect.arrayContaining(['local:PAYMENT_API_KEY', 'prod:PAYMENT_API_KEY']));
+    expect(JSON.stringify(rows)).not.toContain(SENTINEL);
+
+    // without a registry: shown, with a warning that nothing was recorded
+    writeFileSync(join(w.root, '.envguardrc'), `project = shop-backend\nmanifest = ./env.manifest.json\n\n[profile.local]\npath = ./.env\n\n[profile.prod]\npath = ./prod.env\nenv = prod\n`);
+    const local = await w.cli(['diff', 'prod', '--reveal'], { env: {}, ...tty(true) });
+    expect(local.code).toBe(0);
+    expect(local.stderr).toMatch(/not recorded in any audit log/);
+  });
+});

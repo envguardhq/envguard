@@ -1,0 +1,23 @@
+import { describe, expect, it } from 'vitest';
+import { run, tmpTree } from './helpers.js';
+
+describe('envguard schema lint', () => {
+  it('warns about risky unquoted values; --strict turns warnings into exit 5; errors exit 2', async () => {
+    const risky = tmpTree({ 'env.schema.yaml': 'FEATURE:\n  kind: select\n  options: [yes, no]\nZIP:\n  kind: string\n  default: 08\n' });
+    const r = await run(['schema', 'lint'], { cwd: risky });
+    expect(r.code).toBe(0);
+    expect(r.stderr).toMatch(/env\.schema\.yaml:3:\d+: warning: .*yes/);
+    expect(r.stderr).toMatch(/env\.schema\.yaml:6:\d+: warning: .*08/);
+    expect(r.stdout).toMatch(/2 variables, 3 warning\(s\)/);
+    expect((await run(['schema', 'lint', '--strict'], { cwd: risky })).code).toBe(5);
+
+    const clean = tmpTree({ 'env.schema.yaml': 'FEATURE:\n  kind: select\n  options: ["yes", "no"]\n' });
+    expect((await run(['schema', 'lint', '--strict'], { cwd: clean })).code).toBe(0);
+
+    const broken = tmpTree({ 'env.schema.yaml': 'FEATURE:\n  kind: nonsense\n' });
+    const b = await run(['schema', 'lint'], { cwd: broken });
+    expect(b.code).toBe(2);
+    expect(b.stderr).toMatch(/env\.schema\.yaml:2:\d+: error/);
+    expect((await run(['schema'], { cwd: clean })).code).toBe(2);
+  });
+});

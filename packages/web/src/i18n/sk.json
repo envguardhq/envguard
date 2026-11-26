@@ -538,5 +538,6 @@
   "sendPhDown1": "Sťahujem zašifrovaný obsah…",
   "sendPhDown2": "Týmto sa odkaz spotrebuje",
   "sendPhDec1": "Dešifrujem vo vašom prehliadači…",
-  "sendPhDec2": "Server obsah nikdy nevidel"
+  "sendPhDec2": "Server obsah nikdy nevidel",
+  "action_env.reveal": "Hodnota odhalená v termináli"
 }

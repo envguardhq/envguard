@@ -527,5 +527,6 @@
   "sendPhDown1": "Fetching the encrypted content…",
   "sendPhDown2": "This uses up the link",
   "sendPhDec1": "Decrypting in your browser…",
-  "sendPhDec2": "The server never saw the content"
+  "sendPhDec2": "The server never saw the content",
+  "action_env.reveal": "Value revealed in a terminal"
 }
