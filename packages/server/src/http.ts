@@ -22,6 +22,8 @@ export class ApiError extends HTTPException {
     this.extra = extra;
   }
 }
+/** Environment name: it reaches file names, URLs and `envguard sync --profile <env>` commands shown on the page. */
+export const ENV = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const fail = (status: Status, message: string, extra?: Record<string, unknown>) => new ApiError(status, message, extra);
 

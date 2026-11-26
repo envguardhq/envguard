@@ -68,6 +68,8 @@ const SECURITY = {
   'Content-Security-Policy': "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
+  // round 6: a page that opens EnvGuard gets no handle on its window (no navigation tricks, no cross-window probing)
+  'Cross-Origin-Opener-Policy': 'same-origin',
 };
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -151,17 +153,21 @@ export function createApp(opts: AppOptions) {
   });
 
   app.use('/api/v1/*', async (c, next) => {
+    const bearer = c.req.header('authorization');
+    // a browser always sends Origin on a cross-origin POST/PUT/DELETE; CLI and curl send none.
+    // Before the public paths too (round 6): a foreign page must not sign the victim into the attacker's account (login CSRF).
+    if (bearer === undefined && !['GET', 'HEAD'].includes(c.req.method)) {
+      const origin = c.req.header('origin');
+      if (origin !== undefined && hostOf(origin) !== c.req.header('host')) throw fail(403, 'Cross-origin request refused', { code: 'cross_origin' });
+    }
     if (PUBLIC.has(c.req.path) || PUBLIC_SEND.test(c.req.path)) return next();
     let principal: Principal | null = null;
-    const bearer = c.req.header('authorization');
     if (bearer !== undefined) {
       const t = await authenticate(db, bearer, now());
       if (t) principal = { kind: 'token', organizationId: t.organizationId, id: t.id, permissions: new Set(t.scopes), projectId: t.projectId, env: t.env, ...(t.user ? { tokenUser: t.user } : {}) };
     } else {
       principal = await sessionPrincipal(db, getCookie(c, SESSION_COOKIE), now());
       if (principal && !['GET', 'HEAD'].includes(c.req.method)) {
-        const origin = c.req.header('origin');
-        if (origin !== undefined && hostOf(origin) !== c.req.header('host')) throw fail(403, 'Cross-origin request refused', { code: 'cross_origin' });
         if (!safeEqual(c.req.header('x-csrf-token') ?? '', principal.session?.csrf ?? '')) throw fail(403, 'Missing or wrong CSRF token – reload the page', { code: 'csrf_invalid' });
       }
       if (principal?.session?.setupRequired.length && !c.req.path.startsWith('/api/v1/auth/')) {

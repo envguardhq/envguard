@@ -9,11 +9,10 @@ import type { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { isVersion } from '@envguard/core';
 import { projects, snapshots } from '../db/schema.js';
-import { fail, type AppCtx, type Ctx, type Env } from '../http.js';
+import { ENV, fail, type AppCtx, type Ctx, type Env } from '../http.js';
 import { seesFingerprints } from './vault.js';
 import { envFingerprintKey } from '../vault/vault.js';
 
-const ENV = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const KEY = /^[A-Za-z_][A-Za-z0-9_.]{0,199}$/;
 const STATES = ['set', 'empty', 'missing'] as const;
 export interface SnapshotItem {

@@ -15,7 +15,8 @@ import { EnvField, ErrorText, Field, Panel, btn, input } from './ui.js';
 interface VaultStatus {
   state: 'disabled' | 'locked' | 'ready';
   problem: string | null;
-  provider: string;
+  /** null without system:manage (round 6) */
+  provider: string | null;
   encryption: string;
   projects: { slug: string; enabled: boolean }[];
 }
@@ -134,7 +135,7 @@ export function Vault({ s }: { s: Screen }) {
       </PageHeader>
       <div className="flex flex-wrap items-center gap-x-6 gap-y-1 bg-renamed-bg rounded-[12px] px-4 py-3 text-[13px] text-renamed">
         <span>🔒 <strong>{t('vaultEncrypted')}:</strong> {status.encryption}</span>
-        <span>{t('vaultRootKey')}: {status.provider}</span>
+        {status.provider && <span>{t('vaultRootKey')}: {status.provider}</span>}
         <span className="ml-auto">{t('vaultOnlySync')}</span>
       </div>
       {!enabled ? (

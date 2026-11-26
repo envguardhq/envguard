@@ -4,7 +4,7 @@ import type { Hono } from 'hono';
 import { ROLE_PERMISSIONS, hashPassword, removePasskeys, revokeSessions, temporaryPassword } from '../auth.js';
 import { createProject, findProject } from '../admin.js';
 import { AUDIT_ACTIONS, ROLES, SCOPES, auditEvents, manifests, passkeys, projects, snapshots, tokens, users, vaultValues, type Role, type Scope } from '../db/schema.js';
-import { UUID, fail, isUniqueViolation, type AppCtx, type Ctx, type Env } from '../http.js';
+import { ENV, UUID, fail, isUniqueViolation, type AppCtx, type Ctx, type Env } from '../http.js';
 import { createToken, type TokenType } from '../tokens.js';
 import { compareVersions } from '@envguard/core';
 import { VERSION } from '../version.js';
@@ -290,6 +290,7 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     if (slug && !p) throw fail(404, 'Project not found', { code: 'project_not_found' });
     if (type === 'deploy' && !p) throw fail(400, 'A deploy token needs a project', { code: 'deploy_token_needs_project' });
     const env = b.env === undefined || b.env === null || b.env === '' ? undefined : str(b.env, 'env', 64);
+    if (env !== undefined && !ENV.test(env)) throw fail(400, 'Environment name: letters, digits, . _ -', { code: 'invalid_env' });
     if ((scopes as string[]).includes('vault:read') && !env) throw fail(400, 'A token with vault:read must be bound to one environment', { code: 'vault_read_needs_env' });
     const now = ctx.now();
     const t = await createToken(db, {

@@ -199,6 +199,7 @@ describe('sessions, CSRF, re-authentication, roles', () => {
     expect((await b.req('POST', '/api/v1/auth/reauth', { code: code(m.secret, t.clock.now) })).status).toBe(400); // used for login already
     t.clock.now = new Date(t.clock.now.getTime() + 30_000);
     expect((await b.req('POST', '/api/v1/auth/reauth', { code: code(m.secret, t.clock.now) })).status).toBe(200);
+    expect((await b.req('POST', '/api/v1/tokens', { ...body, env: 'prod;curl x|sh' })).json.code).toBe('invalid_env'); // round 6
     const created = await b.req('POST', '/api/v1/tokens', body);
     expect(created.status).toBe(201);
     expect(created.json.token).toMatch(/^egd_/);

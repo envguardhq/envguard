@@ -104,7 +104,9 @@ describe('vault gate: the root key backup comes first', () => {
     expect((await b2.req('GET', '/api/v1/vault')).json.state).toBe('locked');
     later(t);
     await b2.req('POST', '/api/v1/auth/reauth', { code: code(t.a.secret, t.clock.now) });
-    expect((await b2.req('POST', '/api/v1/projects/shop/vault/reveal', { env: 'prod', path: 'payments/gateway' })).status).toBe(423);
+    const locked = await b2.req('POST', '/api/v1/projects/shop/vault/reveal', { env: 'prod', path: 'payments/gateway' });
+    expect([locked.status, locked.json.code]).toEqual([423, 'vault_locked']);
+    expect(locked.json.error).not.toContain(t.keyFile); // round 6: the key file path is for System → Vault only
     expect((await b2.req('GET', '/api/v1/projects')).status).toBe(200);
     expect((await b2.req('GET', '/api/v1/audit')).status).toBe(200);
     // a wrong key file is never used
@@ -379,6 +381,29 @@ describe('security round 4', () => {
     expect(t.logs.join('\n')).not.toMatch(/invalid input syntax/);
     expect((await t.b.req('POST', '/api/v1/projects/shop/vault/reveal', { env: 'prod', path: 'x', version: 1 })).json.version).toBe(1);
     expect((await t.b.req('POST', '/api/v1/projects/shop/vault/rollback', { env: 'prod', path: 'x', version: 9 })).status).toBe(404);
+  });
+
+  it('round 6: the root key location and lock reason are only for system:manage', async () => {
+    const t = await world();
+    await t.setUp();
+    expect((await t.b.req('GET', '/api/v1/vault')).json.provider).toMatch(/root\.key/);
+    const u = await admin(t, t.org, { role: 'maintainer', email: 'm@example.com' });
+    const b = browser(t);
+    await b.login(u.email, u.password, code(u.secret, t.clock.now));
+    const r = await b.req('GET', '/api/v1/vault');
+    expect([r.status, r.json.state, r.json.provider, r.json.problem]).toEqual([200, 'ready', null, null]);
+  });
+
+  it('round 6: a vault environment name is a plain name (it ends up in shell commands on the page)', async () => {
+    const t = await world();
+    await t.setUp();
+    await t.reauth();
+    await t.b.req('POST', '/api/v1/projects/shop/vault/enable');
+    for (const env of ['prod;id', 'prod $(id)', '-x', 'a'.repeat(65)]) {
+      const r = await t.b.req('PUT', '/api/v1/projects/shop/vault/value', { env, path: 'x', value: 'v' });
+      expect([env, r.status, r.json.code]).toEqual([env, 400, 'invalid_env']);
+    }
+    expect((await t.b.req('PUT', '/api/v1/projects/shop/vault/value', { env: 'prod-eu.1', path: 'x', value: 'v' })).status).toBe(200);
   });
 
   it('SEC-13: the vault status needs vault:read or system:manage', async () => {

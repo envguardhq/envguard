@@ -66,11 +66,12 @@ export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
     // SEC-13: the vault's state, backup method and projects are not for every role
     if (!u.permissions.has('vault:read') && !u.permissions.has('system:manage')) throw fail(403, 'Your role does not allow vault:read', { code: 'forbidden_permission', permission: 'vault:read' });
     const s = await vault.state(u.organizationId);
+    const admin = u.permissions.has('system:manage'); // round 6: the key file path and lock reason are server internals
     const ps = await db.select({ slug: projects.slug, enabledAt: projects.vaultEnabledAt }).from(projects).where(eq(projects.organizationId, u.organizationId)).orderBy(projects.slug);
     return c.json({
       state: s.state,
-      problem: s.problem ?? null,
-      provider: vault.provider.describe(),
+      problem: admin ? (s.problem ?? null) : null,
+      provider: admin ? vault.provider.describe() : null,
       backupMethod: s.config?.backupMethod ?? null,
       confirmedAt: s.config?.confirmedAt ?? null,
       lastRecoveryTestAt: s.config?.lastRecoveryTestAt ?? null,

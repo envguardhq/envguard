@@ -9,6 +9,7 @@ import { createFingerprinter } from '@envguard/core';
 import type { Db } from '../db/client.js';
 import { projects, vaultConfig, vaultKeys, vaultValues } from '../db/schema.js';
 import { aad, bundleGroups, encodeBundle, keyCheck, keyFromRecoveryText, newKey, open, ready, seal, splitKey, THRESHOLD, wipe } from './crypto.js';
+import { ENV } from '../http.js';
 import type { KeyProvider } from './keys.js';
 
 /**
@@ -37,7 +38,6 @@ export type VaultState = 'disabled' | 'locked' | 'ready';
 const SETUP_TTL_MS = 15 * 60_000;
 const SETUP_ATTEMPTS = 5;
 const PATH = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
-const ENV = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 interface Pending {
   organizationId: string;
@@ -88,7 +88,7 @@ export class Vault {
   private async rootKey(organizationId: string): Promise<Uint8Array> {
     const s = await this.state(organizationId);
     if (s.state === 'disabled') throw new VaultError(409, 'The vault is not set up yet (System → Vault)', 'vault_not_set_up');
-    if (s.state === 'locked' || !this.root) throw new VaultError(423, `The vault is locked: ${s.problem ?? 'root key missing'}`, 'vault_locked');
+    if (s.state === 'locked' || !this.root) throw new VaultError(423, 'The vault is locked – the root key is missing or does not match (an administrator sees why in System → Vault)', 'vault_locked');
     return this.root;
   }
 

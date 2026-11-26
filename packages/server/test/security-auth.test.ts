@@ -298,3 +298,26 @@ describe('SEC-25 resets remove passkeys', () => {
     expect((await b.req('POST', '/api/v1/auth/totp/setup')).status).toBe(200);
   });
 });
+
+describe('round 6 (web): sign-in and Send endpoints refuse other origins', () => {
+  it('login CSRF: a foreign Origin never gets a session cookie (password, passkey, Send open)', async () => {
+    const t = await setup();
+    const a = await admin(t, await t.org('A'));
+    const b = browser(t);
+    const evil = { origin: 'http://evil.example' };
+    const r = await b.req('POST', '/api/v1/auth/login', { email: a.email, password: a.password, code: code(a.secret, t.clock.now) }, evil);
+    expect([r.status, r.json.code, r.setCookie]).toEqual([403, 'cross_origin', null]);
+    expect((await b.req('POST', '/api/v1/auth/passkey/login/options', { email: a.email }, evil)).json.code).toBe('cross_origin');
+    expect((await b.req('POST', `/api/v1/s/${'0'.repeat(8)}-0000-7000-8000-${'0'.repeat(12)}/open`, undefined, evil)).json.code).toBe('cross_origin');
+    // same origin and clients without Origin (CLI, curl) still sign in
+    expect((await b.login(a.email, a.password, code(a.secret, t.clock.now))).status).toBe(200);
+  });
+
+  it('pages and API answers refuse cross-origin openers', async () => {
+    const t = await setup();
+    const r = await browser(t).req('GET', '/api/v1/auth/me');
+    expect(r.status).toBe(401);
+    const res = await t.app.request('https://envguard.test/api/v1/auth/me', { headers: { host: 'envguard.test' } });
+    expect(res.headers.get('cross-origin-opener-policy')).toBe('same-origin');
+  });
+});
