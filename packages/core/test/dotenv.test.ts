@@ -137,3 +137,31 @@ describe('inline comments', () => {
     expect(serialize(parse(text))).toBe(text);
   });
 });
+
+describe('export, spacing and empty values', () => {
+  it.each([
+    ['export K=v\n', 'v', true],
+    ['export   K=v\n', 'v', true],
+    ['  K = v\n', 'v', false],
+    ['K\t=\tv\n', 'v', false],
+    ['K = "spaced"\n', 'spaced', false],
+    ["K =  'x y' \n", 'x y', false],
+    ['K=\n', '', false],
+    ['K=""\n', '', false],
+    ["K=''\n", '', false],
+    ['K=   \n', '', false],
+    ['export K=\n', '', true],
+  ])('%j → %j (exported %s)', (text, value, exported) => {
+    expect(entry(text, 'K')).toMatchObject({ value, exported });
+    expect(serialize(parse(text))).toBe(text);
+  });
+
+  it('does not treat a key named export as the keyword', () => {
+    expect(entry('export=1\n', 'export')).toMatchObject({ value: '1', exported: false });
+  });
+
+  it('rejects keys that start with a digit or contain spaces', () => {
+    expect(parse('1K=v\n').nodes[0]).toMatchObject({ type: 'invalid' });
+    expect(parse('MY KEY=v\n').nodes[0]).toMatchObject({ type: 'invalid' });
+  });
+});
