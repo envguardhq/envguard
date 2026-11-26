@@ -25,6 +25,11 @@ export interface CompareItem {
   right: SideValue;
 }
 
+/** `scheme://user:password@host` → `scheme://user:•••@host` (as in the Inspector design). */
+export function maskUrlPassword(value: string): string {
+  return value.replace(/^([a-z][a-z0-9+.-]*:\/\/[^:/@\s]*:)[^@/\s]+@/i, '$1•••@');
+}
+
 export function isSensitive(spec: VarSpec | undefined): boolean {
   return !spec || spec.kind === 'secret' || spec.source !== undefined;
 }
@@ -41,7 +46,7 @@ export async function compareEnvs(
   const side = async (value: string | undefined, sensitive: boolean): Promise<SideValue> => {
     if (value === undefined) return { state: 'missing' };
     if (value === '') return sensitive ? { state: 'empty' } : { state: 'empty', value: '' };
-    return sensitive ? { state: 'set', fingerprint: await opts.fingerprint(value) } : { state: 'set', value };
+    return sensitive ? { state: 'set', fingerprint: await opts.fingerprint(value) } : { state: 'set', value: maskUrlPassword(value) };
   };
 
   return Promise.all(

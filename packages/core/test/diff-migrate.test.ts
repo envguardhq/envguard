@@ -54,3 +54,15 @@ describe('applyMigrations', () => {
     expect(applied).toEqual([]);
   });
 });
+
+describe('renameKey regressions', () => {
+  it.each([
+    ['export port=1\n', 'port', 'PORT', 'export PORT=1\n'],
+    ['export e=1\n', 'e', 'E', 'export E=1\n'],
+    ['  export   x = 1\n', 'x', 'Y', '  export   Y = 1\n'],
+    ['export=1\n', 'export', 'EXPORTED', 'EXPORTED=1\n'],
+    ['export export=1\n', 'export', 'E', 'export E=1\n'],
+  ])('%j: %s → %s', (text, from, to, expected) => {
+    expect(serialize(renameKey(parse(text), from, to))).toBe(expected);
+  });
+});

@@ -1,6 +1,5 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://envguard.dev/schema/envguard-schema-v1.json",
   "title": "EnvGuard env.schema.yaml v1",
   "description": "Editor support for env.schema.yaml. Keep in sync with packages/core/src/schema (test: packages/core/test/json-schema.test.ts) and docs/ANALYSIS.md.",
   "type": "object",

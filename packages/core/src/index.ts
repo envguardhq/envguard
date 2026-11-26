@@ -22,5 +22,5 @@ export type { SyncPlan, PlanItem, AskItem, SyncMeta } from './diff/plan.js';
 export { generateSecret } from './secrets/generate.js';
 export { createFingerprinter } from './secrets/fingerprint.js';
 export type { Fingerprinter } from './secrets/fingerprint.js';
-export { compareEnvs, isSensitive } from './diff/compare.js';
+export { compareEnvs, isSensitive, maskUrlPassword } from './diff/compare.js';
 export type { CompareItem, SideValue } from './diff/compare.js';

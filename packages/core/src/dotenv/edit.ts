@@ -218,8 +218,13 @@ export function renameKey(doc: EnvDocument, from: string, to: string): EnvDocume
   assertKey(to);
   const nodes = doc.nodes.flatMap((n) => {
     if (n.type !== 'entry' || n.key !== from) return [n];
-    const at = n.raw.indexOf(from);
-    return nodesOf(n.raw.slice(0, at) + to + n.raw.slice(at + from.length));
+    // same prefix rule as the parser: optional indentation and `export `
+    const at = (/^\s*(?:export\s+)?/.exec(n.raw)?.[0] ?? '').length;
+    const at2 = n.raw.startsWith(from, at) ? at : 0; // key named `export` (`export=1`)
+    const renamed = nodesOf(n.raw.slice(0, at2) + to + n.raw.slice(at2 + from.length));
+    const node = renamed[0];
+    if (renamed.length !== 1 || node?.type !== 'entry' || node.key !== to) throw new UnsafeEditError(n.line);
+    return renamed;
   });
   return renumber(doc, nodes);
 }

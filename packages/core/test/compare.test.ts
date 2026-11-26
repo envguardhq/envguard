@@ -32,3 +32,19 @@ describe('compareEnvs', () => {
     expect(r).toEqual([{ key: 'A', sensitive: true, same: true, left: { state: 'set', fingerprint: await fp('1') }, right: { state: 'set', fingerprint: await fp('1') } }]);
   });
 });
+
+describe('passwords inside URLs', () => {
+  it('are masked like in the Inspector design, but still compared', async () => {
+    const m = await manifest('DATABASE_URL: { kind: url }\n');
+    const fp = await createFingerprinter();
+    const [item] = await compareEnvs(parse('DATABASE_URL=postgres://shop:hunter2@localhost:5432/shop\n'), parse('DATABASE_URL=postgres://shop:other@localhost:5432/shop\n'), { manifest: m, fingerprint: fp });
+    expect(item).toMatchObject({ same: false, left: { value: 'postgres://shop:•••@localhost:5432/shop' }, right: { value: 'postgres://shop:•••@localhost:5432/shop' } });
+    expect(JSON.stringify(item)).not.toMatch(/hunter2|other/);
+  });
+
+  it('leaves URLs without a password alone', async () => {
+    const m = await manifest('A: { kind: url }\n');
+    const [item] = await compareEnvs(parse('A=https://user@shop.sk/x\n'), parse(''), { manifest: m, fingerprint: await createFingerprinter() });
+    expect(item?.left.value).toBe('https://user@shop.sk/x');
+  });
+});
