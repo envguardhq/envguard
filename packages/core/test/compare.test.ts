@@ -1,0 +1,34 @@
+import { describe, expect, it } from 'vitest';
+import { compareEnvs, createFingerprinter, parse } from '../src/index.js';
+import { manifest } from './helpers.js';
+
+const schema = `
+APP_KEY: { kind: secret }
+APP_ENV: { kind: select, options: [local, production] }
+PAYMENT_API_KEY: { kind: string, source: vault:payments/gateway }
+LOG_LEVEL: { kind: string, required: false }
+`;
+
+describe('compareEnvs', () => {
+  it('compares values, masking secrets, vault values and unknown keys', async () => {
+    const m = await manifest(schema);
+    const fp = await createFingerprinter(new Uint8Array(32));
+    const r = await compareEnvs(parse('APP_KEY=same\nAPP_ENV=local\nPAYMENT_API_KEY=sk_1\nEXTRA=x\n'), parse('APP_KEY=same\nAPP_ENV=production\nLOG_LEVEL=\n'), {
+      manifest: m,
+      fingerprint: fp,
+    });
+    expect(r).toEqual([
+      { key: 'APP_KEY', kind: 'secret', sensitive: true, same: true, left: { state: 'set', fingerprint: await fp('same') }, right: { state: 'set', fingerprint: await fp('same') } },
+      { key: 'APP_ENV', kind: 'select', sensitive: false, same: false, left: { state: 'set', value: 'local' }, right: { state: 'set', value: 'production' } },
+      { key: 'PAYMENT_API_KEY', kind: 'string', sensitive: true, same: false, left: { state: 'set', fingerprint: await fp('sk_1') }, right: { state: 'missing' } },
+      { key: 'LOG_LEVEL', kind: 'string', sensitive: false, same: false, left: { state: 'missing' }, right: { state: 'empty', value: '' } },
+      { key: 'EXTRA', sensitive: true, same: false, left: { state: 'set', fingerprint: await fp('x') }, right: { state: 'missing' } },
+    ]);
+  });
+
+  it('works without a manifest (everything is masked)', async () => {
+    const fp = await createFingerprinter();
+    const r = await compareEnvs(parse('A=1\n'), parse('A=1\n'), { fingerprint: fp });
+    expect(r).toEqual([{ key: 'A', sensitive: true, same: true, left: { state: 'set', fingerprint: await fp('1') }, right: { state: 'set', fingerprint: await fp('1') } }]);
+  });
+});
