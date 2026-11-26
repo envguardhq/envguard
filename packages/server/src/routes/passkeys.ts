@@ -38,7 +38,7 @@ export function passkeyRoutes(app: Hono<Env>, ctx: AppCtx, publicUrl?: string) {
   const take = (id: unknown, kind: Challenge['kind']) => {
     const ch = typeof id === 'string' ? challenges.get(id) : undefined;
     if (typeof id === 'string') challenges.delete(id);
-    if (!ch || ch.kind !== kind || ch.expires < ctx.now().getTime()) throw fail(400, 'The passkey request expired – try again');
+    if (!ch || ch.kind !== kind || ch.expires < ctx.now().getTime()) throw fail(400, 'The passkey request expired – try again', { code: 'passkey_expired' });
     return ch;
   };
   const rp = (c: Ctx) => {
@@ -47,7 +47,7 @@ export function passkeyRoutes(app: Hono<Env>, ctx: AppCtx, publicUrl?: string) {
   };
   const body = async (c: Ctx) => {
     const b = (await c.req.json().catch(() => undefined)) as Record<string, unknown> | undefined;
-    if (!b || typeof b !== 'object') throw fail(400, 'Body must be a JSON object');
+    if (!b || typeof b !== 'object') throw fail(400, 'Body must be a JSON object', { code: 'body_invalid' });
     return b;
   };
   const credentialsOf = (organizationId: string, userId: string) => db.select().from(passkeys).where(and(eq(passkeys.organizationId, organizationId), eq(passkeys.userId, userId)));
@@ -73,7 +73,7 @@ export function passkeyRoutes(app: Hono<Env>, ctx: AppCtx, publicUrl?: string) {
   // --- registration (signed in, after a fresh 2FA confirmation) ------------------------------------------------------
   app.post('/api/v1/auth/passkey/register/options', async (c) => {
     const u = ctx.user(c);
-    if (u.session.setupRequired.length) throw fail(403, 'Finish setting up your account first');
+    if (u.session.setupRequired.length) throw fail(403, 'Finish setting up your account first', { code: 'setup_required' });
     ctx.requireReauth(c);
     const existing = await credentialsOf(u.organizationId, u.id);
     const options = await generateRegistrationOptions({
@@ -93,12 +93,12 @@ export function passkeyRoutes(app: Hono<Env>, ctx: AppCtx, publicUrl?: string) {
     const u = ctx.user(c);
     const b = await body(c);
     const ch = take(b.challengeId, 'register');
-    if (ch.userId !== u.id) throw fail(400, 'The passkey request belongs to another session');
+    if (ch.userId !== u.id) throw fail(400, 'The passkey request belongs to another session', { code: 'passkey_wrong_session' });
     const { rpID, origin } = rp(c);
     const r = await verifyRegistrationResponse({ response: b.response as RegistrationResponseJSON, expectedChallenge: ch.challenge, expectedOrigin: origin, expectedRPID: rpID, requireUserVerification: true }).catch((e: Error) => {
-      throw fail(400, `The passkey was not accepted: ${e.message}`);
+      throw fail(400, `The passkey was not accepted: ${e.message}`, { code: 'passkey_rejected' });
     });
-    if (!r.verified) throw fail(400, 'The passkey was not accepted');
+    if (!r.verified) throw fail(400, 'The passkey was not accepted', { code: 'passkey_rejected' });
     const cred = r.registrationInfo.credential;
     const name = typeof b.name === 'string' && b.name.trim() ? b.name.trim().slice(0, 60) : 'Passkey';
     const [row] = await db
@@ -122,7 +122,7 @@ export function passkeyRoutes(app: Hono<Env>, ctx: AppCtx, publicUrl?: string) {
       .delete(passkeys)
       .where(and(eq(passkeys.organizationId, u.organizationId), eq(passkeys.userId, u.id), eq(passkeys.id, c.req.param('id'))))
       .returning({ id: passkeys.id });
-    if (!row) throw fail(404, 'Passkey not found');
+    if (!row) throw fail(404, 'Passkey not found', { code: 'passkey_not_found' });
     await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'passkey.remove', targetId: row.id });
     return c.json({ removed: true });
   });
@@ -142,11 +142,14 @@ export function passkeyRoutes(app: Hono<Env>, ctx: AppCtx, publicUrl?: string) {
     const b = await body(c);
     const ch = take(b.challengeId, 'login');
     const now = ctx.now();
-    const wrong = () => fail(401, 'The passkey was not accepted');
+    const wrong = () => fail(401, 'The passkey was not accepted', { code: 'passkey_rejected' });
     if (!ch.userId || !ch.organizationId) throw wrong();
     const [u] = await db.select().from(users).where(and(eq(users.organizationId, ch.organizationId), eq(users.id, ch.userId)));
     if (!u || u.disabledAt) throw wrong();
-    if (u.lockedUntil && u.lockedUntil > now) throw fail(429, 'Too many failed attempts – try again later');
+    if (u.lockedUntil && u.lockedUntil > now) {
+      const minutes = Math.ceil((u.lockedUntil.getTime() - now.getTime()) / 60_000);
+      throw fail(429, `Too many failed attempts – try again in ${minutes} min`, { code: 'login_locked', retryAfterMinutes: minutes });
+    }
     if (!(await assert(c, ch, b.response as AuthenticationResponseJSON, u.organizationId, u.id))) {
       const n = u.failedLogins + 1;
       await db.update(users).set({ failedLogins: n >= MAX_FAILED ? 0 : n, lockedUntil: n >= MAX_FAILED ? new Date(now.getTime() + LOCK_MS) : null }).where(and(eq(users.organizationId, u.organizationId), eq(users.id, u.id)));
@@ -164,7 +167,7 @@ export function passkeyRoutes(app: Hono<Env>, ctx: AppCtx, publicUrl?: string) {
   app.post('/api/v1/auth/reauth/passkey/options', async (c) => {
     const u = ctx.user(c);
     const creds = await credentialsOf(u.organizationId, u.id);
-    if (!creds.length) throw fail(409, 'No passkey registered');
+    if (!creds.length) throw fail(409, 'No passkey registered', { code: 'passkey_none' });
     const options = await generateAuthenticationOptions({ rpID: rp(c).rpID, userVerification: 'required', allowCredentials: creds.map((x) => ({ id: x.credentialId })) });
     return c.json({ challengeId: remember({ challenge: options.challenge, kind: 'reauth', organizationId: u.organizationId, userId: u.id }), options });
   });
@@ -173,7 +176,7 @@ export function passkeyRoutes(app: Hono<Env>, ctx: AppCtx, publicUrl?: string) {
     const u = ctx.user(c);
     const b = await body(c);
     const ch = take(b.challengeId, 'reauth');
-    if (ch.userId !== u.id || !(await assert(c, ch, b.response as AuthenticationResponseJSON, u.organizationId, u.id))) throw fail(400, 'The passkey was not accepted');
+    if (ch.userId !== u.id || !(await assert(c, ch, b.response as AuthenticationResponseJSON, u.organizationId, u.id))) throw fail(400, 'The passkey was not accepted', { code: 'passkey_rejected' });
     await db.update(sessions).set({ reauthAt: ctx.now() }).where(and(eq(sessions.organizationId, u.organizationId), eq(sessions.id, u.session.id)));
     await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'reauth', host: 'passkey' });
     return c.json({ ok: true });

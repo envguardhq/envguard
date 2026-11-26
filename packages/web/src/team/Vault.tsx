@@ -2,12 +2,13 @@
  * Vault (docs/design/static/sk/Vault.html): paths per project, masked values, reveal with 2FA (hidden after 30 s),
  * copy without showing, where a value is used and whether each environment already has it, versions with rollback.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Badge, Message, PageHeader, Loader } from '../ui.js';
-import { ago, api, can } from './api.js';
-import type { AuditEvent } from './Audit.js';
-import type { Screen } from './TeamApp.js';
-import { ErrorText, Field, Panel, btn, input } from './ui.js';
+import { useProject } from './useProject.js';
+import { ApiFailure, ago, api, can } from './api.js';
+import { actionLabel, type AuditEvent } from './Audit.js';
+import type { Screen, T } from './TeamApp.js';
+import { EnvField, ErrorText, Field, Panel, btn, input } from './ui.js';
 
 interface VaultStatus {
   state: 'disabled' | 'locked' | 'ready';
@@ -26,6 +27,37 @@ interface Item {
   usedBy: string[];
   deployed: 'current' | 'stale' | 'unknown';
 }
+/** 422 from write/rollback: the newest manifest rejects the value (QA-05). variables[i] ↔ reasons[i]; never the value. */
+interface Invalid {
+  variables: string[];
+  reasons: string[];
+  manifestVersion: string;
+}
+const invalidOf = (e: Error): Invalid | null =>
+  e instanceof ApiFailure && e.status === 422 && e.data.code === 'vault_value_invalid'
+    ? { variables: (e.data.variables as string[] | undefined) ?? [], reasons: (e.data.reasons as string[] | undefined) ?? [], manifestVersion: String(e.data.manifestVersion ?? '') }
+    : null;
+
+/** Warn, allow saving: lists what the manifest rejects; "… anyway" resends with force: true. */
+function InvalidWarning({ t, invalid, anyway, onAnyway, onCancel }: { t: T; invalid: Invalid; anyway: string; onAnyway: () => void; onCancel: () => void }) {
+  return (
+    <div role="alert" className="flex flex-col gap-2 bg-changed-bg border border-[#FEDF89] rounded-[10px] p-3 text-sm text-changed">
+      <strong>{t('vaultInvalid', { version: invalid.manifestVersion })}</strong>
+      <ul className="m-0 pl-5 flex flex-col gap-1">
+        {invalid.variables.map((v, i) => (
+          <li key={v}>
+            <code className="font-mono font-semibold">{v}</code>: {invalid.reasons[i] ?? ''}
+          </li>
+        ))}
+      </ul>
+      <div className="flex justify-end gap-2">
+        <button type="button" className={btn.secondary} onClick={onCancel}>{t('cancel')}</button>
+        <button type="button" className={btn.secondary} onClick={onAnyway}>{anyway}</button>
+      </div>
+    </div>
+  );
+}
+
 interface ProjectVault {
   enabled: boolean;
   items: Item[];
@@ -35,24 +67,25 @@ interface ProjectVault {
 export function Vault({ s }: { s: Screen }) {
   const { t, me, go, lang } = s;
   const [status, setStatus] = useState<VaultStatus | null>(null);
-  const [project, setProject] = useState<string | null>(null);
+  const [project, setProject] = useProject(status?.projects ?? null, (p) => p.enabled);
   const [data, setData] = useState<ProjectVault | null>(null);
   const [selected, setSelected] = useState<{ path: string; env: string } | null>(null);
   const [adding, setAdding] = useState<{ path: string; env: string } | null>(null);
   const [q, setQ] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [enableError, setEnableError] = useState<Error | null>(null);
+  const [snapshotEnvs, setSnapshotEnvs] = useState<string[]>([]);
   const [reload, setReload] = useState(0);
 
   useEffect(() => {
-    api.get<VaultStatus>('/api/v1/vault').then((st) => {
-      setStatus(st);
-      setProject((p) => p ?? st.projects[0]?.slug ?? null);
-    }, (e: Error) => setError(e.message));
+    api.get<VaultStatus>('/api/v1/vault').then(setStatus, (e: Error) => setError(e.message));
   }, [reload]);
   useEffect(() => {
     if (!project || status?.state !== 'ready') return;
     api.get<ProjectVault>(`/api/v1/projects/${encodeURIComponent(project)}/vault`).then(setData, (e: Error) => setError(e.message));
+    api.get<{ envs: { env: string }[] }>(`/api/v1/projects/${encodeURIComponent(project)}/envs`).then((r) => setSnapshotEnvs(r.envs.map((e) => e.env)), () => setSnapshotEnvs([]));
   }, [project, status, reload]);
+  const knownEnvs = useMemo(() => [...new Set([...snapshotEnvs, ...(data?.items ?? []).map((i) => i.env)])].sort(), [snapshotEnvs, data]);
 
   const paths = useMemo(() => {
     const map = new Map<string, Item[]>();
@@ -87,9 +120,12 @@ export function Vault({ s }: { s: Screen }) {
       <PageHeader crumb={`${project ?? ''} / Vault`} title={t('vaultTitle')}>
         <div className="flex flex-wrap items-end gap-3">
           {status.projects.length > 1 && (
-            <select aria-label={t('project')} className={`${input} w-auto font-mono`} value={project ?? ''} onChange={(e) => { setProject(e.target.value); setSelected(null); }}>
-              {status.projects.map((p) => <option key={p.slug}>{p.slug}</option>)}
-            </select>
+            <label className="flex flex-col gap-1.5 text-xs font-semibold text-ink-2">
+              {t('project')}
+              <select className="font-mono min-h-11 pl-3.5 pr-9 rounded-[10px] bg-white text-[15px] font-semibold text-ink border border-[#D0D5DD]" value={project ?? ''} onChange={(e) => { setProject(e.target.value); setSelected(null); setEnableError(null); }}>
+                {status.projects.map((p) => <option key={p.slug}>{p.slug}</option>)}
+              </select>
+            </label>
           )}
           {enabled && can(me, 'vault:write') && <button type="button" className={btn.primary} onClick={() => setAdding({ path: '', env: 'prod' })}>+ {t('vaultAdd')}</button>}
         </div>
@@ -103,11 +139,18 @@ export function Vault({ s }: { s: Screen }) {
         <Message
           title={t('vaultProjectOff')}
           text={t('vaultProjectOffText')}
-          action={can(me, 'system:manage') ? <button type="button" className={btn.primary} onClick={() => s.run(() => api.post(`/api/v1/projects/${encodeURIComponent(project ?? '')}/vault/enable`)).then(() => setReload((x) => x + 1), (e: Error) => setError(e.message))}>{t('vaultProjectEnable')}</button> : undefined}
+          action={
+            can(me, 'system:manage') ? (
+              <>
+                <button type="button" className={btn.primary} onClick={() => { setEnableError(null); s.run(() => api.post(`/api/v1/projects/${encodeURIComponent(project ?? '')}/vault/enable`)).then(() => setReload((x) => x + 1), (e: Error) => setEnableError(e)); }}>{t('vaultProjectEnable')}</button>
+                <ErrorText error={enableError} />
+              </>
+            ) : undefined
+          }
         />
       ) : (
         <>
-          {adding && <AddValue s={s} project={project ?? ''} initial={adding} onDone={(sel) => { setAdding(null); setSelected(sel); setReload((x) => x + 1); }} onCancel={() => setAdding(null)} />}
+          {adding && <AddValue s={s} project={project ?? ''} initial={adding} knownEnvs={knownEnvs} onDone={(sel) => { setAdding(null); setSelected(sel); setReload((x) => x + 1); }} onCancel={() => setAdding(null)} />}
           <div className="grid grid-cols-[minmax(260px,400px)_1fr] max-[1000px]:grid-cols-1 gap-5 items-start">
             <Panel>
               <div className="p-4"><input className={input} type="search" placeholder={t('vaultSearch')} value={q} onChange={(e) => setQ(e.target.value)} aria-label={t('vaultSearch')} /></div>
@@ -153,16 +196,21 @@ function Detail({ s, project, item, envs, onEnv, onChanged, onEdit }: { s: Scree
   const [shown, setShown] = useState<{ value: string; left: number } | null>(null);
   const [versions, setVersions] = useState<{ version: number; createdAt: string; by: string | null; fingerprint: string }[]>([]);
   const [access, setAccess] = useState<AuditEvent[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Error | null>(null);
   const [copied, setCopied] = useState(false);
+  const [restoring, setRestoring] = useState<number | null>(null); // version waiting for confirmation
+  const [invalid, setInvalid] = useState<Invalid | null>(null);
+  const [revealed, setRevealed] = useState(0); // a reveal is audited → reload "Who accessed it"
   const base = `/api/v1/projects/${encodeURIComponent(project)}/vault`;
 
+  // `item` is a new object after every parent reload (write, restore), so both lists refresh then too
   useEffect(() => {
     api.get<{ versions: typeof versions }>(`${base}/versions?env=${encodeURIComponent(item.env)}&path=${encodeURIComponent(item.path)}`).then((r) => setVersions(r.versions), () => {});
-    if (can(me, 'audit:read')) {
-      api.get<{ events: AuditEvent[] }>(`/api/v1/audit?project=${encodeURIComponent(project)}&limit=500`).then((r) => setAccess(r.events.filter((e) => e.key === item.path && e.action.startsWith('vault.')).slice(0, 6)), () => {});
-    }
-  }, [base, item, project, me]);
+  }, [base, item]);
+  useEffect(() => {
+    if (!can(me, 'audit:read')) return;
+    api.get<{ events: AuditEvent[] }>(`/api/v1/audit?project=${encodeURIComponent(project)}&limit=500`).then((r) => setAccess(r.events.filter((e) => e.key === item.path && e.action.startsWith('vault.')).slice(0, 6)), () => {});
+  }, [item, project, me, revealed]);
   useEffect(() => {
     if (!shown) return;
     if (shown.left <= 0) return setShown(null);
@@ -170,10 +218,32 @@ function Detail({ s, project, item, envs, onEnv, onChanged, onEdit }: { s: Scree
     return () => clearTimeout(id);
   }, [shown]);
 
-  const reveal = () => s.run(() => api.post<{ value: string }>(`${base}/reveal`, { env: item.env, path: item.path }));
-  const show = () => reveal().then((r) => setShown({ value: r.value, left: 30 }), (e: Error) => setError(e.message));
-  const copy = () => reveal().then((r) => navigator.clipboard?.writeText(r.value)).then(() => setCopied(true), (e: Error) => setError(e.message));
-  const rollback = (version: number) => s.run(() => api.post(`${base}/rollback`, { env: item.env, path: item.path, version })).then(onChanged, (e: Error) => setError(e.message));
+  const reveal = () => {
+    setError(null);
+    return s.run(() => api.post<{ value: string }>(`${base}/reveal`, { env: item.env, path: item.path })).then((r) => {
+      setRevealed((x) => x + 1);
+      return r;
+    });
+  };
+  const show = () => reveal().then((r) => setShown({ value: r.value, left: 30 }), (e: Error) => setError(e));
+  const copy = () => reveal().then((r) => navigator.clipboard?.writeText(r.value)).then(() => setCopied(true), (e: Error) => setError(e));
+  const rollback = (version: number, force = false) => {
+    setError(null);
+    setInvalid(null);
+    // s.run: the server requires a fresh 2FA confirmation for a rollback (as for Show)
+    return s.run(() => api.post(`${base}/rollback`, { env: item.env, path: item.path, version, ...(force ? { force: true } : {}) })).then(() => {
+      setRestoring(null);
+      onChanged();
+    }, (e: Error) => {
+      const bad = invalidOf(e);
+      if (bad) setInvalid(bad);
+      else setError(e);
+    });
+  };
+  const closeRestore = () => {
+    setRestoring(null);
+    setInvalid(null);
+  };
   const canReveal = can(me, 'vault:reveal');
 
   return (
@@ -203,13 +273,15 @@ function Detail({ s, project, item, envs, onEnv, onChanged, onEdit }: { s: Scree
             </div>
           </div>
           <p className="m-0 text-xs text-ink-2">{t('vaultRevealNote')}</p>
-          <ErrorText>{error}</ErrorText>
-          <div className="grid grid-cols-2 max-[800px]:grid-cols-1 gap-6">
+          <ErrorText error={error} />
+          <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] max-[800px]:grid-cols-1 gap-6">
             <div className="flex flex-col gap-2">
               <span className="text-xs font-semibold uppercase tracking-[0.06em] text-ink-2">{t('vaultUsedIn')}</span>
-              {envs.map((e) => (
-                <div key={e.env} className="flex items-center gap-2 text-sm">
-                  <code className="font-mono font-semibold">{e.usedBy[0] ?? e.path}</code>
+              {/* no variable uses the path: the server reports every env as 'unknown' – that is not "no snapshot yet" */}
+              {!item.usedBy.length && <span className="text-sm text-ink-2">{t('vaultNotInManifest')}</span>}
+              {item.usedBy.length > 0 && envs.map((e) => (
+                <div key={e.env} className="flex flex-wrap items-center gap-2 text-sm">
+                  <code className="font-mono font-semibold">{e.usedBy.join(', ')}</code>
                   <span className="text-ink-2">{e.env}</span>
                   {e.deployed === 'current' ? <Badge tone="added">{t('vaultSynced', { v: e.version })}</Badge> : e.deployed === 'stale' ? <Badge tone="changed">{t('vaultStale')}</Badge> : <Badge tone="neutral">{t('vaultUnknown')}</Badge>}
                 </div>
@@ -218,14 +290,27 @@ function Detail({ s, project, item, envs, onEnv, onChanged, onEdit }: { s: Scree
             </div>
             <div className="flex flex-col gap-2">
               <span className="text-xs font-semibold uppercase tracking-[0.06em] text-ink-2">{t('vaultVersions')}</span>
-              {versions.map((v, i) => (
-                <div key={v.version} className="flex items-center gap-2 text-sm">
-                  <Badge tone={i === 0 ? 'renamed' : 'neutral'}>v{v.version}</Badge>
-                  <span className="flex-1">{i === 0 ? t('vaultCurrent') : ''} {v.by ?? ''}</span>
-                  <span className="text-ink-2 text-xs">{ago(v.createdAt, lang)}</span>
-                  {i > 0 && can(me, 'vault:write') && <button type="button" className={btn.link} onClick={() => void rollback(v.version)}>{t('vaultRestore')}</button>}
+              <div className="grid grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-x-3 gap-y-2 text-sm">
+                {versions.map((v, i) => (
+                  <Fragment key={v.version}>
+                    <Badge tone={i === 0 ? 'renamed' : 'neutral'}>v{v.version}</Badge>
+                    <span className="truncate" title={v.by ?? undefined}>{[i === 0 ? t('vaultCurrent') : '', v.by ?? ''].filter(Boolean).join(' · ')}</span>
+                    <span className="text-ink-2 text-xs whitespace-nowrap">{ago(v.createdAt, lang)}</span>
+                    {i > 0 && can(me, 'vault:write') ? <button type="button" className={`${btn.link} whitespace-nowrap`} onClick={() => setRestoring(v.version)}>{t('vaultRestore')}</button> : <span />}
+                  </Fragment>
+                ))}
+              </div>
+              {restoring !== null && invalid && <InvalidWarning t={t} invalid={invalid} anyway={t('vaultRestoreAnyway')} onAnyway={() => void rollback(restoring, true)} onCancel={closeRestore} />}
+              {restoring !== null && !invalid && (
+                <div role="group" aria-label={t('vaultRestore')} className="flex flex-col gap-2.5 bg-changed-bg border border-[#FEDF89] rounded-[10px] p-3 text-sm text-changed">
+                  <span>{t('vaultRestoreConfirm', { v: restoring, env: item.env })}</span>
+                  <div className="flex justify-end gap-2">
+                    {/* focus lands on the safe choice */}
+                    <button type="button" className={btn.secondary} autoFocus onClick={closeRestore}>{t('cancel')}</button>
+                    <button type="button" className={btn.secondary} onClick={() => void rollback(restoring)}>{t('vaultRestore')} v{restoring}</button>
+                  </div>
                 </div>
-              ))}
+              )}
             </div>
           </div>
         </div>
@@ -237,7 +322,7 @@ function Detail({ s, project, item, envs, onEnv, onChanged, onEdit }: { s: Scree
               <li key={e.id} className="flex gap-2.5">
                 <span className={`w-2 h-2 rounded-full mt-1.5 ${e.action === 'vault.reveal' ? 'bg-[#F79009]' : e.action === 'vault.read' ? 'bg-[#12B76A]' : 'bg-accent-2'}`} aria-hidden="true" />
                 <span>
-                  <strong>{e.actorLabel ?? '—'}</strong> {t(`action_${e.action}` as never)} {e.env ? `(${e.env})` : ''}
+                  <strong>{e.actorLabel ?? '—'}</strong> {actionLabel(e.action, t)} {e.env ? `(${e.env})` : ''}
                   <br />
                   <span className="text-xs text-ink-2">{ago(e.occurredAt, lang)}</span>
                 </span>
@@ -250,12 +335,27 @@ function Detail({ s, project, item, envs, onEnv, onChanged, onEdit }: { s: Scree
   );
 }
 
-function AddValue({ s, project, initial, onDone, onCancel }: { s: Screen; project: string; initial: { path: string; env: string }; onDone: (sel: { path: string; env: string }) => void; onCancel: () => void }) {
+function AddValue({ s, project, initial, knownEnvs, onDone, onCancel }: { s: Screen; project: string; initial: { path: string; env: string }; knownEnvs: string[]; onDone: (sel: { path: string; env: string }) => void; onCancel: () => void }) {
   const { t } = s;
   const [path, setPath] = useState(initial.path);
   const [env, setEnv] = useState(initial.env);
   const [value, setValue] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [visible, setVisible] = useState(false);
+  const [error, setError] = useState<Error | null>(null);
+  const [invalid, setInvalid] = useState<Invalid | null>(null);
+  const save = (force: boolean) => {
+    setError(null);
+    setInvalid(null);
+    // s.run: the server requires a fresh 2FA confirmation for a write (as for Show)
+    s.run(() => api.call('PUT', `/api/v1/projects/${encodeURIComponent(project)}/vault/value`, { env, path, value, ...(force ? { force: true } : {}) })).then(() => {
+      setValue('');
+      onDone({ path, env });
+    }, (err: Error) => {
+      const bad = invalidOf(err);
+      if (bad) setInvalid(bad);
+      else setError(err);
+    });
+  };
   return (
     <Panel title={initial.path ? t('vaultNewVersionOf', { path: initial.path }) : t('vaultAdd')} subtitle={t('vaultWriteOnly')}>
       <form
@@ -263,21 +363,21 @@ function AddValue({ s, project, initial, onDone, onCancel }: { s: Screen; projec
         autoComplete="off"
         onSubmit={(e) => {
           e.preventDefault();
-          s.run(() => api.call('PUT', `/api/v1/projects/${encodeURIComponent(project)}/vault/value`, { env, path, value })).then(() => {
-            setValue('');
-            onDone({ path, env });
-          }, (err: Error) => setError(err.message));
+          save(false);
         }}
       >
-        <Field label={t('vaultPath')}><input className={`${input} font-mono`} required value={path} onChange={(e) => setPath(e.target.value)} placeholder="payments/gateway" readOnly={!!initial.path} /></Field>
-        <Field label={t('environment')}><input className={`${input} font-mono`} required value={env} onChange={(e) => setEnv(e.target.value)} /></Field>
-        <div className="col-span-full">
+        <Field label={t('vaultPath')}><input className={`${input} font-mono`} required value={path} onChange={(e) => { setPath(e.target.value); setInvalid(null); }} placeholder="payments/gateway" readOnly={!!initial.path} /></Field>
+        <EnvField label={t('environment')} newHint={t('environmentNew')} value={env} onChange={(v) => { setEnv(v); setInvalid(null); }} known={knownEnvs} required />
+        <div className="col-span-full flex flex-col gap-1.5">
+          {/* a textarea keeps multi-line values (PEM keys) intact; the dots come from CSS, the value stays as typed */}
           <Field label={t('vaultValue')}>
-            <textarea className={`${input} font-mono min-h-20 py-2.5`} required value={value} onChange={(e) => setValue(e.target.value)} spellCheck={false} data-testid="vault-input" />
+            <textarea className={`${input} font-mono min-h-20 py-2.5 ${visible ? '' : '[-webkit-text-security:disc]'}`} required value={value} onChange={(e) => { setValue(e.target.value); setInvalid(null); }} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} data-testid="vault-input" />
           </Field>
+          <button type="button" className={`${btn.link} self-start`} aria-pressed={visible} onClick={() => setVisible((x) => !x)}>{visible ? t('vaultInputHide') : t('vaultInputShow')}</button>
         </div>
+        {invalid && <div className="col-span-full"><InvalidWarning t={t} invalid={invalid} anyway={t('vaultSaveAnyway')} onAnyway={() => save(true)} onCancel={() => setInvalid(null)} /></div>}
         <div className="col-span-full flex justify-between items-center gap-3">
-          <ErrorText>{error}</ErrorText>
+          <ErrorText error={error} />
           <div className="flex gap-2 ml-auto">
             <button type="button" className={btn.secondary} onClick={onCancel}>{t('cancel')}</button>
             <button type="submit" className={btn.primary}>{t('vaultSave')}</button>

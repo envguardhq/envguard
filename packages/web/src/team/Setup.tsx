@@ -16,7 +16,7 @@ export function Setup({ t, me, onDone, lang, setLang }: { t: T; me: Me; onDone: 
         <p className="m-0 mt-1 text-ink-2">{step === 'password' ? t('setupPasswordText') : t('setupTotpText')}</p>
       </div>
       {step === 'password' ? <PasswordStep t={t} onDone={onDone} /> : <TotpStep t={t} onDone={onDone} />}
-      <button type="button" className={btn.link} onClick={() => api.post('/api/v1/auth/logout').finally(() => location.reload())}>
+      <button type="button" className={btn.link} onClick={() => api.post('/api/v1/auth/logout').finally(() => location.replace('/'))}>
         {t('logout')}
       </button>
     </AuthFrame>
@@ -24,17 +24,30 @@ export function Setup({ t, me, onDone, lang, setLang }: { t: T; me: Me; onDone: 
 }
 
 function PasswordStep({ t, onDone }: { t: T; onDone: () => void }) {
+  return <PasswordForm t={t} submitLabel={t('continue')} onSubmit={(current, password) => api.post('/api/v1/auth/password', { current, password }).then(onDone)} />;
+}
+
+/** Current password + the new one twice; the first login and Môj účet. Clears the fields after `onSubmit` succeeds. */
+export function PasswordForm({ t, submitLabel, onSubmit }: { t: T; submitLabel: string; onSubmit: (current: string, password: string) => Promise<unknown> }) {
   const [current, setCurrent] = useState('');
   const [password, setPassword] = useState('');
   const [again, setAgain] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Error | null>(null);
   return (
     <form
       className="flex flex-col gap-4"
       onSubmit={(e) => {
         e.preventDefault();
-        if (password !== again) return setError(t('passwordsDiffer'));
-        api.post('/api/v1/auth/password', { current, password }).then(onDone, (err: Error) => setError(err.message));
+        setError(null);
+        if (password !== again) return setError(new Error(t('passwordsDiffer')));
+        onSubmit(current, password).then(
+          () => {
+            setCurrent('');
+            setPassword('');
+            setAgain('');
+          },
+          (err: Error) => setError(err),
+        );
       }}
     >
       <Field label={t('currentPassword')}>
@@ -46,8 +59,8 @@ function PasswordStep({ t, onDone }: { t: T; onDone: () => void }) {
       <Field label={t('newPasswordAgain')}>
         <input className={input} type="password" autoComplete="new-password" required value={again} onChange={(e) => setAgain(e.target.value)} />
       </Field>
-      <ErrorText>{error}</ErrorText>
-      <button type="submit" className={btn.primary}>{t('continue')}</button>
+      <ErrorText error={error} />
+      <button type="submit" className={btn.primary}>{submitLabel}</button>
     </form>
   );
 }

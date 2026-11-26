@@ -43,10 +43,17 @@ function fieldChanges(a: VarSpec, b: VarSpec): FieldChange[] {
     .map((f) => ({ field: f, before: av[f], after: bv[f] }));
 }
 
-export function diffManifests(from: Manifest, to: Manifest): ReleaseDiff {
-  if (compareVersions(from.version, to.version) > 0) {
-    throw new Error(`Cannot diff backwards: ${from.version} is newer than ${to.version} (swap --from and --to)`);
+/** `from` is newer than `to`. UIs map `code`; the message names no CLI flags (the CLI adds its own hint). */
+export class DiffBackwardsError extends Error {
+  readonly code = 'diff_backwards';
+  constructor(readonly from: string, readonly to: string) {
+    super(`Cannot diff backwards: ${from} is newer than ${to}`);
+    this.name = 'DiffBackwardsError';
   }
+}
+
+export function diffManifests(from: Manifest, to: Manifest): ReleaseDiff {
+  if (compareVersions(from.version, to.version) > 0) throw new DiffBackwardsError(from.version, to.version);
   const steps = migrationsBetween(to.migrations, to.version, from.version);
   const trace = traceMigrations(Object.keys(from.vars), steps);
   const changes: ManifestChange[] = [];

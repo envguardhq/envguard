@@ -3,8 +3,8 @@
  * (public). Encryption and decryption happen here, in the browser (sendCrypto.ts); the server sees only ciphertext.
  * Extra password: Argon2id wraps the key in the link (#p=…); the recipient's password is checked here before the link is consumed.
  */
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { initialLang, saveLang, translate, type Lang } from '../i18n.js';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { codeText, initialLang, saveLang, translate, type Lang } from '../i18n.js';
 import { Badge, PageHeader, card, Loader } from '../ui.js';
 import { LangSwitch } from './Login.js';
 import { ago, api } from './api.js';
@@ -67,13 +67,31 @@ export function Send({ s }: { s: Screen }) {
   const [link, setLink] = useState<string | null>(null);
   const [rows, setRows] = useState<SendRow[] | null>(null);
   const [reload, setReload] = useState(0);
+  const loaded = useRef(false);
 
   useEffect(() => {
     void warmSodium().catch(() => {}); // whoever opens Send will encrypt – load the crypto now, not on click
   }, []);
   useEffect(() => {
-    api.get<{ sends: SendRow[] }>('/api/v1/send').then((r) => setRows(r.sends), (e: Error) => setError(e.message));
+    api.get<{ sends: SendRow[] }>('/api/v1/send').then(
+      (r) => {
+        loaded.current = true;
+        setRows(r.sends);
+      },
+      (e: Error) => !loaded.current && setError(e.message), // a failed background refresh keeps the last list
+    );
   }, [reload]);
+  // the recipient opens the link elsewhere: refresh when the sender comes back to this tab.
+  // ponytail: no polling – it would keep the session alive past the 1 h idle timeout; add a capped poll if needed.
+  useEffect(() => {
+    const refresh = () => document.visibilityState === 'visible' && setReload((x) => x + 1);
+    addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, []);
 
   const payload: SendPayload | null = file ?? (text ? { name: '', type: 'text/plain', data: new TextEncoder().encode(text) } : null);
   const pk = payload ? isPrivateKey(payload.name, payload.data) : false;
@@ -118,6 +136,7 @@ export function Send({ s }: { s: Screen }) {
       setText('');
       setPw('');
       setPw2('');
+      setUsePassword(false);
       setReload((x) => x + 1);
     } catch (e) {
       setError((e as Error).message);
@@ -219,7 +238,7 @@ export function Send({ s }: { s: Screen }) {
                   <Field label={t('sendPwLabel')} hint={t('sendPwHint', { n: MIN_PASSWORD })}>
                     <input className={input} type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} />
                   </Field>
-                  <Field label={t('newPasswordAgain')}>
+                  <Field label={t('sendPwAgain')}>
                     <input className={input} type="password" autoComplete="new-password" value={pw2} onChange={(e) => setPw2(e.target.value)} />
                   </Field>
                 </>
@@ -302,6 +321,12 @@ export function SendRecipient() {
     void warmSodium().catch(() => {}); // the recipient will decrypt – load the crypto while they read the page
   }, []);
   useEffect(() => {
+    // a new #… is a same-document navigation: start over like a new document (a spent link then says "already used")
+    const restart = () => location.reload();
+    addEventListener('hashchange', restart);
+    return () => removeEventListener('hashchange', restart);
+  }, []);
+  useEffect(() => {
     api.get<Meta>(`/api/v1/s/${encodeURIComponent(id)}/meta`).then(
       (m) => {
         if (!m.exists) setView({ kind: 'gone', title: 'sendNotFoundTitle' });
@@ -338,7 +363,10 @@ export function SendRecipient() {
       const res = await fetch(`/api/v1/s/${encodeURIComponent(id)}/open`, { method: 'POST', credentials: 'omit' });
       if (res.status === 410) return setView({ kind: 'gone', title: 'sendUsedTitle' });
       if (res.status === 404) return setView({ kind: 'gone', title: 'sendNotFoundTitle' });
-      if (!res.ok) return setView({ kind: 'error', text: ((await res.json().catch(() => ({}))) as { error?: string }).error ?? res.statusText });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+        return setView({ kind: 'error', text: codeText(lang, data, typeof data.error === 'string' ? data.error : res.statusText) });
+      }
       const blob = new Uint8Array(await res.arrayBuffer());
       let payload: SendPayload;
       setPhase('decrypt');
@@ -407,9 +435,12 @@ export function SendRecipient() {
         {view.url ? (
           <a className={`${btn.primary} no-underline`} href={view.url} download={p.name || 'envguard-send'}>{t('sendDownload', { name: p.name || 'envguard-send' })}</a>
         ) : (
-          <pre className="m-0 w-full box-border whitespace-pre-wrap break-all font-mono text-[13px] bg-navy-2 border border-navy-line rounded-[10px] p-3.5" data-testid="send-text">{new TextDecoder().decode(p.data)}</pre>
+          <>
+            <pre className="m-0 w-full box-border whitespace-pre-wrap break-all font-mono text-[13px] bg-navy-2 border border-navy-line rounded-[10px] p-3.5" data-testid="send-text">{new TextDecoder().decode(p.data)}</pre>
+            <CopyText text={new TextDecoder().decode(p.data)} label={t('copyValue')} done={t('copied')} />
+          </>
         )}
-        <p className="m-0 text-[13px] text-side text-center">{t('sendDoneText')}</p>
+        <p className="m-0 text-[13px] text-side text-center">{t(view.url ? 'sendDoneText' : 'sendDoneTextPlain')}</p>
       </>
     );
   }
@@ -424,6 +455,15 @@ export function SendRecipient() {
         <div className="w-full max-w-[440px] flex flex-col items-center gap-4">{body}</div>
       </main>
     </div>
+  );
+}
+
+function CopyText({ text, label, done }: { text: string; label: string; done: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button type="button" className={btn.primary} onClick={() => navigator.clipboard?.writeText(text).then(() => setCopied(true))}>
+      {copied ? done : label}
+    </button>
   );
 }
 

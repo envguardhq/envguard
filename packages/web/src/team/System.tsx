@@ -1,7 +1,8 @@
 /** System (docs/design/static/sk/System.html): server and database, login policy, licence (Community). */
 import { useEffect, useState, type ReactNode } from 'react';
 import { Badge, Message, PageHeader, Loader } from '../ui.js';
-import { api } from './api.js';
+import { codeText } from '../i18n.js';
+import { ApiFailure, api, failTitle } from './api.js';
 import type { Screen } from './TeamApp.js';
 import { Panel, btn, input } from './ui.js';
 
@@ -22,11 +23,11 @@ const Row = ({ label, children }: { label: string; children: ReactNode }) => (
 export function System({ s }: { s: Screen }) {
   const { t } = s;
   const [info, setInfo] = useState<SystemInfo | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Error | null>(null);
   useEffect(() => {
-    api.get<SystemInfo>('/api/v1/system').then(setInfo, (e: Error) => setError(e.message));
+    api.get<SystemInfo>('/api/v1/system').then(setInfo, (e: Error) => setError(e));
   }, []);
-  if (error) return <Message title={t('errorTitle')} text={error} />;
+  if (error) return <Message title={t(failTitle(error))} text={error.message} />;
   if (!info) return <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} />;
   const last = info.database.migrations.at(-1);
   return (
@@ -78,7 +79,8 @@ function VaultCard({ s }: { s: Screen }) {
   const { t, lang, go } = s;
   const [v, setV] = useState<VaultInfo | null>(null);
   const [bundle, setBundle] = useState('');
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  /** The server's answer, translated by its `code` when shown – so the text follows a language switch. */
+  const [msg, setMsg] = useState<{ ok: boolean; data: Record<string, unknown> } | null>(null);
   const [reload, setReload] = useState(0);
   useEffect(() => {
     api.get<VaultInfo>('/api/v1/vault').then(setV, () => {});
@@ -106,13 +108,13 @@ function VaultCard({ s }: { s: Screen }) {
             autoComplete="off"
             onSubmit={(e) => {
               e.preventDefault();
-              api.post('/api/v1/vault/recovery-test', { bundle }).then(
-                () => {
+              api.post<Record<string, unknown>>('/api/v1/vault/recovery-test', { bundle }).then(
+                (r) => {
                   setBundle('');
-                  setMsg({ ok: true, text: t('vaultTestOk') });
+                  setMsg({ ok: true, data: r });
                   setReload((x) => x + 1);
                 },
-                (err: Error) => setMsg({ ok: false, text: err.message }),
+                (err: Error) => setMsg({ ok: false, data: err instanceof ApiFailure ? err.data : { error: err.message } }),
               );
             }}
           >
@@ -121,7 +123,7 @@ function VaultCard({ s }: { s: Screen }) {
               <input className={`${input} font-mono`} type="password" placeholder="EGRK1-…" value={bundle} onChange={(e) => setBundle(e.target.value)} aria-label={t('vaultTest')} />
               <button type="submit" className={btn.secondary}>{t('vaultTestRun')}</button>
             </div>
-            {msg && <span className={`text-sm ${msg.ok ? 'text-added' : 'text-removed'}`}>{msg.text}</span>}
+            {msg && <span role={msg.ok ? 'status' : 'alert'} className={`text-sm ${msg.ok ? 'text-added' : 'text-removed'}`}>{codeText(lang, msg.data, typeof msg.data.error === 'string' ? msg.data.error : msg.ok ? t('code_recovery_key_matches') : t('errorTitle'))}</span>}
           </form>
         )}
         <span className="mt-4 text-sm font-semibold">{t('vaultProjects')}</span>

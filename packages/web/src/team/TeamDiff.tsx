@@ -6,6 +6,7 @@ import type { Info, ReleaseDiffResponse } from '../types.js';
 import { Message, Loader } from '../ui.js';
 import { api } from './api.js';
 import type { Screen } from './TeamApp.js';
+import { replaceQuery, useProject } from './useProject.js';
 
 interface ProjectList {
   projects: { slug: string; name: string; latestVersion: string | null }[];
@@ -13,17 +14,13 @@ interface ProjectList {
 
 export function TeamDiff({ s }: { s: Screen }) {
   const { t } = s;
-  const params = new URLSearchParams(location.search);
   const [projects, setProjects] = useState<ProjectList['projects'] | null>(null);
-  const [project, setProject] = useState<string | null>(params.get('project'));
+  const [project, setProject] = useProject(projects, (p) => p.latestVersion !== null);
   const [info, setInfo] = useState<Info | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    api.get<ProjectList>('/api/v1/projects').then((r) => {
-      setProjects(r.projects);
-      setProject((p) => p ?? r.projects.find((x) => x.latestVersion)?.slug ?? r.projects[0]?.slug ?? null);
-    }, (e: Error) => setError(e.message));
+    api.get<ProjectList>('/api/v1/projects').then((r) => setProjects(r.projects), (e: Error) => setError(e.message));
   }, []);
   useEffect(() => {
     if (!project) return;
@@ -53,14 +50,17 @@ export function TeamDiff({ s }: { s: Screen }) {
 
   if (error) return <Message title={t('errorTitle')} text={error} />;
   if (projects && !projects.length) return <Message title={t('noProjects')} text={t('noProjectsText')} />;
-  if (!info) return <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} />;
-  if (!info.latest) return <Message title={t('errorTitle')} text={t('noManifestTeam')} />;
+  // info of the previous project must not mount the diff of the new one
+  if (!info || info.project !== project) return <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} />;
   return (
     <ReleaseDiff key={project} info={info} t={t} profile="prod" load={load}>
       {projects && projects.length > 1 && (
         <label className="flex flex-col gap-1.5 text-xs font-semibold text-ink-2">
           {t('project')}
-          <select value={project ?? ''} onChange={(e) => setProject(e.target.value)} className="font-mono min-h-11 pl-3.5 pr-9 rounded-[10px] bg-white text-[15px] font-semibold text-ink border border-[#D0D5DD]">
+          <select value={project ?? ''} onChange={(e) => {
+              replaceQuery({ from: null, to: null }); // versions of the previous project
+              setProject(e.target.value);
+            }} className="font-mono min-h-11 pl-3.5 pr-9 rounded-[10px] bg-white text-[15px] font-semibold text-ink border border-[#D0D5DD]">
             {projects.map((p) => <option key={p.slug} value={p.slug}>{p.slug}</option>)}
           </select>
         </label>

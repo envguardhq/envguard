@@ -17,13 +17,13 @@ export function VaultSetup({ s }: { s: Screen }) {
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [stored, setStored] = useState(false);
   const [done, setDone] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Error | null>(null);
   const [copied, setCopied] = useState(false);
   const step = done ? 4 : setup ? 3 : 1;
 
   const start = () => {
     setError(null);
-    s.run(() => api.post<NonNullable<typeof setup>>('/api/v1/vault/setup/start', { method })).then(setSetup, (e: Error) => setError(e.message));
+    s.run(() => api.post<NonNullable<typeof setup>>('/api/v1/vault/setup/start', { method })).then(setSetup, (e: Error) => setError(e));
   };
   const confirm = () => {
     if (!setup) return;
@@ -35,7 +35,7 @@ export function VaultSetup({ s }: { s: Screen }) {
         setSharesBack('');
         setDone(true);
       },
-      (e: Error) => setError(e.message),
+      (e: Error) => setError(e),
     );
   };
 
@@ -127,13 +127,18 @@ export function VaultSetup({ s }: { s: Screen }) {
               ) : (
                 <>
               <div className="bg-navy rounded-[14px] p-5 flex flex-wrap items-center justify-between gap-3">
-                <code className="font-mono text-[17px] tracking-[0.04em] text-white break-all" data-testid="recovery-bundle">{setup.bundle}</code>
+                <code className="font-mono text-[17px] tracking-[0.04em] text-white break-all" data-testid="recovery-bundle">
+                  {/* the prefix is dimmed: it is not one of the numbered groups (textContent stays the exact key) */}
+                  <span className="text-[#A5B4FC]">{setup.bundle?.slice(0, 6)}</span>
+                  {setup.bundle?.slice(6)}
+                </code>
                 <div className="flex gap-2">
                   <button type="button" className="border border-navy-line bg-navy-2 text-white rounded-[10px] px-4 min-h-10 text-sm font-semibold cursor-pointer" onClick={() => print()}>{t('vsPrint')}</button>
                   <button type="button" className="border border-navy-line bg-navy-2 text-white rounded-[10px] px-4 min-h-10 text-sm font-semibold cursor-pointer" onClick={() => navigator.clipboard?.writeText(setup.bundle ?? '').then(() => setCopied(true))}>{copied ? t('copied') : t('copyValue')}</button>
                 </div>
               </div>
               <p className="m-0 text-sm text-changed">{t('vsOnce')}</p>
+              <p className="m-0 text-sm text-ink-2">{t('vsGroupHint')}</p>
               <div className="flex flex-wrap items-end justify-between gap-4">
                 <label className="flex items-center gap-2.5 text-sm">
                   <input type="checkbox" className="w-[18px] h-[18px] accent-accent" checked={stored} onChange={(e) => setStored(e.target.checked)} />
@@ -149,14 +154,14 @@ export function VaultSetup({ s }: { s: Screen }) {
               </div>
                 </>
               )}
-              <ErrorText>{error}</ErrorText>
+              <ErrorText error={error} />
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <span className="bg-changed-bg border border-[#FEDF89] rounded-[10px] px-3.5 py-2.5 text-[13px] text-changed">⚠ {t('vsWarn')}</span>
                 <button type="submit" className={btn.primary} disabled={!stored}>{t('vsConfirm')}</button>
               </div>
             </form>
           )}
-          {!setup && <ErrorText>{error}</ErrorText>}
+          {!setup && <ErrorText error={error} />}
         </>
       )}
     </>

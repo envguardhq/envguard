@@ -4,8 +4,9 @@
  * When values are invalid and something is missing at the same time, 4 wins (sync fixes both).
  */
 import pc from 'picocolors';
-import { checkAction, checkEnv, parse as parseEnv, warnings as envWarnings, type CheckItem, type CheckResult, type Manifest } from '@envguard/core';
+import { checkAction, checkEnv, parse as parseEnv, unknownEnvOverrides, warnings as envWarnings, type CheckItem, type CheckResult, type Manifest } from '@envguard/core';
 import { parse } from '../args.js';
+import { profileEnvs } from '../config.js';
 import { context } from '../context.js';
 import { ExitCode } from '../exit-codes.js';
 import { CliError, type Io } from '../io.js';
@@ -130,8 +131,11 @@ export async function run(args: string[], io: Io): Promise<number> {
       io.stderr(`warning: vault not checked: ${(e as Error).message}\n`);
     }
   }
-  const code = exitCodeOf(result, Boolean(opts.strict));
-  const docWarnings = envWarnings(doc).map((w) => w.message);
+  // schema overrides for an environment no profile uses never apply (QA-04): a warning, exit 5 only with --strict
+  const overrides = unknownEnvOverrides(manifest.vars, profileEnvs(ctx.config.values)).map((w) => `${w.key}: ${w.message}`);
+  let code = exitCodeOf(result, Boolean(opts.strict));
+  if (code === ExitCode.Ok && opts.strict && overrides.length) code = ExitCode.WarningsOnly;
+  const docWarnings = [...envWarnings(doc).map((w) => w.message), ...overrides];
 
   if (opts.json) {
     io.stdout(

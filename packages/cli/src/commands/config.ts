@@ -5,6 +5,8 @@ import { CliError, type Io } from '../io.js';
 
 export const help = 'Show the merged .envguardrc configuration (config list [--show-origin] [--json])';
 
+export const usage = 'Usage: envguard config list [--show-origin] [--json]';
+
 export async function run(args: string[], io: Io): Promise<number> {
   const { values: opts, positionals } = parse(args, {
     'show-origin': { type: 'boolean' },
@@ -12,7 +14,7 @@ export async function run(args: string[], io: Io): Promise<number> {
     profile: { type: 'string' },
     registry: { type: 'string' },
   }, { positionals: true });
-  if (positionals[0] !== 'list') throw new CliError(ExitCode.Usage, 'Usage: envguard config list [--show-origin] [--json]');
+  if (positionals[0] !== 'list') throw new CliError(ExitCode.Usage, usage);
   const { values, warnings } = loadConfig(io, { profile: opts.profile, registry: opts.registry });
   for (const w of warnings) io.stderr(`warning: ${w}\n`);
 

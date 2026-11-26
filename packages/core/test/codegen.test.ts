@@ -28,7 +28,7 @@ describe('generated TypeScript loader', () => {
   });
 
   it('applies env overrides and reports every problem without values', () => {
-    expect(() => mod.loadEnv(valid, { env: 'production' })).toThrow(/SENTRY_DSN: Missing required value/);
+    expect(() => mod.loadEnv(valid, { env: 'prod' })).toThrow(/SENTRY_DSN: Missing required value/);
     try {
       mod.loadEnv({ ...valid, SMTP_PORT: 'sentinel-x', PAYMENT_API_KEY: 'sentinel-y', APP_KEY: undefined });
       expect.unreachable();

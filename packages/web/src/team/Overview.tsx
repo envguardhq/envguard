@@ -1,5 +1,5 @@
 /** Prehľad (docs/design/static/sk/Projects.html): projects, recent activity, expiring tokens, quick start. */
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Badge, card, Message, PageHeader, Loader } from '../ui.js';
 import { ago, api, can } from './api.js';
 import { auditTitle, type AuditEvent } from './Audit.js';
@@ -106,7 +106,7 @@ export function Overview({ s }: { s: Screen }) {
           <div className="bg-navy rounded-[16px] p-5 flex flex-col gap-3 text-white">
             <span className="text-xs font-semibold tracking-[0.08em] uppercase text-[#A5B4FC]">{t('quickStart')}</span>
             <span className="text-[15px]">{t('quickStartText')}</span>
-            <pre className="m-0 font-mono text-[13px] bg-navy-2 border border-navy-line rounded-[10px] p-3.5 text-[#E6EAF0] whitespace-pre-wrap">{`envguard init\nenvguard export --version 1.0.0 --publish\nenvguard check --profile prod --registry`}</pre>
+            <pre className="m-0 font-mono text-[13px] bg-navy-2 border border-navy-line rounded-[10px] p-3.5 text-[#E6EAF0] whitespace-pre-wrap">{`envguard login --registry ${location.origin}\nenvguard init\nenvguard export --version 1.0.0 --publish\nenvguard check --profile local`}</pre>
           </div>
         </div>
       </div>
@@ -118,24 +118,29 @@ function NewProject({ s, onDone }: { s: Screen; onDone: () => void }) {
   const { t } = s;
   const [slug, setSlug] = useState('');
   const [name, setName] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Error | null>(null);
+  const hintId = useId();
   return (
     <Panel title={t('newProject')} subtitle={t('newProjectText')}>
       <form
         className="px-5 pb-5 grid grid-cols-[1fr_1fr_auto] gap-3 items-end"
         onSubmit={(e) => {
           e.preventDefault();
-          s.run(() => api.post('/api/v1/projects', { slug, ...(name ? { name } : {}) })).then(onDone, (err: Error) => setError(err.message));
+          setError(null);
+          s.run(() => api.post('/api/v1/projects', { slug, ...(name ? { name } : {}) })).then(onDone, (err: Error) => setError(err));
         }}
       >
         <Field label={t('projectSlug')}>
-          <input className={`${input} font-mono`} required pattern="[a-z0-9][a-z0-9._\-]*" value={slug} onChange={(e) => setSlug(e.target.value)} placeholder="shop-backend" />
+          {/* = SLUG in packages/server/src/routes/manage.ts */}
+          <input className={`${input} font-mono`} required pattern="[a-z0-9][a-z0-9._\-]*" maxLength={100} title={t('projectSlugHint')} aria-describedby={hintId} value={slug} onChange={(e) => setSlug(e.target.value)} placeholder="shop-backend" />
         </Field>
         <Field label={t('projectName')}>
           <input className={input} value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
         <button type="submit" className={btn.primary}>{t('create')}</button>
-        <div className="col-span-3"><ErrorText>{error}</ErrorText></div>
+        {/* below the row, not as a Field hint: the inputs and the button stay aligned */}
+        <span id={hintId} className="col-span-3 -mt-1 text-xs text-ink-2">{t('projectSlugHint')}</span>
+        <div className="col-span-3"><ErrorText error={error} /></div>
       </form>
     </Panel>
   );

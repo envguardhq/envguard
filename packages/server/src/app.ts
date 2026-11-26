@@ -16,7 +16,7 @@ import { ensureAuditPartitions } from './db/audit-partitions.js';
 import type { Db } from './db/client.js';
 import type { SqlClient } from './db/migrate.js';
 import { auditEvents } from './db/schema.js';
-import { ApiError, fail, type AppCtx, type Env } from './http.js';
+import { ApiError, STATUS_CODES, fail, type AppCtx, type Env } from './http.js';
 import { authRoutes } from './routes/auth.js';
 import { manageRoutes } from './routes/manage.js';
 import { passkeyRoutes } from './routes/passkeys.js';
@@ -87,21 +87,21 @@ export function createApp(opts: AppOptions) {
     },
     async project(c, permission) {
       const principal = c.get('principal');
-      if (!principal.permissions.has(permission)) throw fail(403, principal.kind === 'token' ? `Token lacks scope ${permission}` : `Your role does not allow ${permission}`);
+      if (!principal.permissions.has(permission)) throw fail(403, principal.kind === 'token' ? `Token lacks scope ${permission}` : `Your role does not allow ${permission}`, { code: principal.kind === 'token' ? 'token_scope_missing' : 'forbidden_permission', permission });
       const p = await findProject(db, principal.organizationId, c.req.param('p') ?? '');
-      if (!p) throw fail(404, 'Project not found');
-      if (principal.projectId && principal.projectId !== p.id) throw fail(403, 'Token is not valid for this project');
+      if (!p) throw fail(404, 'Project not found', { code: 'project_not_found' });
+      if (principal.projectId && principal.projectId !== p.id) throw fail(403, 'Token is not valid for this project', { code: 'token_wrong_project' });
       return { ...p, organizationId: principal.organizationId, principal };
     },
     user(c, permission) {
       const p = c.get('principal');
-      if (p.kind !== 'user' || !p.session || !p.user) throw fail(403, 'Sign in to the web to do this (tokens cannot)');
-      if (permission && !p.permissions.has(permission)) throw fail(403, `Your role does not allow ${permission}`);
+      if (p.kind !== 'user' || !p.session || !p.user) throw fail(403, 'Sign in to the web to do this (tokens cannot)', { code: 'session_required' });
+      if (permission && !p.permissions.has(permission)) throw fail(403, `Your role does not allow ${permission}`, { code: 'forbidden_permission', permission });
       return p as ReturnType<AppCtx['user']>;
     },
     requireReauth(c) {
       const s = c.get('principal').session;
-      if (!s?.reauthAt || now().getTime() - s.reauthAt.getTime() > REAUTH_MS) throw fail(403, 'Confirm with a code from your authenticator app', { reauthRequired: true });
+      if (!s?.reauthAt || now().getTime() - s.reauthAt.getTime() > REAUTH_MS) throw fail(403, 'Confirm with a code from your authenticator app', { code: 'reauth_required', reauthRequired: true });
     },
     actor(c) {
       const p = c.get('principal');
@@ -110,14 +110,14 @@ export function createApp(opts: AppOptions) {
   };
 
   app.onError((e, c) => {
-    if (e instanceof ApiError) return c.json({ error: e.message, ...e.extra }, e.status);
-    if (e instanceof VaultError) return c.json({ error: e.message }, e.status);
-    if (e instanceof HTTPException) return c.json({ error: e.message }, e.status);
+    if (e instanceof ApiError) return c.json({ error: e.message, code: STATUS_CODES[e.status], ...e.extra }, e.status);
+    if (e instanceof VaultError) return c.json({ error: e.message, code: e.code ?? STATUS_CODES[e.status] }, e.status);
+    if (e instanceof HTTPException) return c.json({ error: e.message, code: STATUS_CODES[e.status] ?? 'error' }, e.status);
     // Drizzle wraps driver errors with the SQL and its parameters (token hashes…) – log only the innermost driver error
     let root: Error = e;
     while (root.cause instanceof Error) root = root.cause;
     log(`envguard-server: internal error: ${root.name}: ${root.message}`);
-    return c.json({ error: 'Internal error' }, 500);
+    return c.json({ error: 'Internal error', code: 'internal' }, 500);
   });
 
   app.use('/api/*', async (c, next) => {
@@ -137,14 +137,14 @@ export function createApp(opts: AppOptions) {
       principal = await sessionPrincipal(db, getCookie(c, SESSION_COOKIE), now());
       if (principal && !['GET', 'HEAD'].includes(c.req.method)) {
         const origin = c.req.header('origin');
-        if (origin !== undefined && new URL(origin).host !== c.req.header('host')) throw fail(403, 'Cross-origin request refused');
-        if (!safeEqual(c.req.header('x-csrf-token') ?? '', principal.session?.csrf ?? '')) throw fail(403, 'Missing or wrong CSRF token – reload the page');
+        if (origin !== undefined && new URL(origin).host !== c.req.header('host')) throw fail(403, 'Cross-origin request refused', { code: 'cross_origin' });
+        if (!safeEqual(c.req.header('x-csrf-token') ?? '', principal.session?.csrf ?? '')) throw fail(403, 'Missing or wrong CSRF token – reload the page', { code: 'csrf_invalid' });
       }
       if (principal?.session?.setupRequired.length && !c.req.path.startsWith('/api/v1/auth/')) {
-        throw fail(403, 'Finish setting up your account first', { setupRequired: principal.session.setupRequired });
+        throw fail(403, 'Finish setting up your account first', { code: 'setup_required', setupRequired: principal.session.setupRequired });
       }
     }
-    if (!principal) throw fail(401, bearer !== undefined ? 'Missing, unknown or expired token' : 'Not signed in');
+    if (!principal) throw fail(401, bearer !== undefined ? 'Missing, unknown or expired token' : 'Not signed in', { code: bearer !== undefined ? 'token_invalid' : 'not_signed_in' });
     c.set('principal', principal);
     await next();
   });
@@ -157,7 +157,7 @@ export function createApp(opts: AppOptions) {
   snapshotRoutes(app, ctx);
   vaultRoutes(app, ctx, vault);
   sendRoutes(app, ctx, opts.sendBlobs);
-  app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404));
+  app.all('/api/*', (c) => c.json({ error: 'Not found', code: 'not_found' }, 404));
 
   // --- team web ----------------------------------------------------------------------------------------------------
   const webDir = opts.webDir;

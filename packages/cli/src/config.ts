@@ -109,6 +109,11 @@ export function profileValues(config: Config, name: string): Map<string, ConfigV
   return out;
 }
 
+/** Environment of every profile (`env =`, else the profile name) – the names `env.<name>` overrides can match. */
+export function profileEnvs(config: Config): string[] {
+  return profileNames(config).map((name) => profileValues(config, name).get('env')?.value ?? name);
+}
+
 export function profileNames(config: Config): string[] {
   const names = new Set<string>();
   for (const k of config.keys()) {

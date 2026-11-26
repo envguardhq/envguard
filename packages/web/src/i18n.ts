@@ -13,8 +13,23 @@ export function translate(lang: Lang, key: Key, params: Record<string, string | 
   return text.replace(/\{(\w+)\}/g, (all, name: string) => (params[name] !== undefined ? String(params[name]) : all));
 }
 
+/**
+ * A server answer's `code` in the user's language (QA-08): the `code_<code>` text with the answer's fields as
+ * {params} (`{error}` is the server's English message). Falls back to `fallback` (the server's `error`) when the code
+ * has no text or the text needs a field the answer lacks.
+ */
+export function codeText(lang: Lang, data: Record<string, unknown>, fallback: string): string {
+  const key = `code_${String(data.code)}`;
+  if (typeof data.code !== 'string' || !(key in DICTS.sk)) return fallback;
+  const params: Record<string, string | number> = { error: fallback };
+  for (const [k, v] of Object.entries(data)) if (typeof v === 'string' || typeof v === 'number') params[k] = v;
+  const text = translate(lang, key as Key, params);
+  return /\{\w+\}/.test(text) ? fallback : text;
+}
+
 const STORAGE = 'envguard.lang';
 
+/** The saved language (or the browser's) – also the current one, since every switch is saved (saveLang). */
 export function initialLang(): Lang {
   const saved = globalThis.localStorage?.getItem(STORAGE);
   if (saved === 'sk' || saved === 'en') return saved;

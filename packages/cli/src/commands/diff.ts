@@ -10,7 +10,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { hostname } from 'node:os';
 import pc from 'picocolors';
-import { compareEnvs, createFingerprinter, diffManifests, getValue, isVersion, parse as parseEnv, parseManifest, type CompareItem, type Manifest, type SideValue } from '@envguard/core';
+import { compareEnvs, createFingerprinter, DiffBackwardsError, diffManifests, getValue, isVersion, parse as parseEnv, parseManifest, type CompareItem, type Manifest, type SideValue } from '@envguard/core';
 import { parse } from '../args.js';
 import { context, type Context } from '../context.js';
 import { ExitCode } from '../exit-codes.js';
@@ -19,6 +19,7 @@ import { call, fetchManifest, registryOf } from '../registry.js';
 import { loadManifest, openTarget } from '../target.js';
 
 export const help = 'Compare versions or environments (secrets masked)';
+export const usage = 'Usage: envguard diff --from <manifest|version> [--to …] | diff <profile> | diff <profileA> <profileB>';
 
 const v = (version: string) => (version.startsWith('v') ? version : `v${version}`);
 
@@ -45,7 +46,7 @@ function releaseDiff(io: Io, from: Manifest, to: Manifest, json: boolean): numbe
   try {
     d = diffManifests(from, to);
   } catch (e) {
-    throw new CliError(ExitCode.Usage, (e as Error).message);
+    throw new CliError(ExitCode.Usage, e instanceof DiffBackwardsError ? `${e.message} (swap --from and --to)` : (e as Error).message);
   }
   if (json) {
     io.stdout(`${JSON.stringify(d, null, 2)}\n`);

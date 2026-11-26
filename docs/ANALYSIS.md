@@ -332,7 +332,7 @@ esac
 
 **Príkaz `login`** uloží token do `~/.envguardrc` (`//host/:_authToken`, práva 0600) po overení cez `GET /api/v1/whoami`. V Community si vývojár vytvorí osobný token vo webe (Tokeny → Osobný) a vloží ho do terminálu alebo cez stdin; device flow cez firemné IdP je Enterprise (F4). Pre stroje sa token odovzdá cez `ENVGUARD_TOKEN` a nikam sa neukladá.
 
-**Príkaz `schema lint`** (`envguard schema lint [--strict]`) overí `env.schema.yaml` a upozorní na riskantné neuvodzovkové hodnoty; s `--strict` skončí kódom 5, chyby schémy kódom 2.
+**Príkaz `schema lint`** (`envguard schema lint [--strict]`) overí `env.schema.yaml` a upozorní na riskantné neuvodzovkové hodnoty a na override `env.<name>`, ktorého názov nezodpovedá prostrediu žiadneho profilu v `.envguardrc` (rovnaké varovanie dá aj `check`; QA-04); s `--strict` skončí kódom 5, chyby schémy kódom 2.
 
 **Príkaz `init`** pripraví existujúci projekt. Z aktuálneho `.env` vygeneruje `env.schema.yaml` – typy odhadne (URL, port, číslo, boolean; dlhé náhodné reťazce označí ako `secret`) – a založí `.envguardrc` s profilom `local`. Odhad typov treba skontrolovať; hodnoty z `.env` sa do schémy nikdy neprepíšu.
 
@@ -475,9 +475,9 @@ interface AuthProvider {
 - **Dáta:** `users` (e-mail, meno, stav) a `identities` (používateľ, poskytovateľ, subject). Jeden používateľ môže mať lokálnu aj SSO identitu.
 - **Prvé SSO prihlásenie:** účet sa založí automaticky (just-in-time) a rola sa odvodí zo skupín v IdP. Bez zhody so skupinou dostane používateľ len rolu Viewer alebo žiadny prístup – podľa nastavenia.
 - **Knižnice:** `openid-client` pre OIDC, `@node-saml/node-saml` pre SAML, `@node-rs/argon2` pre heslá, `otpauth` pre TOTP, `@simplewebauthn/server` pre passkeys.
-- **Relácia:** záznam na serveri + cookie `__Host-eg_session` (`HttpOnly`, `Secure`, `SameSite=Lax`), CSRF token pre zmeny a kontrola hlavičky `Origin`, odhlásenie po nečinnosti (predvolene 1 h, maximálne 12 h). Po 5 chybných pokusoch sa účet na 15 min zamkne. Admin zatiaľ ruší relácie zablokovaním používateľa alebo resetom hesla/2FA; samostatné „zrušiť relácie“ je otvorené.
+- **Relácia:** záznam na serveri + cookie `__Host-eg_session` (`HttpOnly`, `Secure`, `SameSite=Lax`), CSRF token pre zmeny a kontrola hlavičky `Origin`, odhlásenie po nečinnosti (predvolene 1 h, maximálne 12 h). Po 5 chybných pokusoch sa účet na 15 min zamkne. Admin ruší relácie zablokovaním používateľa alebo resetom hesla/2FA. Používateľ v „Môj účet“ vidí svoje aktívne relácie a môže zrušiť jednu alebo všetky ostatné; zmena vlastného hesla aj reset vlastnej 2FA ukončia ostatné relácie (QA UX-06, 26. 11. 2026).
 - **Roly v Community (globálne):** Viewer – manifesty a snapshoty; Operator – navyše hlásenie stavu, čítanie vaultu pri sync, Send; Maintainer – navyše publish, audit, zápis a zobrazenie vo vaulte, tokeny, projekty; Admin – navyše používatelia a systém (záloha vaultu). Token nikdy nedostane viac, než má rola toho, kto ho vytvára.
-- **Opätovné overenie:** vytvorenie tokenu, správa používateľov, pridanie passkey, nastavenie vaultu a zobrazenie hodnoty z vaultu si vyžiada nové overenie (pri OIDC `max_age=0`, lokálne TOTP alebo passkey), platné 5 min. Mazanie projektu zatiaľ neexistuje.
+- **Opätovné overenie:** vytvorenie tokenu, správa používateľov, pridanie passkey, nastavenie vaultu, zobrazenie, zápis a obnovenie (rollback) hodnoty vo vaulte, zmena vlastného hesla (mimo prvého prihlásenia) a reset vlastnej 2FA si vyžiada nové overenie (pri OIDC `max_age=0`, lokálne TOTP alebo passkey), platné 5 min. Mazanie projektu zatiaľ neexistuje.
 - **Núdzový prístup:** pri vynútenom SSO ostávajú 1–2 lokálne admin účty s passkey pre prípad výpadku IdP. Každé ich prihlásenie pošle upozornenie.
 - **Prvý admin:** vytvorí sa príkazom `envguard-server create-admin` na serveri. Žiadne predvolené heslo.
 
@@ -543,6 +543,8 @@ PAYMENT_API_KEY:
 
 - Verzie každej hodnoty s návratom na predchádzajúcu.
 - Zobrazenie hodnoty vo webe len po opätovnom overení (2FA alebo passkey), na 30 s, s auditom „kto a kedy zobrazil“. Kopírovanie bez zobrazenia. Vault sa zapína per projekt.
+- Zápis novej hodnoty aj obnovenie staršej verzie (rollback) tiež vyžadujú opätovné overenie (rozhodnutie 26. 11. 2026, QA UX-03). Restore sa vo webe najprv potvrdí, hodnota sa píše do maskovaného poľa.
+- Pri zápise a rollbacku server overí hodnotu proti premenným posledného manifestu so `source: vault:<cesta>` (vrátane override pre prostredie). Pri nezhode vráti 422 `vault_value_invalid` (len názvy premenných a dôvody, nikdy hodnotu); web ukáže varovanie a hodnotu uloží až po potvrdení (`force: true`). Rozhodnutie 26. 11. 2026, QA-05.
 - Upozornenie na staré kľúče a pripomienka rotácie – budúca funkcia, príde spolu s rotáciami.
 - **Bezpečné odovzdanie cez UI:** jednorazový odkaz s platnosťou (napr. 24 h, 1 zobrazenie). Hodnota sa zašifruje v prehliadači a kľúč je len v časti URL za `#`, takže server ho nikdy nevidí. Opačný smer – „požiadavka na secret“ – pošle externému dodávateľovi odkaz, cez ktorý kľúč vloží priamo do vaultu.
 

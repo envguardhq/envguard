@@ -13,9 +13,9 @@ import { CliError, type Io } from '../io.js';
 import { registryOf } from '../registry.js';
 import { encryptSend, isPrivateKey, lockKey, MIN_PASSWORD } from '../send-crypto.js';
 
-export const help = 'Share a file or secret via a one-time link';
+export const help = 'Share a file (e.g. one with secrets) via a one-time link';
 const MAX_BYTES = 10 * 1024 * 1024;
-const USAGE = 'Usage: envguard send <file> [--expires 1h…7d] [--views 1…10] [--password]';
+export const usage = 'Usage: envguard send <file> [--expires 1h…7d] [--views 1…10] [--password]';
 
 function hoursOf(raw: string): number {
   const m = /^(\d{1,3})([hd])$/.exec(raw);
@@ -26,7 +26,7 @@ function hoursOf(raw: string): number {
 
 export async function run(args: string[], io: Io): Promise<number> {
   const { values, positionals } = parse(args, { expires: { type: 'string' }, views: { type: 'string' }, registry: { type: 'string' }, password: { type: 'boolean' } }, { positionals: true });
-  if (positionals.length !== 1) throw new CliError(ExitCode.Usage, USAGE);
+  if (positionals.length !== 1) throw new CliError(ExitCode.Usage, usage);
   let hours = hoursOf(values.expires ?? '24h');
   let views = Number(values.views ?? 1);
   if (!Number.isInteger(views) || views < 1 || views > 10) throw new CliError(ExitCode.Usage, '--views must be a whole number from 1 to 10');
@@ -36,7 +36,7 @@ export async function run(args: string[], io: Io): Promise<number> {
   try {
     size = statSync(file).size;
   } catch {
-    throw new CliError(ExitCode.Usage, `File not found: ${file}`);
+    throw new CliError(ExitCode.Usage, 'File not found (envguard send expects a path to a file)'); // never echo: may be a secret typed instead of a file name
   }
   if (size > MAX_BYTES) throw new CliError(ExitCode.Usage, `${basename(file)} is larger than 10 MB`);
   const data = new Uint8Array(readFileSync(file));

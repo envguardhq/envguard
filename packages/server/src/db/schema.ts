@@ -14,7 +14,7 @@ export const ROLES = ['admin', 'maintainer', 'operator', 'viewer'] as const;
 export const AUDIT_ACTIONS = [
   'publish', 'sync', 'generate', 'rename', 'remove',
   'token.create', 'token.revoke',
-  'login', 'login.failed', 'logout', 'reauth', 'totp.enroll', 'password.change', 'passkey.add', 'passkey.remove',
+  'login', 'login.failed', 'logout', 'reauth', 'totp.enroll', 'totp.reset', 'password.change', 'passkey.add', 'passkey.remove', 'session.revoke',
   'user.create', 'user.update', 'project.create',
   'snapshot', 'fingerprint_key.read', 'env.reveal',
   'vault.setup', 'vault.recover', 'vault.recovery_test', 'vault.write', 'vault.reveal', 'vault.read', 'vault.rollback',

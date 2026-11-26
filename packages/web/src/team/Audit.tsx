@@ -28,7 +28,7 @@ const GROUPS: { id: string; label: Key; match: (a: string) => boolean }[] = [
   { id: 'sync', label: 'filterSync', match: (a) => ['sync', 'snapshot', 'generate', 'rename', 'remove'].includes(a) },
   { id: 'vault', label: 'filterVault', match: (a) => a.startsWith('vault.') },
   { id: 'send', label: 'filterSend', match: (a) => a.startsWith('send.') },
-  { id: 'login', label: 'filterLogin', match: (a) => ['login', 'login.failed', 'logout', 'reauth', 'totp.enroll', 'password.change'].includes(a) },
+  { id: 'login', label: 'filterLogin', match: (a) => ['login', 'login.failed', 'logout', 'reauth', 'totp.enroll', 'password.change', 'passkey.add', 'passkey.remove', 'session.revoke', 'totp.reset'].includes(a) },
   { id: 'tokens', label: 'filterTokens', match: (a) => a.startsWith('token.') || a === 'fingerprint_key.read' },
   { id: 'publish', label: 'filterPublish', match: (a) => a === 'publish' },
   { id: 'admin', label: 'filterAdmin', match: (a) => a.startsWith('user.') || a === 'project.create' },
@@ -44,13 +44,20 @@ const TONE: Record<string, string> = {
   'token.revoke': 'bg-removed-bg text-removed',
 };
 
+/** Human label of an audit action; an action without a translation (newer server) falls back to its code. */
+export function actionLabel(action: string, t: T): string {
+  const key = `action_${action}` as Key;
+  const label = t(key);
+  return label === key ? action : label;
+}
+
 /** One-line description used in the audit table and the overview. */
 export function auditTitle(e: AuditEvent, t: T): ReactNode {
   const target = [e.project, e.env].filter(Boolean).join(' / ');
   const version = e.toVersion ? ` v${e.toVersion}` : '';
   return (
     <>
-      <strong className="font-semibold">{t(`action_${e.action}` as Key)}</strong>
+      <strong className="font-semibold">{actionLabel(e.action, t)}</strong>
       {target && <span className="font-mono"> {target}{version}</span>}
       {!target && e.targetLabel && <span className="font-mono"> {e.targetLabel}</span>}
     </>
@@ -73,9 +80,10 @@ export function Audit({ s }: { s: Screen }) {
   const shown = useMemo(() => {
     const g = GROUPS.find((x) => x.id === group) ?? GROUPS[0];
     const needle = q.trim().toLowerCase();
-    return (events ?? []).filter((e) => g?.match(e.action) && (!needle || [e.actorLabel, e.targetLabel, e.project, e.env, e.key, e.action, e.toVersion].some((x) => x?.toLowerCase().includes(needle))));
-  }, [events, group, q]);
-  const failed = (events ?? []).filter((e) => e.action === 'login.failed');
+    return (events ?? []).filter((e) => g?.match(e.action) && (!needle || [e.actorLabel, e.targetLabel, e.project, e.env, e.key, e.action, actionLabel(e.action, t), e.toVersion].some((x) => x?.toLowerCase().includes(needle))));
+  }, [events, group, q, t]);
+  const failed = shown.filter((e) => e.action === 'login.failed'); // only what the filter shows
+  const filtered = group !== 'all' || q.trim() !== '';
   const fmt = new Intl.DateTimeFormat(lang, { dateStyle: 'short', timeStyle: 'short' });
 
   if (error) return <Message title={t('errorTitle')} text={error} />;
@@ -114,7 +122,8 @@ export function Audit({ s }: { s: Screen }) {
                   <div className="text-xs text-ink-2">{t(`actor_${e.actorType}` as Key)}</div>
                 </td>
                 <td className={td}>
-                  <span className={`font-mono text-xs font-semibold px-2 py-0.5 rounded-full ${TONE[e.action] ?? 'bg-neutral-bg text-neutral'}`}>{e.action}</span>
+                  <span className={`text-xs font-semibold px-2 py-0.5 rounded-full whitespace-nowrap ${TONE[e.action] ?? 'bg-neutral-bg text-neutral'}`}>{actionLabel(e.action, t)}</span>
+                  <div className="font-mono text-[11px] text-ink-2 mt-1">{e.action}</div>
                 </td>
                 <td className={`${td} font-mono text-[13px]`}>{[e.project, e.env].filter(Boolean).join(' / ') || e.targetLabel || '—'}</td>
                 <td className={`${td} text-[13px] text-ink-2`}>
@@ -124,7 +133,7 @@ export function Audit({ s }: { s: Screen }) {
             ))}
             {!shown.length && (
               <tr>
-                <td className={`${td} text-ink-2`} colSpan={5}>{t('noActivity')}</td>
+                <td className={`${td} text-ink-2`} colSpan={5}>{filtered ? t('noResults') : t('noActivity')}</td>
               </tr>
             )}
           </Table>

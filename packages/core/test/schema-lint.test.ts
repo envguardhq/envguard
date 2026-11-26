@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { lintSchema, loadSchema } from '../src/index.js';
+import { lintSchema, loadSchema, unknownEnvOverrides } from '../src/index.js';
 
 const lint = (yaml: string) => lintSchema(yaml).map((w) => `${w.line}:${w.path}: ${w.message}`);
 
@@ -29,5 +29,21 @@ describe('lintSchema', () => {
     const r = loadSchema('A:\n  kind: string\n  default: 08\n  since: 1.30\n');
     expect(r.warnings.map((w) => w.line)).toEqual([3]);
     expect(r.errors.map((e) => e.line)).toEqual([4]);
+  });
+});
+
+describe('unknownEnvOverrides', () => {
+  const vars = loadSchema('A:\n  kind: url\n  env:\n    production: { required: true }\n    prod: { required: true }\nB:\n  kind: string\n  env: { staging: { default: x } }\nC: { kind: string }\n').schema.vars;
+
+  it('lists env.<name> overrides that no known environment uses, sorted by key', () => {
+    expect(unknownEnvOverrides(vars, ['prod', 'local'])).toEqual([
+      { key: 'A', env: 'production', message: 'env.production matches no profile environment (local, prod)' },
+      { key: 'B', env: 'staging', message: 'env.staging matches no profile environment (local, prod)' },
+    ]);
+    expect(unknownEnvOverrides(vars, ['prod', 'staging', 'production'])).toEqual([]);
+  });
+
+  it('checks nothing when no environment is known (no profiles)', () => {
+    expect(unknownEnvOverrides(vars, [])).toEqual([]);
   });
 });

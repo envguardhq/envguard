@@ -112,6 +112,25 @@ describe('envguard sync – non-interactive', () => {
     expect(r.stdout + r.stderr).not.toContain(SENTINEL);
   });
 
+  it('never echoes the --answers argument (inline JSON with secrets by mistake) – QA-01', async () => {
+    const dir = await project();
+    const inline = JSON.stringify({ SMTP_PASSWORD: SENTINEL, DATABASE_URL: `postgres://a:${SENTINEL}@h/d` });
+    const r = await run(['sync', '--non-interactive', '--answers', inline], { cwd: dir });
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain('Cannot read --answers file: ENOENT (expects a path to a JSON file)');
+    expect(r.stdout + r.stderr).not.toContain(SENTINEL);
+    // a file that is not valid JSON: neither its name nor its content
+    writeFileSync(join(dir, `${SENTINEL}.json`), `{ "SMTP_PASSWORD": "${SENTINEL}"`);
+    const bad = await run(['sync', '--answers', `${SENTINEL}.json`], { cwd: dir });
+    expect(bad.code).toBe(2);
+    expect(bad.stderr).toContain('Cannot read --answers file: not valid JSON');
+    expect(bad.stdout + bad.stderr).not.toContain(SENTINEL);
+    writeFileSync(join(dir, 'list.json'), JSON.stringify([SENTINEL]));
+    const list = await run(['sync', '--answers', 'list.json'], { cwd: dir });
+    expect(list.stderr).toContain('--answers file must contain a JSON object');
+    expect(list.stdout + list.stderr).not.toContain(SENTINEL);
+  });
+
   it('rejects invalid (exit 4) and unknown (exit 2) answers before touching anything', async () => {
     const dir = await project();
     const bad = await run(['sync', '--set', `SMTP_PORT=${SENTINEL}`], { cwd: dir });
@@ -219,6 +238,14 @@ describe('envguard sync – review fixes', () => {
     expect(r.code).toBe(2);
     expect(r.stderr).toContain('did you mean --profile prod?');
     expect((await run(['check', 'prod'], { cwd: dir })).code).toBe(2);
+    // anything that is not a known profile name may be a secret (e.g. `--set KEY value`): never echoed
+    for (const argv of [['sync', '--set', 'SMTP_PASSWORD', SENTINEL], ['check', SENTINEL], ['diff', '--from', 'env.manifest.json', 'x', 'y', SENTINEL]]) {
+      const hidden = await run(argv, { cwd: dir });
+      expect(hidden.code).toBe(2);
+      expect(hidden.stdout + hidden.stderr).not.toContain(SENTINEL);
+    }
+    const hidden = await run(['sync', '--set', 'SMTP_PASSWORD', SENTINEL], { cwd: dir });
+    expect(hidden.stderr).toContain('Unexpected argument (value hidden; did you mean --profile <name>?)');
   });
 
   it('a repeated deploy with the same --answers changes nothing and makes no backup', async () => {

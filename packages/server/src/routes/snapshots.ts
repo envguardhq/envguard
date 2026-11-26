@@ -71,8 +71,8 @@ export function snapshotRoutes(app: Hono<Env>, ctx: AppCtx) {
 
   const envOf = (c: Ctx, binding: string | null) => {
     const env = c.req.param('env') ?? '';
-    if (!ENV.test(env)) throw fail(400, 'Environment name: letters, digits, . _ -');
-    if (binding && binding !== env) throw fail(403, `Token is valid only for environment ${binding}`);
+    if (!ENV.test(env)) throw fail(400, 'Environment name: letters, digits, . _ -', { code: 'invalid_env' });
+    if (binding && binding !== env) throw fail(403, `Token is valid only for environment ${binding}`, { code: 'token_wrong_env' });
     return env;
   };
 
@@ -83,11 +83,11 @@ export function snapshotRoutes(app: Hono<Env>, ctx: AppCtx) {
     return c.json({ key: row?.key });
   });
 
-  app.post('/api/v1/projects/:p/envs/:env/snapshots', bodyLimit({ maxSize: 512 * 1024, onError: () => { throw fail(413, 'Snapshot larger than 512 KB'); } }), async (c) => {
+  app.post('/api/v1/projects/:p/envs/:env/snapshots', bodyLimit({ maxSize: 512 * 1024, onError: () => { throw fail(413, 'Snapshot larger than 512 KB', { code: 'snapshot_too_large' }); } }), async (c) => {
     const p = await ctx.project(c, 'env:report');
     const env = envOf(c, p.principal.env);
     const b = (await c.req.json().catch(() => undefined)) as Record<string, unknown> | undefined;
-    if (!b || typeof b !== 'object' || Array.isArray(b)) throw fail(400, 'Body must be a JSON object');
+    if (!b || typeof b !== 'object' || Array.isArray(b)) throw fail(400, 'Body must be a JSON object', { code: 'body_invalid' });
     const version = b.version === undefined || b.version === null ? null : String(b.version);
     if (version !== null && !isVersion(version)) throw fail(400, 'version must be a version such as 1.30.0');
     const host = b.host === undefined ? null : String(b.host).slice(0, 200);
@@ -136,7 +136,7 @@ export function snapshotRoutes(app: Hono<Env>, ctx: AppCtx) {
   app.get('/api/v1/projects/:p/envs/:env/snapshots/latest', async (c) => {
     const p = await ctx.project(c, 'env:read');
     const row = await latest(p.organizationId, p.id, envOf(c, p.principal.env));
-    if (!row) throw fail(404, 'No snapshot for this environment yet');
+    if (!row) throw fail(404, 'No snapshot for this environment yet', { code: 'snapshot_not_found' });
     return c.json(row);
   });
 
@@ -153,7 +153,7 @@ export function snapshotRoutes(app: Hono<Env>, ctx: AppCtx) {
     const keys = Array.isArray(b?.keys) ? b.keys : [];
     if (!envs.length || envs.length > 2 || envs.some((e) => typeof e !== 'string' || !ENV.test(e))) throw fail(400, 'envs: one or two environment names');
     if (!keys.length || keys.length > 500 || keys.some((k) => typeof k !== 'string' || !KEY.test(k))) throw fail(400, 'keys: variable names');
-    if (p.principal.env && envs.some((e) => e !== p.principal.env)) throw fail(403, `Token is valid only for environment ${p.principal.env}`);
+    if (p.principal.env && envs.some((e) => e !== p.principal.env)) throw fail(403, `Token is valid only for environment ${p.principal.env}`, { code: 'token_wrong_env' });
     const at = ctx.now();
     await ctx.prepareAudit(at);
     await db.transaction(async (tx) => {

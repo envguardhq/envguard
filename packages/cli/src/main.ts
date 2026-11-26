@@ -1,6 +1,8 @@
 import { ExitCode } from './exit-codes.js';
 import { VERSION } from './version.js';
 import { CliError, type Io } from './io.js';
+import { HelpRequested, UnexpectedArgument } from './args.js';
+import { loadConfig, profileNames } from './config.js';
 import * as config from './commands/config.js';
 import * as init from './commands/init.js';
 import * as exportCmd from './commands/export.js';
@@ -15,6 +17,8 @@ import * as login from './commands/login.js';
 
 interface Command {
   help: string;
+  /** first line of `<command> --help` when the command takes positionals (default: envguard <name> [options]) */
+  usage?: string;
   run?: (args: string[], io: Io) => Promise<number>;
 }
 
@@ -35,6 +39,15 @@ const COMMANDS: Record<string, Command> = {
 function help(io: Io): void {
   io.stdout('Usage: envguard <command> [options]\n\nCommands:\n');
   for (const [name, c] of Object.entries(COMMANDS)) io.stdout(`  ${name.padEnd(9)} ${c.help}\n`);
+  io.stdout('\nRun envguard <command> --help for its options.\n');
+}
+
+function isProfile(io: Io, value: string): boolean {
+  try {
+    return profileNames(loadConfig(io).values).includes(value);
+  } catch {
+    return false; // a broken .envguardrc: keep the value hidden
+  }
 }
 
 export async function main(argv: string[], io: Io): Promise<number> {
@@ -60,6 +73,14 @@ export async function main(argv: string[], io: Io): Promise<number> {
   try {
     return await command.run(args, io);
   } catch (e) {
+    if (e instanceof HelpRequested) {
+      io.stdout(`${command.usage ?? `Usage: envguard ${name} [options]`}\n\n${command.help}\n\nOptions:\n${e.options.map((o) => `  ${o}\n`).join('')}`);
+      return ExitCode.Ok;
+    }
+    if (e instanceof UnexpectedArgument && isProfile(io, e.value)) {
+      io.stderr(`error: Unexpected argument: ${e.value} (did you mean --profile ${e.value}?)\n`);
+      return e.code;
+    }
     if (e instanceof CliError) {
       io.stderr(`error: ${e.message}\n`);
       return e.code;

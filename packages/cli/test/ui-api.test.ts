@@ -88,7 +88,10 @@ describe('API review fixes', () => {
     const dir = await uiProject();
     const { get } = await serve(dir);
     expect((await get('/api/release-diff')).body).toMatchObject({ fromVersion: '1.2.0', toVersion: '1.30.0' });
-    expect((await get('/api/release-diff?from=1.30.0&to=1.2.0')).status).toBe(400);
+    const back = await get('/api/release-diff?from=1.30.0&to=1.2.0');
+    expect(back.status).toBe(400);
+    // same shape as envguard-server's release diff, so the web maps both the same way
+    expect(back.body).toEqual({ error: 'Cannot diff backwards: 1.30.0 is newer than 1.2.0', code: 'diff_backwards', from: '1.30.0', to: '1.2.0' });
     expect((await get('/api/release-diff?to=1.2.0')).status).toBe(400);
   });
 
@@ -115,6 +118,8 @@ describe('API review fixes', () => {
 
   it('CLI diff refuses to go backwards (exit 2)', async () => {
     const dir = await uiProject();
-    expect((await run(['diff', '--from', 'env.manifest.json', '--to', 'history/m-1.2.0.json'], { cwd: dir })).code).toBe(2);
+    const r = await run(['diff', '--from', 'env.manifest.json', '--to', 'history/m-1.2.0.json'], { cwd: dir });
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain('Cannot diff backwards: 1.30.0 is newer than 1.2.0 (swap --from and --to)');
   });
 });

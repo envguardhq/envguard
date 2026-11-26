@@ -2,6 +2,8 @@
  * Team mode client: the session lives in an HttpOnly cookie (the page never sees it);
  * changes carry the CSRF token from /api/v1/auth/me.
  */
+import { codeText, initialLang } from '../i18n.js';
+
 let csrf = '';
 export const setCsrf = (token: string) => {
   csrf = token;
@@ -30,9 +32,13 @@ export async function call<T>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE' | 'PUT
     ...(body !== undefined ? { body: raw ? (body as Uint8Array<ArrayBuffer>) : JSON.stringify(body) } : {}),
   });
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-  if (!res.ok) throw new ApiFailure(res.status, typeof data.error === 'string' ? data.error : res.statusText, data);
+  if (!res.ok) throw new ApiFailure(res.status, codeText(initialLang(), data, typeof data.error === 'string' ? data.error : res.statusText), data);
   return data as T;
 }
+
+/** Title for a page that failed to load: the known state instead of "Something went wrong". */
+export const failTitle = (e: unknown) =>
+  e instanceof ApiFailure && (e.data.code === 'forbidden_permission' || e.data.code === 'forbidden') ? 'noPermissionTitle' : e instanceof ApiFailure && e.status === 404 ? 'missingTitle' : 'errorTitle';
 
 export const api = {
   call: <T>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE' | 'PUT', path: string, body?: unknown) => call<T>(method, path, body),

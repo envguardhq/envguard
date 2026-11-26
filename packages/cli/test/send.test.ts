@@ -110,6 +110,11 @@ describe('envguard send', () => {
     const t = await world();
     expect((await t.send([])).code).toBe(2);
     expect((await t.send(['missing.txt'])).code).toBe(2);
+    // a secret typed instead of a file name is never echoed back (QA-01)
+    const typo = await t.send([SENTINEL]);
+    expect(typo.code).toBe(2);
+    expect(typo.stderr).toContain('File not found (envguard send expects a path to a file)');
+    expect(typo.stderr + typo.stdout).not.toContain(SENTINEL);
     expect((await t.send(['db.txt', '--expires', '8d'])).code).toBe(2);
     expect((await t.send(['db.txt', '--views', '11'])).code).toBe(2);
     const p = await t.createProject('shop', t.org);

@@ -42,7 +42,7 @@ path = ./.env
 [profile.prod]
 path = ./prod.env
 confirm = true
-env = production
+env = prod
 `,
 );
 const example = readFileSync(join(repo, 'examples/shop-backend/.env.example'), 'utf8');

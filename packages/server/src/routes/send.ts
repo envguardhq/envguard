@@ -88,24 +88,24 @@ export function sendRoutes(app: Hono<Env>, ctx: AppCtx, blobs: BlobStore) {
       .innerJoin(users, and(eq(users.organizationId, tokens.organizationId), eq(users.id, tokens.createdByUserId)))
       .where(and(eq(tokens.organizationId, p.organizationId), eq(tokens.id, p.id)));
     if (!row || row.type !== 'pat' || row.disabledAt || !ROLE_PERMISSIONS[row.role as Role]?.includes('send')) {
-      throw fail(403, 'Send needs a personal token (egp_) of an active user whose role allows send');
+      throw fail(403, 'Send needs a personal token (egp_) of an active user whose role allows send', { code: 'personal_token_required' });
     }
     return { organizationId: p.organizationId, userId: row.userId };
   };
 
   const MAX_MB = Math.floor(MAX_SEND_BYTES / 1024 / 1024);
-  app.post('/api/v1/send', bodyLimit({ maxSize: MAX_SEND_BYTES, onError: () => { throw fail(413, `Send is limited to ${MAX_MB} MB`); } }), async (c) => {
+  app.post('/api/v1/send', bodyLimit({ maxSize: MAX_SEND_BYTES, onError: () => { throw fail(413, `Send is limited to ${MAX_MB} MB`, { code: 'send_too_large' }); } }), async (c) => {
     const s = await sender(c);
-    if ((c.req.header('content-type') ?? '').split(';')[0]?.trim() !== 'application/octet-stream') throw fail(415, 'Body must be the ciphertext as application/octet-stream');
+    if ((c.req.header('content-type') ?? '').split(';')[0]?.trim() !== 'application/octet-stream') throw fail(415, 'Body must be the ciphertext as application/octet-stream', { code: 'content_type_invalid' });
     const privateKey = flagParam(c, 'privateKey');
     const password = flagParam(c, 'password');
     const hours = intParam(c, 'hours', 24);
     const views = intParam(c, 'views', 1);
     if (hours < 1 || hours > 168) throw fail(400, 'hours must be 1–168 (1 hour to 7 days)');
     if (views < 1 || views > 10) throw fail(400, 'views must be 1–10');
-    if (privateKey && (views !== 1 || hours > 24)) throw fail(400, 'A private key can be opened only once and expires within 24 hours');
+    if (privateKey && (views !== 1 || hours > 24)) throw fail(400, 'A private key can be opened only once and expires within 24 hours', { code: 'private_key_limits' });
     // the password itself never reaches the server (it wraps the key in the link); the flag makes the recipient's page ask
-    if (privateKey && !password) throw fail(400, 'A private key needs an extra password (sent to the recipient over another channel)');
+    if (privateKey && !password) throw fail(400, 'A private key needs an extra password (sent to the recipient over another channel)', { code: 'private_key_needs_password' });
     const bytes = new Uint8Array(await c.req.arrayBuffer());
     if (!bytes.length) throw fail(400, 'Empty body');
 
@@ -140,7 +140,7 @@ export function sendRoutes(app: Hono<Env>, ctx: AppCtx, blobs: BlobStore) {
   app.delete('/api/v1/send/:id', async (c) => {
     const s = await sender(c);
     const id = c.req.param('id');
-    if (!UUID.test(id)) throw fail(404, 'Send not found');
+    if (!UUID.test(id)) throw fail(404, 'Send not found', { code: 'send_not_found' });
     const at = ctx.now();
     await ctx.prepareAudit(at);
     const revoked = await db.transaction(async (tx) => {
@@ -154,7 +154,7 @@ export function sendRoutes(app: Hono<Env>, ctx: AppCtx, blobs: BlobStore) {
     });
     if (!revoked) {
       const [own] = await db.select({ id: sends.id }).from(sends).where(and(eq(sends.organizationId, s.organizationId), eq(sends.createdByUserId, s.userId), eq(sends.id, id)));
-      if (!own) throw fail(404, 'Send not found');
+      if (!own) throw fail(404, 'Send not found', { code: 'send_not_found' });
     }
     await blobs.delete(id);
     return c.json({ id, revoked: true });
@@ -163,7 +163,7 @@ export function sendRoutes(app: Hono<Env>, ctx: AppCtx, blobs: BlobStore) {
   // --- public: the recipient ---------------------------------------------------------------------------------------
   const allow = rateLimiter(ctx.now);
   app.use('/api/v1/s/*', async (c, next) => {
-    if (!allow(ipOf(c))) throw fail(429, 'Too many requests – try again in a minute');
+    if (!allow(ipOf(c))) throw fail(429, 'Too many requests – try again in a minute', { code: 'rate_limited' });
     await next();
   });
 
@@ -179,7 +179,7 @@ export function sendRoutes(app: Hono<Env>, ctx: AppCtx, blobs: BlobStore) {
 
   app.post('/api/v1/s/:id/open', async (c) => {
     const id = c.req.param('id');
-    if (!UUID.test(id)) throw fail(404, 'Link not found');
+    if (!UUID.test(id)) throw fail(404, 'Link not found', { code: 'link_not_found' });
     // read before consuming: a concurrent last open deletes the blob only after its own UPDATE succeeded
     const bytes = await blobs.get(id);
     const at = ctx.now();
@@ -197,8 +197,8 @@ export function sendRoutes(app: Hono<Env>, ctx: AppCtx, blobs: BlobStore) {
       : undefined;
     if (!row || !bytes) {
       const [exists] = await db.select({ id: sends.id }).from(sends).where(eq(sends.id, id));
-      if (!exists) throw fail(404, 'Link not found');
-      throw fail(410, 'This link was already used, has expired or was revoked');
+      if (!exists) throw fail(404, 'Link not found', { code: 'link_not_found' });
+      throw fail(410, 'This link was already used, has expired or was revoked', { code: 'link_gone' });
     }
     if (row.viewsLeft === 0) await blobs.delete(id);
     return c.body(bytes, 200, { 'Content-Type': 'application/octet-stream', 'X-Views-Left': String(row.viewsLeft) });

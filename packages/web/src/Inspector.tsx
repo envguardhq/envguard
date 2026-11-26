@@ -120,8 +120,9 @@ export function Inspector({ info, t, initialRight, onSync, reloadKey }: { info: 
     <div className="contents" data-ready="inspector">
       {header}
       <section className="grid grid-cols-2 gap-4">
-        <ProfileCard side={data.left} all={profiles} onPick={setLeft} t={t} strong={false} />
-        <ProfileCard side={data.right} all={profiles} onPick={setRight} t={t} strong />
+        {/* picking the other side's profile swaps the sides, so both never show the same one */}
+        <ProfileCard side={data.left} all={profiles} onPick={(p) => { if (p === right) setRight(left); setLeft(p); }} t={t} strong={false} />
+        <ProfileCard side={data.right} all={profiles} onPick={(p) => { if (p === left) setLeft(right); setRight(p); }} t={t} strong />
       </section>
       <section className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap gap-2">

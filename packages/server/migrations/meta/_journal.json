@@ -50,6 +50,13 @@
       "when": 1795682708511,
       "tag": "0006_audit_env_reveal",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795687314729,
+      "tag": "0007_audit_session_totp",
+      "breakpoints": true
     }
   ]
 }

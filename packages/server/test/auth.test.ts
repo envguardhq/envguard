@@ -128,10 +128,15 @@ describe('sessions, CSRF, re-authentication, roles', () => {
     expect(created.status).toBe(201);
     expect(created.json.token).toMatch(/^egd_/);
     const list = await b.req('GET', '/api/v1/tokens');
-    expect(list.json.tokens[0]).toMatchObject({ project: 'shop', env: 'prod', createdBy: 'm@example.com', type: 'deploy' });
+    expect(list.json.tokens[0]).toMatchObject({ name: 'deploy-prod-shop', project: 'shop', env: 'prod', createdBy: 'm@example.com', type: 'deploy' });
     expect(JSON.stringify(list.json)).not.toContain(created.json.token);
     expect((await b.req('DELETE', `/api/v1/tokens/${created.json.id}`)).status).toBe(200);
     expect((await b.req('DELETE', `/api/v1/tokens/${created.json.id}`)).status).toBe(404);
+    // the default name follows the web placeholder: <type>-<env>-<project>, empty parts left out
+    await b.req('POST', '/api/v1/tokens', { ...body, env: undefined, name: '' });
+    await b.req('POST', '/api/v1/tokens', { type: 'pat', scopes: ['manifest:read'] });
+    const names = (await b.req('GET', '/api/v1/tokens')).json.tokens.map((x: { name: string }) => x.name);
+    expect(names).toEqual(expect.arrayContaining(['deploy-shop', 'pat']));
     // re-auth expires after 5 minutes
     t.clock.now = new Date(t.clock.now.getTime() + 5 * 60_000 + 1000);
     expect((await b.req('POST', '/api/v1/tokens', body)).json.reauthRequired).toBe(true);
@@ -184,11 +189,107 @@ describe('nothing secret leaves the server (auth)', () => {
     await b.req('GET', '/api/v1/projects');
     await b.req('GET', '/api/v1/audit');
     await b.req('GET', '/api/v1/system');
+    await b.req('GET', '/api/v1/auth/sessions');
+    await b.req('POST', '/api/v1/auth/totp/reset', { password: 'wrong password' });
+    await b.req('POST', '/api/v1/auth/password', { current: a.password, password: a.password });
     const [row] = await t.db.select().from(users);
     const sessionId = b.cookie.split('=')[1] as string;
     const [s] = await t.db.select().from(sessions);
     const everything = [...b.seen, ...t.logs, JSON.stringify(await t.db.select().from(auditEvents))].join('\n');
     for (const secret of [a.password, row?.passwordHash as string, a.secret, sessionId, s?.tokenHash as string]) expect(everything).not.toContain(secret);
     expect(t.logs).toEqual([]);
+  });
+});
+
+describe('error codes (QA-08)', () => {
+  it('every error has a stable code; role, TOTP and password errors carry their own', async () => {
+    const t = await setup();
+    const org = await t.org('A');
+    const a = await admin(t, org);
+    const v = await admin(t, org, { role: 'viewer', email: 'v@example.com' });
+    const vb = browser(t);
+    await vb.login(v.email, v.password, code(v.secret, t.clock.now));
+    expect((await vb.req('GET', '/api/v1/users')).json).toMatchObject({ code: 'forbidden_permission', permission: 'users:manage', error: 'Your role does not allow users:manage' });
+    expect((await vb.req('GET', '/api/v1/nope')).json.code).toBe('not_found');
+    expect((await browser(t).req('GET', '/api/v1/auth/me')).json.code).toBe('not_signed_in');
+    const b = browser(t);
+    await b.login(a.email, a.password, code(a.secret, t.clock.now));
+    // the login code again: a replay, told apart from a wrong code
+    expect((await b.req('POST', '/api/v1/auth/reauth', { code: code(a.secret, t.clock.now) })).json).toMatchObject({ code: 'totp_replayed' });
+    expect((await b.req('POST', '/api/v1/auth/reauth', { code: '000000' })).json).toMatchObject({ code: 'totp_mismatch' });
+    t.clock.now = new Date(t.clock.now.getTime() + 30_000);
+    expect((await b.req('POST', '/api/v1/auth/reauth', { code: code(a.secret, t.clock.now) })).status).toBe(200);
+    expect((await b.req('POST', '/api/v1/auth/password', { current: a.password, password: a.password })).json).toMatchObject({ code: 'password_unchanged' });
+    expect((await b.req('POST', '/api/v1/auth/password', { current: 'wrong one', password: 'x'.repeat(20) })).json).toMatchObject({ code: 'password_wrong' });
+    expect((await b.req('POST', '/api/v1/auth/password', { current: a.password, password: 'short' })).json).toMatchObject({ code: 'password_too_short', min: 12 });
+    expect((await b.req('POST', '/api/v1/vault/recovery-test', { bundle: 'x' })).json.code).toBe('vault_not_set_up');
+  });
+});
+
+describe('own account: password, sessions, 2FA reset (UX-06)', () => {
+  const twoBrowsers = async () => {
+    const t = await setup();
+    const org = await t.org('A');
+    const a = await admin(t, org, { role: 'viewer' });
+    const b1 = browser(t);
+    await b1.login(a.email, a.password, code(a.secret, t.clock.now));
+    t.clock.now = new Date(t.clock.now.getTime() + 30_000);
+    const b2 = browser(t);
+    await b2.login(a.email, a.password, code(a.secret, t.clock.now));
+    const reauth = async () => {
+      t.clock.now = new Date(t.clock.now.getTime() + 30_000);
+      expect((await b1.req('POST', '/api/v1/auth/reauth', { code: code(a.secret, t.clock.now) })).status).toBe(200);
+    };
+    const actions = async () => (await t.db.select().from(auditEvents)).map((e) => e.action);
+    return { t, a, b1, b2, reauth, actions };
+  };
+
+  it('lists own sessions; revokes one or all others (not the current one)', async () => {
+    const { t, a, b1, b2, actions } = await twoBrowsers();
+    const list = await b1.req('GET', '/api/v1/auth/sessions');
+    expect(list.status).toBe(200);
+    expect(list.json.sessions).toHaveLength(2);
+    const [cur, other] = [list.json.sessions.find((s: { current: boolean }) => s.current), list.json.sessions.find((s: { current: boolean }) => !s.current)];
+    expect(Object.keys(cur).sort()).toEqual(['createdAt', 'current', 'expiresAt', 'id', 'ip', 'lastSeenAt', 'userAgent']);
+    expect((await b1.req('DELETE', `/api/v1/auth/sessions/${cur.id}`)).json.code).toBe('session_current');
+    expect((await b1.req('DELETE', `/api/v1/auth/sessions/${other.id}`)).status).toBe(200);
+    expect((await b2.req('GET', '/api/v1/auth/me')).status).toBe(401);
+    expect((await b1.req('DELETE', `/api/v1/auth/sessions/${other.id}`)).json.code).toBe('session_not_found');
+    // a third one, then "sign out everywhere else"
+    t.clock.now = new Date(t.clock.now.getTime() + 30_000);
+    const b3 = browser(t);
+    await b3.login(a.email, a.password, code(a.secret, t.clock.now));
+    expect((await b1.req('POST', '/api/v1/auth/sessions/revoke-others')).json).toEqual({ revoked: 1 });
+    expect((await b3.req('GET', '/api/v1/auth/me')).status).toBe(401);
+    expect((await b1.req('GET', '/api/v1/auth/sessions')).json.sessions).toHaveLength(1);
+    expect((await actions()).filter((x) => x === 'session.revoke')).toHaveLength(2);
+  });
+
+  it('changing the own password needs a fresh 2FA confirmation and ends the other sessions', async () => {
+    const { a, b1, b2, reauth, actions } = await twoBrowsers();
+    const body = { current: a.password, password: 'a brand new password' };
+    expect((await b1.req('POST', '/api/v1/auth/password', body)).json).toMatchObject({ code: 'reauth_required', reauthRequired: true });
+    await reauth();
+    expect((await b1.req('POST', '/api/v1/auth/password', body)).status).toBe(200);
+    expect((await b1.req('GET', '/api/v1/auth/me')).status).toBe(200);
+    expect((await b2.req('GET', '/api/v1/auth/me')).status).toBe(401);
+    expect(await actions()).toContain('password.change');
+  });
+
+  it('resetting the own 2FA needs re-auth and the password; then TOTP is enrolled again', async () => {
+    const { t, a, b1, b2, reauth, actions } = await twoBrowsers();
+    expect((await b1.req('POST', '/api/v1/auth/totp/reset', { password: a.password })).json.code).toBe('reauth_required');
+    await reauth();
+    expect((await b1.req('POST', '/api/v1/auth/totp/reset', { password: 'wrong' })).json.code).toBe('password_wrong');
+    expect((await b1.req('POST', '/api/v1/auth/totp/reset', { password: a.password })).json).toEqual({ ok: true, setupRequired: ['totp'] });
+    expect((await b2.req('GET', '/api/v1/auth/me')).status).toBe(401);
+    expect((await b1.req('GET', '/api/v1/auth/me')).json.setupRequired).toEqual(['totp']);
+    expect((await b1.req('GET', '/api/v1/projects')).json.code).toBe('setup_required');
+    expect((await b1.req('POST', '/api/v1/auth/totp/reset', { password: a.password })).json.code).toBe('totp_not_enabled');
+    const s = await b1.req('POST', '/api/v1/auth/totp/setup');
+    expect(s.json.secret).not.toBe(a.secret);
+    expect((await b1.req('POST', '/api/v1/auth/totp/enable', { code: code(s.json.secret, t.clock.now) })).status).toBe(200);
+    expect((await b1.req('GET', '/api/v1/projects')).status).toBe(200);
+    expect(await actions()).toEqual(expect.arrayContaining(['totp.reset', 'totp.enroll']));
   });
 });

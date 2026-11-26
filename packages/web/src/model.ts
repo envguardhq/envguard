@@ -1,5 +1,5 @@
 /** Pure view logic for the screens (tested in test/model.test.ts; components only render). */
-import type { ChangeAction } from '@envguard/core';
+import { compareVersions, type ChangeAction } from '@envguard/core';
 import type { CompareResponse, CompareRow, DiffRow, ProfileInfo, ReleaseDiffResponse } from './types.js';
 
 export const v = (version: string) => (version.startsWith('v') ? version : `v${version}`);
@@ -46,13 +46,27 @@ export function newOptions(row: DiffRow): string[] {
   return ((f?.after as string[] | undefined) ?? []).filter((o) => !before.includes(o));
 }
 
+/**
+ * Release Diff pickers: "To" offers only versions newer than "From" (a backwards diff is an error), "From" never the
+ * latest. `from`/`to` are the effective versions: the picked ones (also from the URL) when valid, else the defaults –
+ * the previous version → the latest. With a single version both sides are that version ("same version" state).
+ */
+export function versionChoices(versions: string[], from: string, to: string): { fromOptions: string[]; toOptions: string[]; from: string; to: string } {
+  const sorted = [...versions].sort(compareVersions);
+  const fromOptions = sorted.length > 1 ? sorted.slice(0, -1) : sorted;
+  const f = fromOptions.includes(from) ? from : (fromOptions.at(-1) ?? '');
+  const newer = sorted.filter((x) => compareVersions(x, f) > 0);
+  const toOptions = newer.length ? newer : [f];
+  return { fromOptions, toOptions, from: f, to: toOptions.includes(to) ? to : (toOptions.at(-1) as string) };
+}
+
 export function syncCommand(profile: string, to: string): string {
   return `envguard sync --profile ${profile} --to ${to}`;
 }
 
 /** Plain-text checklist for the operator (download button). */
 export function checklist(d: ReleaseDiffResponse, profile: string, label: { auto: string; decision: string; external: string; none: string }): string {
-  const lines = [`# ${d.project}: ${v(d.fromVersion)} → ${v(d.toVersion)}`, '', `$ ${syncCommand(profile, d.toVersion)}`, ''];
+  const lines = [`# ${d.project}: ${v(d.fromVersion)} → ${v(d.toVersion)}`, '', '```sh', syncCommand(profile, d.toVersion), '```', ''];
   for (const action of ['external', 'decision', 'auto', 'none'] as const) {
     const rows = d.changes.filter((c) => c.action === action);
     if (!rows.length) continue;
@@ -64,6 +78,27 @@ export function checklist(d: ReleaseDiffResponse, profile: string, label: { auto
     lines.push('');
   }
   return lines.join('\n');
+}
+
+export const checklistName = (d: ReleaseDiffResponse) => `envguard-checklist-${d.fromVersion}-${d.toVersion}.md`;
+
+/* ---------- URL state ---------- */
+
+/** `search` with `patch` applied (null or '' removes a key): '' or '?a=b'. */
+export function withQuery(search: string, patch: Record<string, string | null>): string {
+  const q = new URLSearchParams(search);
+  for (const [k, val] of Object.entries(patch)) {
+    if (val) q.set(k, val);
+    else q.delete(k);
+  }
+  const out = q.toString();
+  return out ? `?${out}` : '';
+}
+
+/** The project to show: the first wanted one (picked, URL, remembered) that still exists, else the first with data, else the first. */
+export function chooseProject(projects: { slug: string; hasData: boolean }[], wanted: (string | null | undefined)[]): string | null {
+  for (const w of wanted) if (w && projects.some((p) => p.slug === w)) return w;
+  return (projects.find((p) => p.hasData) ?? projects[0])?.slug ?? null;
 }
 
 /* ---------- Environment Inspector ---------- */
@@ -113,4 +148,29 @@ export function syncSummary(c: CompareResponse): { missing: string[]; renamed: s
 export function joinList(items: string[], and: string): string {
   if (items.length <= 1) return items.join('');
   return `${items.slice(0, -1).join(', ')}${and}${items[items.length - 1]}`;
+}
+
+/* ---------- Environment Inspector, team mode (snapshots) ---------- */
+
+export interface SnapshotItem {
+  key: string;
+  state: 'set' | 'empty' | 'missing';
+  fingerprint?: string;
+}
+
+/** Default sides: prod on the right, another env on the left; a single env is the same on both (one column). */
+export function pickEnvs(names: string[]): [left: string, right: string] {
+  const right = names.includes('prod') ? 'prod' : (names[0] ?? '');
+  return [names.find((n) => n !== right) ?? right, right];
+}
+
+/** Rows of the comparison; without `b` (one environment) nothing is compared, so there is never a "same secret". */
+export function snapshotRows(a: SnapshotItem[] | undefined, b: SnapshotItem[] | undefined, sensitive: (key: string) => boolean) {
+  const keys = [...new Set([...(a ?? []), ...(b ?? [])].map((i) => i.key))].sort();
+  return keys.map((key) => {
+    const l = a?.find((i) => i.key === key);
+    const r = b?.find((i) => i.key === key);
+    const same = b !== undefined && (l?.state ?? 'missing') === (r?.state ?? 'missing') && l?.fingerprint === r?.fingerprint;
+    return { key, l, r, sensitive: sensitive(key), same, sameSecret: same && sensitive(key) && l?.state === 'set' };
+  });
 }

@@ -8,8 +8,13 @@ import type { auditEvents } from './db/schema.js';
 export type Env = { Variables: { principal: Principal } };
 export type Ctx = Context<Env>;
 
-type Status = 400 | 401 | 403 | 404 | 409 | 410 | 413 | 415 | 423 | 429;
-/** An expected error: its message goes to the client as { error }, plus optional extra fields. */
+type Status = 400 | 401 | 403 | 404 | 409 | 410 | 413 | 415 | 422 | 423 | 429;
+/** The `code` of an error that sets none – every error answer has one; the web translates by code, `error` is the English fallback. */
+export const STATUS_CODES: Record<number, string> = {
+  400: 'invalid_request', 401: 'unauthenticated', 403: 'forbidden', 404: 'not_found', 409: 'conflict', 410: 'gone',
+  413: 'too_large', 415: 'unsupported_media_type', 422: 'invalid_value', 423: 'locked', 429: 'rate_limited', 500: 'internal',
+};
+/** An expected error: its message goes to the client as { error, code }, plus optional extra fields (`code` among them). */
 export class ApiError extends HTTPException {
   readonly extra: Record<string, unknown>;
   constructor(status: Status, message: string, extra: Record<string, unknown> = {}) {

@@ -2,8 +2,9 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { api } from './api.js';
 import type { Key } from './i18n.js';
-import { checklist, newOptions, releaseView, syncCommand, v, type DiffTab, type DiffType } from './model.js';
+import { checklist, checklistName, newOptions, releaseView, syncCommand, v, versionChoices, type DiffTab, type DiffType } from './model.js';
 import type { DiffRow, Info, ReleaseDiffResponse } from './types.js';
+import { replaceQuery } from './team/useProject.js';
 import { Badge, card, Message, PageHeader, type Tone, Loader } from './ui.js';
 
 type T = (k: Key, p?: Record<string, string | number>) => string;
@@ -105,20 +106,27 @@ function download(name: string, text: string) {
 /** Local mode loads from envguard ui; team mode passes `load` (manifests from the server, diff computed with core). */
 export function ReleaseDiff({ info, t, profile, load, children }: { info: Info; t: T; profile: string; load?: (from: string, to: string) => Promise<ReleaseDiffResponse>; children?: ReactNode }) {
   const versions = info.versions;
-  const [to, setTo] = useState(info.latest ?? '');
-  const [from, setFrom] = useState(versions.length > 1 ? (versions[versions.length - 2] as string) : (info.latest ?? ''));
+  // ?from=&to= in the URL survive a reload and can be shared; invalid values fall back to the defaults
+  const [fromPick, setFrom] = useState(() => new URLSearchParams(location.search).get('from') ?? '');
+  const [toPick, setTo] = useState(() => new URLSearchParams(location.search).get('to') ?? '');
   const [data, setData] = useState<ReleaseDiffResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<DiffTab>('all');
   const [copied, setCopied] = useState(false);
+  const choices = versionChoices(versions, fromPick, toPick);
+  const { from, to } = choices;
+  const same = from === to;
+
+  useEffect(() => replaceQuery(versions.length ? { from, to } : { from: null, to: null }), [from, to, versions.length]);
 
   useEffect(() => {
+    if (!from || same) return;
     setError(null);
     (load ? load(from, to) : api.get<ReleaseDiffResponse>(`/api/release-diff?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&profile=${encodeURIComponent(profile)}`)).then(
       setData,
       (e: Error) => setError(e.message),
     );
-  }, [from, to, profile, load]);
+  }, [from, to, same, profile, load]);
 
   const select = (label: Key, value: string, set: (x: string) => void, options: string[], strong: boolean) => (
     <label className="flex flex-col gap-1.5 text-xs font-semibold text-ink-2">
@@ -139,12 +147,15 @@ export function ReleaseDiff({ info, t, profile, load, children }: { info: Info; 
     <PageHeader crumb={`${info.project ?? ''} / Release Diff`} title={t('title')}>
       <div className="flex flex-wrap items-end gap-3">
         {children}
-        {select('from', from, setFrom, versions, false)}
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#5B6474" strokeWidth="2" aria-hidden="true" className="mb-3"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
-        {select('to', to, setTo, versions, true)}
+        {versions.length > 0 && select('from', from, setFrom, choices.fromOptions, false)}
+        {versions.length > 0 && <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#5B6474" strokeWidth="2" aria-hidden="true" className="mb-3"><path d="M5 12h14M13 6l6 6-6 6" /></svg>}
+        {versions.length > 0 && select('to', to, setTo, choices.toOptions, true)}
       </div>
     </PageHeader>
   );
+  // the header (with the project select in team mode) stays in every state
+  if (!versions.length) return <>{header}<Message title={t('noManifestYet')} text={t(load ? 'noManifestTeam' : 'noManifest')} /></>;
+  if (same) return <>{header}<Message title={t('sameVersionTitle')} text={t('sameVersionText', { version: v(to) })} /></>;
   if (error) return <>{header}<Message title={t('errorTitle')} text={error} /></>;
   if (!data) return <>{header}<Loader messages={[t('loading'), t('loadingStill')]} cycle={false} /></>;
 
@@ -207,7 +218,7 @@ export function ReleaseDiff({ info, t, profile, load, children }: { info: Info; 
           </div>
           <button
             type="button"
-            onClick={() => download(`envguard-checklist-${data.toVersion}.md`, checklist(data, profile, labels))}
+            onClick={() => download(checklistName(data), checklist(data, profile, labels))}
             className="flex items-center justify-center min-h-11 rounded-[10px] bg-accent-2 text-white border-0 font-semibold text-sm cursor-pointer"
           >
             {t('checklist')}

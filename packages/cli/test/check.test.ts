@@ -146,6 +146,39 @@ describe('profile env name', () => {
     expect((await run(['check', '--profile', 'local', '--quiet'], { cwd: dir })).code).toBe(0);
   });
 
+  it('demo examples/shop-backend: the SENTRY_DSN override applies to the prod profile used by seed, tokens and snapshots (QA-04)', async () => {
+    const example = join(import.meta.dirname, '../../../examples/shop-backend');
+    // the example .envguardrc names the same environment the demo seed binds tokens and snapshots to
+    expect(readFileSync(join(example, '.envguardrc'), 'utf8')).toMatch(/^env\s*=\s*prod\b/m);
+    const dir = tmpTree({
+      'env.schema.yaml': readFileSync(join(example, 'env.schema.yaml'), 'utf8'),
+      // like scripts/local.mjs (playground) and scripts/team-e2e.mjs
+      '.envguardrc': 'project = shop-backend\nmanifest = ./env.manifest.json\n\n[profile.prod]\npath = ./prod.env\nenv = prod\n\n[profile.staging]\npath = ./prod.env\nenv = staging\n',
+      'prod.env': `# envguard: version=1.30.0\nAPP_KEY=base64:${SENTINEL}\nAPP_ENV=production\nDATABASE_URL=postgres://shop:${SENTINEL}@db/shop\nSMTP_HOST=mail\nPAYMENT_API_KEY=sk_live_${SENTINEL}\n`,
+    });
+    expect((await run(['export', '--version', '1.30.0'], { cwd: dir })).code).toBe(0);
+    const prod = await run(['check', '--profile', 'prod', '--json'], { cwd: dir });
+    expect(JSON.parse(prod.stdout).needsInput).toContain('SENTRY_DSN');
+    expect(prod.stdout + prod.stderr).not.toContain(SENTINEL);
+    const staging = await run(['check', '--profile', 'staging', '--json'], { cwd: dir });
+    expect(JSON.parse(staging.stdout).needsInput).not.toContain('SENTRY_DSN');
+  });
+
+  it('warns about env.<name> overrides that match no profile environment; exit 5 only with --strict (QA-04)', async () => {
+    const dir = await project(goodEnv);
+    const { appendFileSync } = await import('node:fs');
+    appendFileSync(join(dir, 'env.schema.yaml'), 'ALERTS: { kind: string, required: false, env: { production: { required: true } } }\n');
+    expect((await run(['export', '--version', '1.30.0'], { cwd: dir })).code).toBe(0);
+    const warning = 'ALERTS: env.production matches no profile environment (local, prod)';
+    const text = await run(['check'], { cwd: dir });
+    expect(text.code).toBe(0);
+    expect(text.stdout).toContain(warning);
+    expect(JSON.parse((await run(['check', '--json'], { cwd: dir })).stdout).warnings).toContain(warning);
+    expect((await run(['check', '--strict', '--quiet'], { cwd: dir })).code).toBe(5);
+    appendFileSync(join(dir, '.envguardrc'), '\n[profile.live]\npath = ./.env\nenv = production\n');
+    expect((await run(['check', '--strict', '--quiet'], { cwd: dir })).code).toBe(0);
+  });
+
   it('envguard --version prints the CLI version', async () => {
     const r = await run(['--version']);
     expect(r.code).toBe(0);

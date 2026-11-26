@@ -2,6 +2,8 @@
  * Talks to the envguard ui server. The one-time token arrives in the URL hash (#token=…);
  * it is kept in sessionStorage, removed from the address bar and sent as X-Envguard-Token.
  */
+import { codeText, initialLang } from './i18n.js';
+
 const KEY = 'envguard.token';
 
 export function takeToken(): string | null {
@@ -28,8 +30,8 @@ async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Pr
     headers: { 'X-Envguard-Token': token, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
-  const data = (await res.json().catch(() => ({}))) as { error?: string };
-  if (!res.ok) throw new ApiFailure(res.status, data.error ?? res.statusText);
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) throw new ApiFailure(res.status, codeText(initialLang(), data, typeof data.error === 'string' ? data.error : res.statusText));
   return data as T;
 }
 

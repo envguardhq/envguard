@@ -14,11 +14,11 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 async function body(c: Ctx): Promise<Record<string, unknown>> {
   const data = await c.req.json().catch(() => undefined);
-  if (!data || typeof data !== 'object' || Array.isArray(data)) throw fail(400, 'Body must be a JSON object');
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw fail(400, 'Body must be a JSON object', { code: 'body_invalid' });
   return data as Record<string, unknown>;
 }
 const str = (v: unknown, name: string, max = 200): string => {
-  if (typeof v !== 'string' || !v.trim() || v.length > max) throw fail(400, `${name} must be a non-empty string (max ${max})`);
+  if (typeof v !== 'string' || !v.trim() || v.length > max) throw fail(400, `${name} must be a non-empty string (max ${max})`, { code: 'field_invalid', field: name, max });
   return v.trim();
 };
 
@@ -86,7 +86,7 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     const u = ctx.user(c, 'audit:read');
     const slug = c.req.query('project');
     const p = slug ? await findProject(db, u.organizationId, slug) : undefined;
-    if (slug && !p) throw fail(404, 'Project not found');
+    if (slug && !p) throw fail(404, 'Project not found', { code: 'project_not_found' });
     return c.json({ events: await listAudit(c, u.organizationId, p?.id) });
   });
 
@@ -126,9 +126,9 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     const u = ctx.user(c, 'project:create');
     const b = await body(c);
     const slug = str(b.slug, 'slug', 100);
-    if (!SLUG.test(slug)) throw fail(400, 'slug: lowercase letters, digits, . _ - (as project in env.schema.yaml)');
+    if (!SLUG.test(slug)) throw fail(400, 'slug: lowercase letters, digits, . _ - (as project in env.schema.yaml)', { code: 'slug_invalid' });
     const name = b.name === undefined ? slug : str(b.name, 'name');
-    if (await findProject(db, u.organizationId, slug)) throw fail(409, `Project ${slug} already exists`);
+    if (await findProject(db, u.organizationId, slug)) throw fail(409, `Project ${slug} already exists`, { code: 'project_exists' });
     const p = await createProject(db, { slug, name, organizationId: u.organizationId });
     await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'project.create', projectId: p.id });
     return c.json({ slug, name }, 201);
@@ -158,9 +158,9 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     ctx.requireReauth(c);
     const b = await body(c);
     const email = str(b.email, 'email').toLowerCase();
-    if (!EMAIL.test(email)) throw fail(400, 'email is not an e-mail address');
+    if (!EMAIL.test(email)) throw fail(400, 'email is not an e-mail address', { code: 'email_invalid' });
     const role = b.role as Role;
-    if (!ROLES.includes(role)) throw fail(400, `role must be one of ${ROLES.join(', ')}`);
+    if (!ROLES.includes(role)) throw fail(400, `role must be one of ${ROLES.join(', ')}`, { code: 'role_invalid' });
     const password = temporaryPassword();
     let row;
     try {
@@ -169,7 +169,7 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
         .values({ organizationId: u.organizationId, email, name: b.name === undefined ? email : str(b.name, 'name'), role, passwordHash: await hashPassword(password), mustChangePassword: true })
         .returning();
     } catch (e) {
-      if (isUniqueViolation(e)) throw fail(409, 'A user with this e-mail already exists');
+      if (isUniqueViolation(e)) throw fail(409, 'A user with this e-mail already exists', { code: 'user_exists' });
       throw e;
     }
     if (!row) throw new Error('insert returned nothing');
@@ -184,16 +184,16 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     const b = await body(c);
     const id = c.req.param('id');
     const [target] = await db.select().from(users).where(and(eq(users.organizationId, u.organizationId), eq(users.id, id)));
-    if (!target) throw fail(404, 'User not found');
+    if (!target) throw fail(404, 'User not found', { code: 'user_not_found' });
     const set: Partial<typeof users.$inferInsert> = {};
     if (b.role !== undefined) {
-      if (!ROLES.includes(b.role as Role)) throw fail(400, `role must be one of ${ROLES.join(', ')}`);
-      if (id === u.id && b.role !== 'admin') throw fail(400, 'You cannot take the admin role from yourself');
+      if (!ROLES.includes(b.role as Role)) throw fail(400, `role must be one of ${ROLES.join(', ')}`, { code: 'role_invalid' });
+      if (id === u.id && b.role !== 'admin') throw fail(400, 'You cannot take the admin role from yourself', { code: 'self_demote' });
       set.role = b.role as Role;
     }
     if (b.disabled !== undefined) {
       if (typeof b.disabled !== 'boolean') throw fail(400, 'disabled must be true or false');
-      if (id === u.id && b.disabled) throw fail(400, 'You cannot disable yourself');
+      if (id === u.id && b.disabled) throw fail(400, 'You cannot disable yourself', { code: 'self_disable' });
       set.disabledAt = b.disabled ? ctx.now() : null;
     }
     let password: string | undefined;
@@ -203,7 +203,7 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
       set.mustChangePassword = true;
     }
     if (b.resetTotp === true) Object.assign(set, { totpSecret: null, totpEnabledAt: null, totpLastStep: null });
-    if (!Object.keys(set).length) throw fail(400, 'Nothing to change (role, disabled, resetPassword, resetTotp)');
+    if (!Object.keys(set).length) throw fail(400, 'Nothing to change (role, disabled, resetPassword, resetTotp)', { code: 'nothing_to_change' });
     const [row] = await db.update(users).set(set).where(and(eq(users.organizationId, u.organizationId), eq(users.id, id))).returning();
     if (set.disabledAt || password || b.resetTotp === true) await revokeSessions(db, u.organizationId, id, ctx.now());
     await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'user.update', targetId: id });
@@ -240,27 +240,27 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     ctx.requireReauth(c);
     const b = await body(c);
     const type = (b.type ?? 'deploy') as TokenType;
-    if (type !== 'deploy' && type !== 'pat') throw fail(400, 'type must be deploy or pat');
+    if (type !== 'deploy' && type !== 'pat') throw fail(400, 'type must be deploy or pat', { code: 'token_type_invalid' });
     const scopes = b.scopes;
     if (!Array.isArray(scopes) || !scopes.length || scopes.some((s) => !(SCOPES as readonly string[]).includes(s as string))) {
-      throw fail(400, `scopes: a non-empty list from ${SCOPES.join(', ')}`);
+      throw fail(400, `scopes: a non-empty list from ${SCOPES.join(', ')}`, { code: 'scopes_invalid' });
     }
     // a user cannot hand out more than they may do themselves
     const beyond = (scopes as string[]).filter((s) => !u.permissions.has(s));
-    if (beyond.length) throw fail(403, `Your role cannot grant ${beyond.join(', ')}`);
+    if (beyond.length) throw fail(403, `Your role cannot grant ${beyond.join(', ')}`, { code: 'role_cannot_grant', scopes: beyond });
     const days = Number(b.expiresDays ?? 90);
-    if (!Number.isInteger(days) || days < 1 || days > 3650) throw fail(400, 'expiresDays must be 1–3650');
+    if (!Number.isInteger(days) || days < 1 || days > 3650) throw fail(400, 'expiresDays must be 1–3650', { code: 'expires_invalid' });
     const slug = b.project === undefined || b.project === null || b.project === '' ? undefined : str(b.project, 'project');
     const p = slug ? await findProject(db, u.organizationId, slug) : undefined;
-    if (slug && !p) throw fail(404, 'Project not found');
-    if (type === 'deploy' && !p) throw fail(400, 'A deploy token needs a project');
+    if (slug && !p) throw fail(404, 'Project not found', { code: 'project_not_found' });
+    if (type === 'deploy' && !p) throw fail(400, 'A deploy token needs a project', { code: 'deploy_token_needs_project' });
     const env = b.env === undefined || b.env === null || b.env === '' ? undefined : str(b.env, 'env', 64);
-    if ((scopes as string[]).includes('vault:read') && !env) throw fail(400, 'A token with vault:read must be bound to one environment');
+    if ((scopes as string[]).includes('vault:read') && !env) throw fail(400, 'A token with vault:read must be bound to one environment', { code: 'vault_read_needs_env' });
     const now = ctx.now();
     const t = await createToken(db, {
       organizationId: u.organizationId,
       type,
-      name: str(b.name ?? `${type} ${slug ?? ''}`.trim(), 'name'),
+      name: str(b.name || [type, env, slug].filter(Boolean).join('-'), 'name'), // = the web placeholder
       scopes: scopes as Scope[],
       expiresAt: new Date(now.getTime() + days * 86_400_000),
       createdByUserId: u.id,
@@ -279,7 +279,7 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
       .set({ revokedAt: ctx.now() })
       .where(and(eq(tokens.organizationId, u.organizationId), eq(tokens.id, id), sql`${tokens.revokedAt} is null`))
       .returning({ id: tokens.id, projectId: tokens.projectId });
-    if (!row) throw fail(404, 'Token not found or already revoked');
+    if (!row) throw fail(404, 'Token not found or already revoked', { code: 'token_not_found' });
     await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'token.revoke', targetId: id, projectId: row.projectId });
     return c.json({ revoked: true });
   });

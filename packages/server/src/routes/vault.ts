@@ -2,10 +2,11 @@
  * Vault API. Plaintext leaves the server only in two ways, both audited and `no-store`:
  * - reveal: a signed-in user with vault:reveal and a fresh 2FA confirmation (the page shows it for 30 s);
  * - sync: a token with vault:read bound to exactly the requested environment (never a session, never an unbound token).
+ * Writing and rollback also need a fresh 2FA confirmation (UX-03) and a value the newest manifest accepts, or force: true (QA-05).
  */
 import { and, desc, eq } from 'drizzle-orm';
 import type { Hono } from 'hono';
-import { compareVersions, parseManifest } from '@envguard/core';
+import { compareVersions, parseManifest, resolveSpec, validateValue, type VarSpec } from '@envguard/core';
 import { manifests, projects, snapshots, users, vaultValues } from '../db/schema.js';
 import { fail, type AppCtx, type Ctx, type Env } from '../http.js';
 import type { Vault } from '../vault/vault.js';
@@ -13,16 +14,40 @@ import type { SnapshotItem } from './snapshots.js';
 
 async function body(c: Ctx): Promise<Record<string, unknown>> {
   const data = await c.req.json().catch(() => undefined);
-  if (!data || typeof data !== 'object' || Array.isArray(data)) throw fail(400, 'Body must be a JSON object');
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw fail(400, 'Body must be a JSON object', { code: 'body_invalid' });
   return data as Record<string, unknown>;
 }
 const str = (v: unknown, name: string) => {
-  if (typeof v !== 'string' || !v) throw fail(400, `${name} is required`);
+  if (typeof v !== 'string' || !v) throw fail(400, `${name} is required`, { code: 'field_required', field: name });
   return v;
 };
 
 export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
   const { db } = ctx;
+
+  /** The newest manifest of the project (or undefined). */
+  const newestManifest = async (p: { id: string; organizationId: string }) => {
+    const ms = await db.select({ version: manifests.version, manifest: manifests.manifest }).from(manifests).where(and(eq(manifests.organizationId, p.organizationId), eq(manifests.projectId, p.id)));
+    return ms.sort((a, b) => compareVersions(a.version, b.version)).at(-1);
+  };
+  /**
+   * QA-05: a value is checked against every variable of the newest manifest with `source: vault:<path>` (spec for `env`, as sync
+   * does). Invalid → 422 unless `force` – the reasons come from core's validateValue and never contain the value.
+   */
+  const checkValue = async (p: { id: string; organizationId: string }, env: string, path: string, value: string, force: boolean) => {
+    if (force) return;
+    const newest = await newestManifest(p);
+    if (!newest) return;
+    const bad = Object.entries(parseManifest(JSON.stringify(newest.manifest)).vars)
+      .filter(([, spec]) => spec.source === `vault:${path}`)
+      .map(([key, spec]) => [key, validateValue(resolveSpec(spec as VarSpec, env), value)] as const)
+      .filter((x): x is readonly [string, string] => x[1] !== null);
+    if (bad.length) {
+      throw fail(422, `The value is not valid for ${bad.map(([k]) => k).join(', ')} – send force: true to save it anyway`, {
+        code: 'vault_value_invalid', variables: bad.map(([k]) => k), reasons: bad.map(([, r]) => r), manifestVersion: newest.version,
+      });
+    }
+  };
 
   app.get('/api/v1/vault', async (c) => {
     const u = ctx.user(c);
@@ -44,7 +69,7 @@ export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
     const u = ctx.user(c, 'system:manage');
     ctx.requireReauth(c);
     const b = (await c.req.json().catch(() => ({}))) as { method?: string };
-    if (b.method !== undefined && b.method !== 'bundle' && b.method !== 'shamir') throw fail(400, 'method must be bundle (A) or shamir (B)');
+    if (b.method !== undefined && b.method !== 'bundle' && b.method !== 'shamir') throw fail(400, 'method must be bundle (A) or shamir (B)', { code: 'invalid_method' });
     return c.json(await vault.startSetup(u.organizationId, u.id, (b.method as 'bundle' | 'shamir' | undefined) ?? 'bundle'));
   });
 
@@ -63,7 +88,7 @@ export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
     const b = await body(c);
     await vault.recoveryTest(u.organizationId, str(b.bundle, 'bundle'));
     await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'vault.recovery_test' });
-    return c.json({ ok: true });
+    return c.json({ ok: true, code: 'recovery_key_matches', changed: false });
   });
 
   app.post('/api/v1/projects/:p/vault/enable', async (c) => {
@@ -88,8 +113,7 @@ export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
     const latest = rows.filter((r, i) => i === 0 || rows[i - 1]?.path !== r.path || rows[i - 1]?.env !== r.env);
 
     // which variables use which path (newest manifest) and what each environment reported last
-    const ms = await db.select({ version: manifests.version, manifest: manifests.manifest }).from(manifests).where(and(eq(manifests.organizationId, p.organizationId), eq(manifests.projectId, p.id)));
-    const newest = ms.sort((a, b) => compareVersions(a.version, b.version)).at(-1);
+    const newest = await newestManifest(p);
     const usedBy = new Map<string, string[]>();
     if (newest) {
       for (const [key, spec] of Object.entries(parseManifest(JSON.stringify(newest.manifest)).vars)) {
@@ -121,12 +145,14 @@ export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
   app.put('/api/v1/projects/:p/vault/value', async (c) => {
     const p = await ctx.project(c, 'vault:write');
     const u = ctx.user(c);
+    ctx.requireReauth(c);
     const b = await body(c);
     const env = str(b.env, 'env');
     const path = str(b.path, 'path');
-    if (typeof b.value !== 'string' || !b.value) throw fail(400, 'value is required');
+    if (typeof b.value !== 'string' || !b.value) throw fail(400, 'value is required', { code: 'field_required', field: 'value' });
+    await checkValue(p, env, path, b.value, b.force === true);
     const r = await vault.write(p.organizationId, p.id, env, path, b.value, u.id);
-    await ctx.audit({ organizationId: p.organizationId, ...ctx.actor(c), action: 'vault.write', projectId: p.id, env, key: path, toVersion: null });
+    await ctx.audit({ organizationId: p.organizationId, ...ctx.actor(c), action: 'vault.write', projectId: p.id, env, key: path, fromVersion: r.version > 1 ? String(r.version - 1) : null, toVersion: String(r.version) });
     return c.json({ env, path, version: r.version, fingerprint: r.fingerprint });
   });
 
@@ -147,11 +173,17 @@ export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
   app.post('/api/v1/projects/:p/vault/rollback', async (c) => {
     const p = await ctx.project(c, 'vault:write');
     const u = ctx.user(c);
+    ctx.requireReauth(c);
     const b = await body(c);
     const env = str(b.env, 'env');
     const path = str(b.path, 'path');
-    const r = await vault.rollback(p.organizationId, p.id, env, path, Number(b.version), u.id);
-    await ctx.audit({ organizationId: p.organizationId, ...ctx.actor(c), action: 'vault.rollback', projectId: p.id, env, key: path });
+    const target = Number(b.version);
+    const old = await vault.read(p.organizationId, p.id, env, path, target);
+    if (!old) throw fail(404, `Version ${b.version} not found`, { code: 'version_not_found' });
+    await checkValue(p, env, path, old.value, b.force === true);
+    // the restored value is stored as a new version (= the current one + 1)
+    const r = await vault.write(p.organizationId, p.id, env, path, old.value, u.id);
+    await ctx.audit({ organizationId: p.organizationId, ...ctx.actor(c), action: 'vault.rollback', projectId: p.id, env, key: path, fromVersion: String(r.version - 1), toVersion: String(target) });
     return c.json({ version: r.version, fingerprint: r.fingerprint });
   });
 
@@ -163,7 +195,7 @@ export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
     const env = str(b.env, 'env');
     const path = str(b.path, 'path');
     const r = await vault.read(p.organizationId, p.id, env, path, b.version === undefined ? undefined : Number(b.version));
-    if (!r) throw fail(404, 'No such value');
+    if (!r) throw fail(404, 'No such value', { code: 'value_not_found' });
     await ctx.audit({ organizationId: p.organizationId, ...ctx.actor(c), action: 'vault.reveal', projectId: p.id, env, key: path });
     return c.json({ value: r.value, version: r.version });
   });
@@ -171,11 +203,11 @@ export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
   /** For `envguard sync`: values of the given paths for the token's own environment. */
   const syncEnv = (c: Ctx, p: { principal: { kind: string; env: string | null } }) => {
     const env = str(c.req.query('env'), 'env');
-    if (p.principal.kind !== 'token') throw fail(403, 'Vault values for sync are read with a deploy token (vault:read for one environment)');
-    if (!p.principal.env) throw fail(403, 'This token is not bound to an environment – vault:read needs one');
-    if (p.principal.env !== env) throw fail(403, `Token is valid only for environment ${p.principal.env}`);
+    if (p.principal.kind !== 'token') throw fail(403, 'Vault values for sync are read with a deploy token (vault:read for one environment)', { code: 'deploy_token_required' });
+    if (!p.principal.env) throw fail(403, 'This token is not bound to an environment – vault:read needs one', { code: 'token_env_unbound' });
+    if (p.principal.env !== env) throw fail(403, `Token is valid only for environment ${p.principal.env}`, { code: 'token_wrong_env', env: p.principal.env });
     const paths = c.req.queries('path') ?? [];
-    if (!paths.length || paths.length > 100) throw fail(400, 'Pass 1–100 path parameters');
+    if (!paths.length || paths.length > 100) throw fail(400, 'Pass 1–100 path parameters', { code: 'invalid_paths' });
     return { env, paths };
   };
 

@@ -20,4 +20,22 @@ describe('envguard schema lint', () => {
     expect(b.stderr).toMatch(/env\.schema\.yaml:2:\d+: error/);
     expect((await run(['schema'], { cwd: clean })).code).toBe(2);
   });
+
+  it('warns about env.<name> overrides that match no profile environment (QA-04); skipped without .envguardrc', async () => {
+    const schema = 'SENTRY_DSN:\n  kind: url\n  required: false\n  env:\n    production: { required: true }\n';
+    const rc = '[profile.local]\npath = ./.env\n\n[profile.live]\npath = ./live.env\nenv = prod\n';
+    const dir = tmpTree({ 'env.schema.yaml': schema, '.envguardrc': rc });
+    const r = await run(['schema', 'lint'], { cwd: dir });
+    expect(r.code).toBe(0);
+    expect(r.stderr).toContain('env.schema.yaml: warning: SENTRY_DSN: env.production matches no profile environment (local, prod)');
+    expect(r.stdout).toMatch(/1 variables, 1 warning\(s\)/);
+    expect((await run(['schema', 'lint', '--strict'], { cwd: dir })).code).toBe(5);
+
+    const ok = tmpTree({ 'env.schema.yaml': schema.replace('production', 'prod'), '.envguardrc': rc });
+    expect((await run(['schema', 'lint', '--strict'], { cwd: ok })).code).toBe(0);
+    const bare = tmpTree({ 'env.schema.yaml': schema });
+    const b = await run(['schema', 'lint', '--strict'], { cwd: bare });
+    expect(b.code).toBe(0);
+    expect(b.stderr).toBe('');
+  });
 });

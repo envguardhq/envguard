@@ -22,28 +22,30 @@ const ROLES = ['admin', 'maintainer', 'operator', 'viewer'];
 export function Users({ s }: { s: Screen }) {
   const { t, lang, me } = s;
   const [rows, setRows] = useState<UserRow[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Error | null>(null);
   const [reload, setReload] = useState(0);
   const [inviting, setInviting] = useState(false);
   const [secret, setSecret] = useState<{ email: string; password: string } | null>(null);
 
   useEffect(() => {
-    api.get<{ users: UserRow[] }>('/api/v1/users').then((r) => setRows(r.users), (e: Error) => setError(e.message));
+    api.get<{ users: UserRow[] }>('/api/v1/users').then((r) => setRows(r.users), (e: Error) => setError(e));
   }, [reload]);
 
-  const change = (u: UserRow, body: Record<string, unknown>) =>
-    s.run(() => api.patch<{ temporaryPassword?: string }>(`/api/v1/users/${u.id}`, body)).then(
+  const change = (u: UserRow, body: Record<string, unknown>) => {
+    setError(null);
+    return s.run(() => api.patch<{ temporaryPassword?: string }>(`/api/v1/users/${u.id}`, body)).then(
       (r) => {
         if (r.temporaryPassword) setSecret({ email: u.email, password: r.temporaryPassword });
         setReload((x) => x + 1);
       },
-      (e: Error) => setError(e.message),
+      (e: Error) => setError(e),
     );
+  };
 
-  if (error && !rows) return <Message title={t('errorTitle')} text={error} />;
+  if (error && !rows) return <Message title={t('errorTitle')} text={error.message} />;
   return (
     <>
-      <PageHeader crumb={t('settingsAccess')} title={t('usersTitle')} />
+      <PageHeader crumb={t('navUsers')} title={t('usersTitle')} />
       <Panel
         title={t('navUsers')}
         subtitle={t('usersSubtitle')}
@@ -55,7 +57,7 @@ export function Users({ s }: { s: Screen }) {
             <OneTime title={t('tempPasswordFor', { email: secret.email })} value={secret.password} note={t('tempPasswordOnce')} copyLabel={t('copyValue')} copiedLabel={t('copied')} />
           </div>
         )}
-        <ErrorText>{rows && error}</ErrorText>
+        <ErrorText error={rows && error} />
         <Table head={[t('colUser'), t('colRole'), t('colSignIn'), t('colLastLogin'), '']}>
           {(rows ?? []).map((u) => (
             <tr key={u.id} className={u.disabled ? 'opacity-55' : ''}>
@@ -104,15 +106,16 @@ function Invite({ s, onDone }: { s: Screen; onDone: (email: string, password: st
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
   const [role, setRole] = useState('viewer');
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Error | null>(null);
   return (
     <form
       className="px-5 pb-5 grid grid-cols-[2fr_2fr_1fr_auto] max-[900px]:grid-cols-1 gap-3 items-end"
       onSubmit={(e) => {
         e.preventDefault();
+        setError(null);
         s.run(() => api.post<{ temporaryPassword: string; user: { email: string } }>('/api/v1/users', { email, name: name || undefined, role })).then(
           (r) => onDone(r.user.email, r.temporaryPassword),
-          (err: Error) => setError(err.message),
+          (err: Error) => setError(err),
         );
       }}
     >
@@ -124,7 +127,7 @@ function Invite({ s, onDone }: { s: Screen; onDone: (email: string, password: st
         </select>
       </Field>
       <button type="submit" className={btn.primary}>{t('create')}</button>
-      <div className="col-span-full"><ErrorText>{error}</ErrorText></div>
+      <div className="col-span-full"><ErrorText error={error} /></div>
     </form>
   );
 }

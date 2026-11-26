@@ -18,7 +18,7 @@ import { Vault } from './Vault.js';
 import { VaultSetup } from './VaultSetup.js';
 import { Tokens } from './Tokens.js';
 import { Users } from './Users.js';
-import { CodePrompt } from './ui.js';
+import { CodePrompt, btn } from './ui.js';
 
 export type T = (key: Key, params?: Record<string, string | number>) => string;
 export interface Screen {
@@ -49,7 +49,10 @@ const ROUTES: { id: string; href: string; label: Key; permission?: string }[] = 
   { id: 'send', href: '/send', label: 'sendNav', permission: 'send' },
   { id: 'system', href: '/system', label: 'navSystem', permission: 'system:manage' },
 ];
-const routeOf = (path: string) => (path.startsWith('/account') ? 'account' : (ROUTES.find((r) => r.href !== '/' && path.startsWith(r.href))?.id ?? 'overview'));
+const under = (path: string, href: string) => path === href || path.startsWith(`${href}/`);
+const routeOf = (path: string) => (path === '/' ? 'overview' : under(path, '/account') ? 'account' : (ROUTES.find((r) => r.href !== '/' && under(path, r.href))?.id ?? 'notfound'));
+/** The permission a path needs (the vault setup is an admin task, like System). */
+const permissionOf = (path: string) => (under(path, '/vault/setup') ? 'system:manage' : ROUTES.find((r) => r.id === routeOf(path))?.permission);
 
 /** /s/<id>#k=… is the public Send recipient page: rendered before (and without) the login. */
 export function TeamApp() {
@@ -105,16 +108,17 @@ function SignedIn() {
         const code = await askCode(err);
         if (code === null) {
           setPrompt(null);
-          throw new ApiFailure(403, t('reauthCancelled'), {});
+          throw new ApiFailure(403, t('reauthCancelled'), { cancelled: true }); // ErrorText shows it neutral, not as a failure
         }
         try {
           if (code === PASSKEY) await passkeyReauth();
           else await api.post('/api/v1/auth/reauth', { code });
-          setPrompt(null);
-          return await fn();
         } catch (e2) {
           err = (e2 as Error).message;
+          continue;
         }
+        setPrompt(null);
+        return await fn(); // its own error (e.g. wrong current password) goes to the form, not back into the 2FA prompt
       }
     }
   };
@@ -126,12 +130,17 @@ function SignedIn() {
   if (me.setupRequired.length) return <Setup t={t} me={me} onDone={loadMe} lang={lang} setLang={setLang} />;
 
   const screen: Screen = { me, t, lang, go, run };
-  const route = routeOf(path.split('?')[0] ?? '/');
+  const pathname = path.split('?')[0] ?? '/';
+  const route = routeOf(pathname);
+  const needs = permissionOf(pathname);
   const nav: NavItem[] = ROUTES.filter((r) => !r.permission || can(me, r.permission)).map((r) => ({ id: r.id, href: r.href, label: t(r.label), icon: ICONS[r.id] }));
   let content: ReactNode;
-  if (route === 'diff') content = <TeamDiff s={screen} />;
+  const back = <button type="button" className={btn.secondary} onClick={() => go('/')}>{t('backToOverview')}</button>;
+  if (route === 'notfound') content = <Message title={t('notFoundTitle')} text={t('notFoundText')} action={back} />;
+  else if (needs && !can(me, needs)) content = <Message title={t('noPermissionTitle')} text={t('noPermissionText')} action={back} />;
+  else if (route === 'diff') content = <TeamDiff s={screen} />;
   else if (route === 'inspector') content = <TeamInspector s={screen} />;
-  else if (route === 'vault') content = path.startsWith('/vault/setup') ? <VaultSetup s={screen} /> : <Vault s={screen} />;
+  else if (route === 'vault') content = under(pathname, '/vault/setup') ? <VaultSetup s={screen} /> : <Vault s={screen} />;
   else if (route === 'audit') content = <Audit s={screen} />;
   else if (route === 'tokens') content = <Tokens s={screen} />;
   else if (route === 'users') content = <Users s={screen} />;
@@ -152,7 +161,13 @@ function SignedIn() {
       <button
         type="button"
         className="border-0 bg-transparent text-side-dim text-xs cursor-pointer hover:text-white"
-        onClick={() => api.post('/api/v1/auth/logout').finally(() => setMe('anonymous'))}
+        onClick={() =>
+          api.post('/api/v1/auth/logout').finally(() => {
+            history.replaceState(null, '', '/'); // the next user starts on the Overview, not on this user's page
+            setPath('/');
+            setMe('anonymous');
+          })
+        }
       >
         {t('logout')}
       </button>

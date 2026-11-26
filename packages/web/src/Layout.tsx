@@ -67,7 +67,8 @@ export function Layout(props: {
   const active = props.active ?? page;
   return (
     <div className="flex flex-wrap min-h-screen bg-page">
-      <aside className="flex-[1_1_248px] max-w-full bg-navy text-side px-4 py-6 box-border flex flex-col gap-6">
+      {/* side by side (≥ 248 + 560 px, with room for a scrollbar) the menu stays in view; stacked on narrow screens it scrolls with the page */}
+      <aside className="flex-[1_1_248px] max-w-full bg-navy text-side px-4 py-6 box-border flex flex-col gap-6 min-[840px]:sticky min-[840px]:top-0 min-[840px]:h-screen min-[840px]:overflow-y-auto">
         <div className="flex items-center gap-2.5 px-2">
           <Logo />
           <span className="font-display text-xl font-bold text-white tracking-[-0.01em]">EnvGuard</span>

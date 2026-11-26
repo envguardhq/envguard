@@ -22,9 +22,12 @@ export interface UiServer {
 
 export class ApiError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  /** extra JSON fields for the client, e.g. { code: 'diff_backwards', from, to } like envguard-server */
+  readonly extra: Record<string, unknown>;
+  constructor(status: number, message: string, extra: Record<string, unknown> = {}) {
     super(message);
     this.status = status;
+    this.extra = extra;
   }
 }
 
@@ -118,7 +121,7 @@ export async function startUi(opts: { staticDir: string; api: ApiHandler; port?:
     } catch (e) {
       if (res.headersSent) return;
       // ApiError messages come from our own checks and never contain values
-      if (e instanceof ApiError) return json(res, e.status, { error: e.message });
+      if (e instanceof ApiError) return json(res, e.status, { error: e.message, ...e.extra });
       opts.log?.(`envguard ui: internal error: ${(e as Error).name}: ${(e as Error).message}`);
       json(res, 500, { error: 'Internal error – details are in the envguard ui terminal' });
     }

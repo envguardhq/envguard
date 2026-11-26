@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { card } from '../ui.js';
+import { ApiFailure } from './api.js';
 
 export const btn = {
   primary: 'inline-flex items-center justify-center gap-2 min-h-11 px-5 rounded-[10px] border-0 bg-accent text-white text-[15px] font-semibold cursor-pointer hover:bg-[#4338CA] disabled:opacity-60 disabled:cursor-not-allowed',
@@ -58,12 +59,30 @@ export function Table({ head, children }: { head: ReactNode[]; children: ReactNo
 }
 export const td = 'px-4 py-3.5 border-b border-line-2 align-top';
 
-export function ErrorText({ children }: { children: ReactNode }) {
-  if (!children) return null;
+/**
+ * A message under a form: `children`, or the message of `error`. An ApiFailure with `data.cancelled` (the user closed
+ * the 2FA prompt) is not a failure – shown neutral and announced politely.
+ */
+export function ErrorText({ children, error }: { children?: ReactNode; error?: Error | null }) {
+  const text = children || error?.message;
+  if (!text) return null;
+  const info = error instanceof ApiFailure && error.data.cancelled === true;
   return (
-    <p role="alert" className="m-0 text-sm text-removed">
-      {children}
+    <p role={info ? 'status' : 'alert'} className={`m-0 text-sm ${info ? 'text-ink-2' : 'text-removed'}`}>
+      {text}
     </p>
+  );
+}
+
+/** Environment name: free text (a new environment is allowed), known ones offered; a hint flags a new name (typo → orphan). */
+export function EnvField({ label, newHint, value, onChange, known, required = false }: { label: string; newHint: string; value: string; onChange: (v: string) => void; known: string[]; required?: boolean }) {
+  const id = useId();
+  const v = value.trim();
+  return (
+    <Field label={label} hint={v && known.length > 0 && !known.includes(v) ? newHint : undefined}>
+      <input className={`${input} font-mono`} list={id} required={required} value={value} onChange={(e) => onChange(e.target.value)} placeholder="prod" autoComplete="off" />
+      <datalist id={id}>{known.map((e) => <option key={e} value={e} />)}</datalist>
+    </Field>
   );
 }
 

@@ -6,7 +6,7 @@ import { auditEvents, vaultConfig, vaultKeys, vaultValues } from '../src/db/sche
 import { decodeBundle } from '../src/vault/crypto.js';
 import { FileKeyProvider } from '../src/vault/keys.js';
 import { Vault } from '../src/vault/vault.js';
-import { setup } from './helpers.js';
+import { manifestJson, setup } from './helpers.js';
 import { admin, browser, code } from './session.js';
 
 const SECRET = 'sk_live_vault_sentinel_123';
@@ -80,7 +80,9 @@ describe('vault gate: the root key backup comes first', () => {
     expect((await t.b.req('POST', '/api/v1/vault/recovery-test', { bundle: 'EGRK1-AAAAA' })).status).toBe(400);
     const foreign = 'EGRK1-' + bundle.split('-').slice(1).reverse().join('-');
     expect((await t.b.req('POST', '/api/v1/vault/recovery-test', { bundle: foreign })).status).toBe(400);
-    expect((await t.b.req('POST', '/api/v1/vault/recovery-test', { bundle })).status).toBe(200);
+    const otherVault = await (await world()).setUp();
+    expect((await t.b.req('POST', '/api/v1/vault/recovery-test', { bundle: otherVault })).json.code).toBe('recovery_key_mismatch');
+    expect((await t.b.req('POST', '/api/v1/vault/recovery-test', { bundle })).json).toEqual({ ok: true, code: 'recovery_key_matches', changed: false });
     expect((await t.b.req('GET', '/api/v1/vault')).json.lastRecoveryTestAt).not.toBeNull();
   });
 
@@ -164,13 +166,62 @@ describe('vault values', () => {
     expect(reveal.json).toEqual({ value: SECRET, version: 3 });
     t.clock.now = new Date(t.clock.now.getTime() + 6 * 60_000);
     expect((await t.b.req('POST', '/api/v1/projects/shop/vault/reveal', { env: 'prod', path: 'payments/gateway' })).json.reauthRequired).toBe(true);
-    const audit = (await t.db.select().from(auditEvents)).map((e) => e.action);
+    const rows = await t.db.select().from(auditEvents);
+    const audit = rows.map((e) => e.action);
     expect(audit.filter((a) => a === 'vault.write')).toHaveLength(2);
+    // vault value versions: write = previous → new (none before the first), rollback = current → restored one
+    const versionsOf = (action: string) => rows.filter((e) => e.action === action).map((e) => [e.fromVersion, e.toVersion]);
+    expect(versionsOf('vault.write').sort()).toEqual([[null, '1'], ['1', '2']]);
+    expect(versionsOf('vault.rollback')).toEqual([['2', '1']]);
     expect(audit).toContain('vault.rollback');
     expect(audit).toContain('vault.reveal');
     // only the reveal answers carried the value
     const leaked = t.b.seen.filter((x) => x.includes(SECRET));
     expect(leaked).toEqual([JSON.stringify({ value: SECRET, version: 3 })]);
+  });
+
+  it('write and rollback need a fresh 2FA confirmation (UX-03)', async () => {
+    const t = await world();
+    await t.setUp();
+    await t.b.req('POST', '/api/v1/projects/shop/vault/enable');
+    await t.b.req('PUT', '/api/v1/projects/shop/vault/value', { env: 'prod', path: 'x', value: 'one' });
+    later(t, 6 * 60);
+    const w = await t.b.req('PUT', '/api/v1/projects/shop/vault/value', { env: 'prod', path: 'x', value: 'two' });
+    expect([w.status, w.json.reauthRequired, w.json.code]).toEqual([403, true, 'reauth_required']);
+    const r = await t.b.req('POST', '/api/v1/projects/shop/vault/rollback', { env: 'prod', path: 'x', version: 1 });
+    expect([r.status, r.json.reauthRequired]).toEqual([403, true]);
+    expect((await t.db.select().from(vaultValues)).map((v) => v.version)).toEqual([1]);
+  });
+
+  it('a value the latest manifest rejects is refused unless force: true (QA-05) – the value is in no answer or audit row', async () => {
+    const t = await world();
+    await t.setUp();
+    await t.b.req('POST', '/api/v1/projects/shop/vault/enable');
+    const pub = await t.token({ organizationId: t.org, projectId: t.p.id, scopes: ['manifest:publish'] });
+    const vars = {
+      STRIPE_KEY: { kind: 'secret', source: 'vault:payments/gateway', pattern: '^sk_live_', env: { staging: { pattern: '^sk_test_' } } },
+      STRIPE_KEY_COPY: { kind: 'secret', source: 'vault:payments/gateway', max: 200 },
+      OTHER: { kind: 'port', source: 'vault:other' },
+    };
+    expect((await t.call('POST', '/api/v1/projects/shop/manifests', pub.token, await manifestJson('1.0.0', 'shop', { vars }))).status).toBe(201);
+    const BAD = 'pk_wrong_sentinel_456';
+    const put = (value: string, extra: Record<string, unknown> = {}, env = 'prod') => t.b.req('PUT', '/api/v1/projects/shop/vault/value', { env, path: 'payments/gateway', value, ...extra });
+    const refused = await put(BAD);
+    expect(refused.status).toBe(422);
+    expect(refused.json).toMatchObject({ code: 'vault_value_invalid', variables: ['STRIPE_KEY'], reasons: ['Does not match the required pattern'] });
+    expect(await t.db.select().from(vaultValues)).toEqual([]);
+    expect((await put(SECRET)).status).toBe(200); // v1, valid
+    expect((await put('sk_test_ok', {}, 'staging')).status).toBe(200); // the env override applies
+    expect((await put(BAD, { force: true })).status).toBe(200); // v2, saved on purpose
+    expect((await t.b.req('PUT', '/api/v1/projects/shop/vault/value', { env: 'prod', path: 'unmapped', value: BAD })).status).toBe(200); // no variable uses it
+    // rollback to the invalid v2 (from v3 = valid again)
+    expect((await put(SECRET)).status).toBe(200);
+    const rb = await t.b.req('POST', '/api/v1/projects/shop/vault/rollback', { env: 'prod', path: 'payments/gateway', version: 2 });
+    expect(rb.status).toBe(422);
+    expect(rb.json).toMatchObject({ code: 'vault_value_invalid', variables: ['STRIPE_KEY'] });
+    expect((await t.b.req('POST', '/api/v1/projects/shop/vault/rollback', { env: 'prod', path: 'payments/gateway', version: 2, force: true })).json.version).toBe(4);
+    const audit = JSON.stringify(await t.db.select().from(auditEvents));
+    expect([...t.b.seen, audit, ...t.logs].filter((x) => x.includes(BAD))).toEqual([]);
   });
 
   it('sync reads with a token bound to that environment only; sessions and unbound tokens are refused', async () => {

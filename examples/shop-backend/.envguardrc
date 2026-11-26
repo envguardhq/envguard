@@ -19,4 +19,4 @@ host    = deploy@app1.example.com
 path    = /srv/shop/.env
 sudo    = shop
 confirm = true
-env     = production   ; name used for `env:` overrides in env.schema.yaml
+env     = prod   ; name used for `env:` overrides in env.schema.yaml, tokens and snapshots

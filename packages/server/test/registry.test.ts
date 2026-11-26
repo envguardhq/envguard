@@ -187,7 +187,7 @@ describe('nothing secret leaves the server', () => {
     await t.pg.query('drop table tokens cascade'); // the token lookup fails with the hash as a query parameter
     const r = await t.call('GET', `${base}/manifests`, t.tok);
     expect(r.status).toBe(500);
-    expect(r.json).toEqual({ error: 'Internal error' });
+    expect(r.json).toEqual({ error: 'Internal error', code: 'internal' });
     expect(t.logs.length).toBe(1);
     expect(t.logs[0]).toMatch(/tokens/); // the driver's message is kept – it names the problem
     for (const secret of [t.tok, t.tok.slice(4), hashToken(t.tok)]) expect(t.logs.join('\n')).not.toContain(secret);

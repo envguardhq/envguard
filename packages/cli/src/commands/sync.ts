@@ -17,7 +17,7 @@ import { loadManifest, openTarget, profileName } from '../target.js';
 import { buildSync, generatedValues, prepareSync, writeSync, type Removed, type SyncSettings } from '../sync-core.js';
 import { CHECK_OPTIONS } from './check.js';
 
-export const help = 'Bring a target .env up to date (interactive or --answers)';
+export const help = 'Bring a target .env up to date (interactive, or --answers <file.json> / --set KEY=VALUE)';
 
 const v = (version: string) => (version.startsWith('v') ? version : `v${version}`);
 
@@ -29,9 +29,10 @@ function givenAnswers(cwd: string, manifest: Manifest, env: string, answers?: st
     try {
       data = JSON.parse(readFileSync(resolve(cwd, answers), 'utf8'));
     } catch (e) {
-      throw new CliError(ExitCode.Usage, `Cannot read --answers ${answers}: ${(e as NodeJS.ErrnoException).code ?? 'not valid JSON'}`);
+      // never echo the argument: it may be inline JSON with secrets typed by mistake (QA-01)
+      throw new CliError(ExitCode.Usage, `Cannot read --answers file: ${(e as NodeJS.ErrnoException).code ?? 'not valid JSON'} (expects a path to a JSON file)`);
     }
-    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new CliError(ExitCode.Usage, '--answers must be a JSON object { "KEY": "value" }');
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new CliError(ExitCode.Usage, '--answers file must contain a JSON object with KEY: value pairs');
     for (const [k, val] of Object.entries(data)) {
       if (!['string', 'number', 'boolean'].includes(typeof val)) throw new CliError(ExitCode.Usage, `--answers: ${k} must be a string, number or boolean`);
       given[k] = String(val);

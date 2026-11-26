@@ -254,10 +254,12 @@ try {
   }
   await page.getByText('🔑 e2e virtual authenticator').waitFor();
   await shot('account');
-  await page.getByRole('button', { name: 'Odhlásiť' }).click();
+  await page.getByRole('button', { name: 'Odhlásiť', exact: true }).click();
   await page.getByLabel('E-mail').fill(creds.email);
   await page.getByRole('button', { name: /Prihlásiť sa cez passkey/ }).click();
-  await page.getByRole('heading', { name: 'Môj účet' }).waitFor(); // back on the page where the user signed out
+  await page.getByTestId('project-shop-backend').waitFor(); // signing out goes to / (QA-16), so the next sign-in lands on Overview
+  await page.getByRole('link', { name: 'Demo Admin' }).click();
+  await page.getByRole('heading', { name: 'Môj účet' }).waitFor();
   await page.getByText('teraz').nth(1).waitFor(); // "last used: now"
   await page.getByRole('link', { name: 'Systém' }).click(); // the language check below runs on System
   step('passkey added (virtual authenticator), signed out, signed in with the passkey only');

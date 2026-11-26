@@ -148,11 +148,11 @@ try {
   const recv = await newPage(recvCtx, 'recipient');
   current = recv;
   await recv.goto(link);
-  await recv.getByRole('button', { name: 'Zobraziť a stiahnuť' }).waitFor();
+  await recv.getByRole('button', { name: 'Zobraziť', exact: true }).waitFor();
   await recv.reload(); // loading the page (a link preview) must not consume the link
   await recv.getByText('Zostáva otvorení: 1').waitFor();
   await shot(recv, 'recipient');
-  await recv.getByRole('button', { name: 'Zobraziť a stiahnuť' }).click();
+  await recv.getByRole('button', { name: 'Zobraziť', exact: true }).click();
   const text = (await recv.getByTestId('send-text').textContent()).trim();
   if (text !== `DB_PASSWORD=${SENTINEL}`) throw new Error('decrypted text does not match');
   if (recv.url().includes('#k=')) throw new Error('the key stayed in the address bar after reveal');
@@ -180,7 +180,7 @@ try {
   // the extra password is forced for a private key
   if (!(await page.getByLabel('Heslo navyše').isChecked()) || !(await page.getByLabel('Heslo navyše').isDisabled())) throw new Error('extra password not forced for a private key');
   await page.getByLabel('Heslo pre príjemcu').fill(SEND_PW);
-  await page.getByLabel('Nové heslo znova').fill(SEND_PW);
+  await page.getByLabel('Heslo znova', { exact: true }).fill(SEND_PW);
   // hold the upload for 3 s so the loader phase is on screen long enough to check and capture it
   let release;
   const held = new Promise((r) => (release = r));
@@ -207,14 +207,14 @@ try {
   await recv2.goto(link2);
   // a wrong password is rejected in the browser and does not use up the link
   await recv2.getByLabel('Heslo od odosielateľa').fill('zle heslo 000000');
-  await recv2.getByRole('button', { name: 'Zobraziť a stiahnuť' }).click();
+  await recv2.getByRole('button', { name: 'Zobraziť', exact: true }).click();
   await recv2.getByText('Nesprávne heslo').waitFor();
   const id2 = /\/s\/([0-9a-f-]{36})#/.exec(link2)?.[1];
   if (requests.some((r) => r.url.endsWith(`/api/v1/s/${id2}/open`))) throw new Error('a wrong password consumed the link');
   await shot(recv2, 'wrong-password');
   await recv2.getByLabel('Heslo od odosielateľa').fill(SEND_PW);
   const download = recv2.waitForEvent('download');
-  await recv2.getByRole('button', { name: 'Zobraziť a stiahnuť' }).click();
+  await recv2.getByRole('button', { name: 'Zobraziť', exact: true }).click();
   const dl = await download;
   if (dl.suggestedFilename() !== 'tls.key') throw new Error(`download name ${dl.suggestedFilename()}`);
   if (!readFileSync(await dl.path()).equals(keyFile)) throw new Error('downloaded bytes differ');

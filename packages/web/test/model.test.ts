@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checklist, compareStatus, inspectorView, joinList, newOptions, releaseView, syncSummary, targetProfile } from '../src/model.js';
+import { checklist, checklistName, chooseProject, compareStatus, inspectorView, joinList, newOptions, pickEnvs, releaseView, snapshotRows, syncSummary, targetProfile, versionChoices, withQuery, type SnapshotItem } from '../src/model.js';
 import type { CompareResponse, DiffRow, ReleaseDiffResponse } from '../src/types.js';
 
 const rows: DiffRow[] = [
@@ -30,10 +30,26 @@ describe('release diff view', () => {
   it('new select options and the operator checklist', () => {
     expect(newOptions(rows[4] as DiffRow)).toEqual(['trace']);
     const text = checklist(diff, 'prod', { auto: 'Automatic', decision: 'Decision', external: 'External key', none: 'No action' });
-    expect(text).toContain('$ envguard sync --profile prod --to 1.30.0');
+    expect(text).toContain('```sh\nenvguard sync --profile prod --to 1.30.0\n```');
+    expect(checklistName(diff)).toBe('envguard-checklist-1.2.0-1.30.0.md');
     expect(text).toContain('## External key\n- [ ] PAY – added (^sk_)');
     expect(text).toContain('- [ ] MAILER – added (smtp | ses, default smtp)');
     expect(text).toContain('- [ ] MAIL_HOST → SMTP_HOST – renamed');
+  });
+
+  it('offers only newer versions in "To"', () => {
+    const vs = ['1.2.0', '1.10.0', '1.30.0'];
+    expect(versionChoices(vs, '1.2.0', '1.30.0')).toEqual({ fromOptions: ['1.2.0', '1.10.0'], toOptions: ['1.10.0', '1.30.0'], from: '1.2.0', to: '1.30.0' });
+    // moving "From" past the picked "To" falls back to the latest
+    expect(versionChoices(vs, '1.10.0', '1.10.0')).toMatchObject({ toOptions: ['1.30.0'], from: '1.10.0', to: '1.30.0' });
+    // nothing picked, or junk from the URL: the previous version → the latest
+    expect(versionChoices(vs, '', '')).toMatchObject({ from: '1.10.0', to: '1.30.0' });
+    expect(versionChoices(vs, '9.9.9', 'x')).toMatchObject({ from: '1.10.0', to: '1.30.0' });
+    // from = latest is not offered: falls back, "To" is never empty
+    expect(versionChoices(vs, '1.30.0', '1.30.0')).toMatchObject({ from: '1.10.0', to: '1.30.0' });
+    // one version: the same on both sides; none: empty
+    expect(versionChoices(['1.0.0'], '', '')).toEqual({ fromOptions: ['1.0.0'], toOptions: ['1.0.0'], from: '1.0.0', to: '1.0.0' });
+    expect(versionChoices([], '1.0.0', '')).toMatchObject({ from: '', to: '' });
   });
 
   it('picks the profile for the sync command', () => {
@@ -73,5 +89,39 @@ describe('inspector view', () => {
     expect(syncSummary(cmp)).toEqual({ missing: ['MAILER'], renamed: [], deprecated: ['LEGACY'], invalid: [], needed: true });
     expect(joinList(['A', 'B', 'C'], ' a ')).toBe('A, B a C');
     expect(joinList(['A'], ' a ')).toBe('A');
+  });
+});
+
+describe('team inspector', () => {
+  const items: SnapshotItem[] = [
+    { key: 'APP_KEY', state: 'set', fingerprint: 'aa' },
+    { key: 'DEBUG', state: 'empty' },
+  ];
+  it('one environment is one column, never a "same secret"', () => {
+    expect(pickEnvs(['prod'])).toEqual(['prod', 'prod']);
+    expect(pickEnvs(['prod', 'staging'])).toEqual(['staging', 'prod']);
+    expect(pickEnvs([])).toEqual(['', '']);
+    expect(snapshotRows(items, undefined, () => true).map((r) => [r.key, r.same, r.sameSecret])).toEqual([['APP_KEY', false, false], ['DEBUG', false, false]]);
+  });
+  it('compares two environments', () => {
+    const rows = snapshotRows(items, [{ key: 'APP_KEY', state: 'set', fingerprint: 'aa' }], (k) => k === 'APP_KEY');
+    expect(rows.map((r) => [r.key, r.same, r.sameSecret])).toEqual([['APP_KEY', true, true], ['DEBUG', false, false]]);
+  });
+});
+
+describe('URL state', () => {
+  it('patches the query', () => {
+    expect(withQuery('?project=a&from=1.0.0', { from: '1.2.0', to: '2.0.0' })).toBe('?project=a&from=1.2.0&to=2.0.0');
+    expect(withQuery('?project=a&from=1.0.0', { from: null, to: null })).toBe('?project=a');
+    expect(withQuery('', { project: null })).toBe('');
+    expect(withQuery('', { project: 'shop backend' })).toBe('?project=shop+backend');
+  });
+  it('chooses the project', () => {
+    const ps = [{ slug: 'empty', hasData: false }, { slug: 'shop', hasData: true }];
+    expect(chooseProject(ps, [null, 'empty', 'shop'])).toBe('empty'); // the URL wins, even when empty
+    expect(chooseProject(ps, [null, 'gone', 'shop'])).toBe('shop'); // then the remembered one
+    expect(chooseProject(ps, ['gone', undefined])).toBe('shop'); // else the first with data
+    expect(chooseProject([{ slug: 'a', hasData: false }], [])).toBe('a');
+    expect(chooseProject([], ['a'])).toBe(null);
   });
 });

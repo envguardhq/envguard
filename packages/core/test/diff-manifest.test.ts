@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { diffManifests } from '../src/index.js';
+import { DiffBackwardsError, diffManifests } from '../src/index.js';
 import { manifest } from './helpers.js';
 
 const v12 = `
@@ -60,7 +60,13 @@ describe('diffManifests', () => {
 
   it('refuses to diff backwards', async () => {
     const [newer, older] = [await manifest(v130, '1.30.0'), await manifest(v12, '1.2.0')];
-    expect(() => diffManifests(newer, older)).toThrow(/Cannot diff backwards: 1.30.0 is newer than 1.2.0/);
+    expect(() => diffManifests(newer, older)).toThrow(DiffBackwardsError);
+    try {
+      diffManifests(newer, older);
+    } catch (e) {
+      // a stable code for UIs; no CLI flags in the message (the CLI adds its own hint)
+      expect(e).toMatchObject({ name: 'DiffBackwardsError', code: 'diff_backwards', from: '1.30.0', to: '1.2.0', message: 'Cannot diff backwards: 1.30.0 is newer than 1.2.0' });
+    }
   });
 
   it('returns no changes for identical manifests', async () => {
