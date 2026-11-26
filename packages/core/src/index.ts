@@ -10,3 +10,6 @@ export { compareVersions, isVersion } from './semver.js';
 export { compileManifest, parseManifest, manifestHash, canonicalJson, sha256Hex, MANIFEST_VERSION } from './schema/manifest.js';
 export type { ManifestMeta } from './schema/manifest.js';
 export { lintSchema } from './schema/lint.js';
+export { diffManifests } from './diff/manifest.js';
+export type { ReleaseDiff, ManifestChange, FieldChange } from './diff/manifest.js';
+export { migrationsBetween, traceMigrations } from './diff/migrations.js';
