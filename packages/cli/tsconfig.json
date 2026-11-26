@@ -1,8 +1,9 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "rootDir": ".",
-    "types": ["node"]
+    "rootDir": "../..",
+    "types": ["node"],
+    "paths": { "@envguard/core": ["../core/src/index.ts"] }
   },
   "include": ["src", "test"]
 }
