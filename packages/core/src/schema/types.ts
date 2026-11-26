@@ -36,7 +36,8 @@ export type Migration =
   | { since: string; remove: string; reason?: string };
 
 export interface Manifest {
-  manifestVersion: 1;
+  /** Format version. The integer part is the major version; readers reject a higher major. */
+  manifestVersion: number;
   project: string;
   version: string;
   gitSha?: string;

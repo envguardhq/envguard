@@ -7,3 +7,5 @@ export { loadSchema } from './schema/load.js';
 export type { Schema, SchemaProblem, LoadResult } from './schema/load.js';
 export { validateValue, resolveSpec } from './schema/validate.js';
 export { compareVersions, isVersion } from './semver.js';
+export { compileManifest, parseManifest, manifestHash, canonicalJson, sha256Hex, MANIFEST_VERSION } from './schema/manifest.js';
+export type { ManifestMeta } from './schema/manifest.js';

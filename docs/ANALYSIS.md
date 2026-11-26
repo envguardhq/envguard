@@ -115,6 +115,7 @@ Kľúče začínajúce `$` sú rezervované pre EnvGuard (`$schema`, `$migration
 **Manifest a verziovanie**
 
 - Manifest je skompilovaná schéma v JSON + `project`, `version`, `gitSha`, `createdAt`, `sha256` a kumulatívne migrácie zo všetkých predchádzajúcich verzií.
+- `sha256` je SHA-256 (hex) kanonického JSON manifestu (kľúče zoradené rekurzívne) bez polí `sha256` a `createdAt`, takže opätovný build tej istej verzie dá rovnaký hash. Migrácie sú v manifeste zoradené podľa semver `since`.
 - Pre danú verziu je nemenný. Druhý publish tej istej verzie s iným obsahom register odmietne.
 - Verzie sa radia podľa semver, nie abecedne – `1.30` je novšia ako `1.4`.
 - Diff 1.2 → 1.30 porovnáva dva koncové manifesty, migrácie sa aplikujú v poradí všetkých medziverzií.
