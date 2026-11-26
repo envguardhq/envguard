@@ -131,6 +131,7 @@ try {
   }
   if (!readdirSync(demo).some((f) => f.startsWith('prod.env.bak.'))) throw new Error('no backup of prod.env');
   console.log('sync from the UI: prod.env written, backup created, Inspector shows up to date');
+  for (const name of ['Main', 'Inspector']) console.log(`compare: tmp/shots/${name}.png ↔ docs/design/screenshots/${name}.png`);
   if (blocked.length) throw new Error(`requests outside 127.0.0.1 were attempted: ${blocked.join(', ')}`);
 } catch (e) {
   failed = true;
