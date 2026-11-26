@@ -12,7 +12,9 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "dev": "node --experimental-strip-types src/index.ts"
+    "dev": "node --experimental-strip-types src/index.ts",
+    "build:bin": "bun build dist/index.js --compile --outfile dist/bin/envguard",
+    "build:bin:linux": "bun build dist/index.js --compile --target=bun-linux-x64 --outfile dist/bin/envguard-linux-x64 && bun build dist/index.js --compile --target=bun-linux-arm64 --outfile dist/bin/envguard-linux-arm64"
   },
   "dependencies": {
     "@clack/prompts": "^1.9.0",
