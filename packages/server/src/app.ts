@@ -20,7 +20,9 @@ import { ApiError, fail, type AppCtx, type Env } from './http.js';
 import { authRoutes } from './routes/auth.js';
 import { manageRoutes } from './routes/manage.js';
 import { registryRoutes } from './routes/registry.js';
+import { sendRoutes } from './routes/send.js';
 import { snapshotRoutes } from './routes/snapshots.js';
+import type { BlobStore } from './blobstore.js';
 import { authenticate } from './tokens.js';
 
 export interface AppOptions {
@@ -31,9 +33,13 @@ export interface AppOptions {
   log?: (line: string) => void;
   /** Built web UI (packages/web → dist); served with the team-mode marker. */
   webDir?: string;
+  /** Send ciphertexts (FileBlobStore under ENVGUARD_DATA_DIR/send in `serve`). */
+  sendBlobs: BlobStore;
 }
 
 const PUBLIC = new Set(['/api/v1/auth/login']);
+/** Send recipient: no account, the link is the credential (routes/send.ts, rate-limited per IP). */
+const PUBLIC_SEND = /^\/api\/v1\/s\/[^/]+\/(meta|open)$/;
 const SECURITY = {
   'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   'X-Content-Type-Options': 'nosniff',
@@ -111,7 +117,7 @@ export function createApp(opts: AppOptions) {
   });
 
   app.use('/api/v1/*', async (c, next) => {
-    if (PUBLIC.has(c.req.path)) return next();
+    if (PUBLIC.has(c.req.path) || PUBLIC_SEND.test(c.req.path)) return next();
     let principal: Principal | null = null;
     const bearer = c.req.header('authorization');
     if (bearer !== undefined) {
@@ -137,6 +143,7 @@ export function createApp(opts: AppOptions) {
   registryRoutes(app, ctx);
   manageRoutes(app, ctx);
   snapshotRoutes(app, ctx);
+  sendRoutes(app, ctx, opts.sendBlobs);
   app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404));
 
   // --- team web ----------------------------------------------------------------------------------------------------

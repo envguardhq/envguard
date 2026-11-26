@@ -6,12 +6,13 @@
  *   create-token --project <slug> --scopes a,b [--type deploy|pat] [--env E] [--name N] [--expires-days 90]
  *   seed-demo [--manifest f.json]…            empty database only: admin, project, manifests, tokens (printed once)
  *   serve [--port 8080] [--host 127.0.0.1] [--web dir]   migrate, prepare audit partitions, serve the API and the web
- * Configuration: DATABASE_URL. Exit codes: 0 OK, 1 error, 2 usage.
+ * Configuration: DATABASE_URL; ENVGUARD_DATA_DIR for files (Send ciphertexts in <dir>/send, default ./data). Exit codes: 0 OK, 1 error, 2 usage.
  */
 import { readFileSync } from 'node:fs';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
 import { createProject, defaultOrganization, findProject } from './admin.js';
 import { createApp } from './app.js';
+import { FileBlobStore } from './blobstore.js';
 import { dropAuditPartitionsBefore, ensureAuditPartitions } from './db/audit-partitions.js';
 import type { Db } from './db/client.js';
 import { MigrationError, migrate, type SqlClient } from './db/migrate.js';
@@ -19,6 +20,7 @@ import { eq } from 'drizzle-orm';
 import { hashPassword, temporaryPassword } from './auth.js';
 import { auditEvents, manifests, projects, SCOPES, users, type Scope } from './db/schema.js';
 import { checkManifest } from './routes/registry.js';
+import { cleanupSends } from './routes/send.js';
 import { createToken, type TokenType } from './tokens.js';
 
 export interface Connection {
@@ -237,17 +239,19 @@ export async function main(argv: string[], io: ServerIo): Promise<number> {
         } finally {
           client.release();
         }
+        const sendBlobs = new FileBlobStore(io.env.ENVGUARD_DATA_DIR, 'send');
         const maintain = async () => {
           const now = io.now();
           await ensureAuditPartitions(conn.sql, now);
           const dropped = await dropAuditPartitionsBefore(conn.sql, new Date(now.getTime() - AUDIT_DAYS * 86_400_000));
           if (dropped.length) io.stderr(`Audit retention (${AUDIT_DAYS} days): dropped ${dropped.join(', ')}\n`);
+          await cleanupSends(conn.db, sendBlobs, now);
         };
         await maintain();
-        const timer = setInterval(() => maintain().catch((e: Error) => io.stderr(`envguard-server: audit maintenance failed: ${e.message}\n`)), 86_400_000);
+        const timer = setInterval(() => maintain().catch((e: Error) => io.stderr(`envguard-server: maintenance failed: ${e.message}\n`)), 86_400_000);
         timer.unref();
         const webDir = values.web ?? io.env.ENVGUARD_WEB_DIR ?? io.defaultWebDir;
-        const app = createApp({ db: conn.db, sql: conn.sql, now: io.now, log: (l) => io.stderr(`${l}\n`), ...(webDir ? { webDir } : {}) });
+        const app = createApp({ db: conn.db, sql: conn.sql, now: io.now, log: (l) => io.stderr(`${l}\n`), sendBlobs, ...(webDir ? { webDir } : {}) });
         await io.listen(app, port, host, (u) => io.stdout(`envguard-server listening on ${u}\n`));
         clearInterval(timer);
       } finally {

@@ -22,6 +22,13 @@
       "when": 1795675618533,
       "tag": "0002_snapshots",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1795676247023,
+      "tag": "0003_send",
+      "breakpoints": true
     }
   ]
 }

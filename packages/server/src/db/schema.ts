@@ -215,3 +215,35 @@ export const snapshots = pgTable(
     check('snapshots_env', sql`${t.env} ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'`),
   ],
 );
+
+/**
+ * EnvGuard Send (docs/ANALYSIS.md → Jednorazové odoslanie). Only settings and state – the ciphertext is in the BlobStore,
+ * the key only in the link's #fragment. The server never sees a file name, a type or content.
+ */
+export const sends = pgTable(
+  'sends',
+  {
+    organizationId: uuid('organization_id').notNull(),
+    id: id(),
+    createdByUserId: uuid('created_by_user_id').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    viewsLeft: integer('views_left').notNull(),
+    /** Ciphertext size in bytes. */
+    size: integer('size').notNull(),
+    privateKey: boolean('private_key').notNull().default(false),
+    /** Only whether an extra password is used – never the password. */
+    password: boolean('password').notNull().default(false),
+    openedAt: timestamp('opened_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.organizationId, t.id] }),
+    foreignKey({ columns: [t.organizationId, t.createdByUserId], foreignColumns: [users.organizationId, users.id] }),
+    // global on purpose: the public recipient page knows only the id (like tokens_hash)
+    uniqueIndex('sends_id').on(t.id),
+    index('sends_org_user_time').on(t.organizationId, t.createdByUserId, t.createdAt),
+    check('sends_views_left', sql`${t.viewsLeft} between 0 and 10`),
+    check('sends_size', sql`${t.size} > 0`),
+  ],
+);

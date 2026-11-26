@@ -1,10 +1,13 @@
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
 import { beforeAll } from 'vitest';
 import { drizzle } from 'drizzle-orm/pglite';
 import { compileManifest, loadSchema, manifestHash } from '@envguard/core';
 import { createApp } from '../src/app.js';
 import { createProject } from '../src/admin.js';
+import { FileBlobStore } from '../src/blobstore.js';
 import type { Db } from '../src/db/client.js';
 import { migrate } from '../src/db/migrate.js';
 import * as schema from '../src/db/schema.js';
@@ -42,7 +45,8 @@ export async function setup(start = new Date('2026-11-26T07:00:00Z')) {
   const db = drizzle(pg, { schema }) as unknown as Db;
   const clock = { now: start };
   const logs: string[] = [];
-  const app = createApp({ db, sql: pg, now: () => clock.now, log: (l) => logs.push(l) });
+  const sendBlobs = new FileBlobStore(mkdtempSync(join(tmpdir(), 'envguard-data-')), 'send');
+  const app = createApp({ db, sql: pg, now: () => clock.now, log: (l) => logs.push(l), sendBlobs });
   const responses: string[] = [];
 
   async function call(method: string, path: string, token?: string, body?: string, headers: Record<string, string> = {}) {
@@ -70,5 +74,5 @@ export async function setup(start = new Date('2026-11-26T07:00:00Z')) {
     return (row as { id: string }).id;
   }
 
-  return { pg, db, app, clock, logs, responses, call, token, org, createProject: (slug: string, organizationId: string) => createProject(db, { slug, organizationId }) };
+  return { pg, db, app, clock, logs, responses, sendBlobs, call, token, org, createProject: (slug: string, organizationId: string) => createProject(db, { slug, organizationId }) };
 }
