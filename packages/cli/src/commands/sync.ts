@@ -12,7 +12,7 @@ import { parse } from '../args.js';
 import { context } from '../context.js';
 import { ExitCode } from '../exit-codes.js';
 import { CliError, type Io } from '../io.js';
-import { registryOf, reportSnapshot, vaultSources, vaultValues } from '../registry.js';
+import { registryOf, reportSnapshot, vaultAccess, vaultSources, vaultValues } from '../registry.js';
 import { loadManifest, openTarget, profileName } from '../target.js';
 import { buildSync, generatedValues, prepareSync, writeSync, type Removed, type SyncSettings } from '../sync-core.js';
 import { CHECK_OPTIONS } from './check.js';
@@ -106,7 +106,7 @@ export async function run(args: string[], io: Io): Promise<number> {
   const fromVault = new Set<string>();
   const vaultKeys = vaultSources(manifest, plan.ask.filter((a) => given[a.key] === undefined).map((a) => a.key));
   if (vaultKeys.size) {
-    const reg = registryOf(ctx);
+    const reg = await vaultAccess(ctx);
     if (reg) {
       const got = await vaultValues(reg, ctx.config.values.get('project')?.value ?? manifest.project, env, [...new Set(vaultKeys.values())]);
       for (const [key, path] of vaultKeys) {

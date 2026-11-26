@@ -110,3 +110,16 @@ export async function vaultExists(reg: Registry, project: string, env: string, p
 export async function vaultValues(reg: Registry, project: string, env: string, paths: string[]): Promise<Record<string, string | null>> {
   return (await call<{ values: Record<string, string | null> }>(reg, 'GET', `${p(project)}/vault/values${query(env, paths)}`)).values;
 }
+
+/**
+ * The registry to read the vault from, or undefined when this run does not use the vault: no registry, no token,
+ * or a token without vault:read. The vault is optional (docs/ANALYSIS.md → Vault): without vault:read sync asks
+ * for the value as before. Only a token that has vault:read and is then refused, locked or unreachable stops a sync.
+ */
+export async function vaultAccess(ctx: Context): Promise<Registry | undefined> {
+  if (!ctx.config.values.get('registry')?.value || !ctx.config.values.get('token')?.value) return undefined;
+  const reg = registryOf(ctx);
+  if (!reg) return undefined;
+  const who = await call<{ kind: string; scopes?: string[] }>(reg, 'GET', '/api/v1/whoami');
+  return who.kind === 'token' && who.scopes?.includes('vault:read') ? reg : undefined;
+}

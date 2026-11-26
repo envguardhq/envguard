@@ -9,7 +9,7 @@ import { parse } from '../args.js';
 import { context } from '../context.js';
 import { ExitCode } from '../exit-codes.js';
 import { CliError, type Io } from '../io.js';
-import { registryOf, vaultExists, vaultSources } from '../registry.js';
+import { vaultAccess, vaultExists, vaultSources } from '../registry.js';
 import { loadManifest, openTarget, profileName } from '../target.js';
 
 export const help = 'Check a target .env against a manifest (exit codes for scripts)';
@@ -117,7 +117,7 @@ export async function run(args: string[], io: Io): Promise<number> {
   const fromVault = vaultSources(manifest, result.items.filter((i) => i.status === 'missing' && !i.autoFix).map((i) => i.key));
   if (fromVault.size) {
     try {
-      const reg = registryOf(ctx);
+      const reg = await vaultAccess(ctx);
       if (reg) {
         const exists = await vaultExists(reg, ctx.config.values.get('project')?.value ?? manifest.project, env, [...new Set(fromVault.values())]);
         for (const item of result.items) {

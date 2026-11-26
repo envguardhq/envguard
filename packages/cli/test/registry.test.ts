@@ -130,5 +130,16 @@ describe('envguard ↔ vault', () => {
     const denied = await w.cli(['sync', '--profile', 'prod', '--accept-defaults', '--non-interactive'], { env: { ENVGUARD_REGISTRY: URL0, ENVGUARD_TOKEN: staging.token } });
     expect(denied.code).toBe(8);
     expect(denied.stderr).toMatch(/valid only for environment staging/);
+
+    // a token WITHOUT vault:read works as before the vault existed: the key is asked for (here: needs input → 3), no warning
+    const plain = await w.t.token({ organizationId: w.org, projectId: w.p.id, env: 'prod', scopes: ['manifest:read'] });
+    const penv = { ENVGUARD_REGISTRY: URL0, ENVGUARD_TOKEN: plain.token };
+    const asked = await w.cli(['sync', '--profile', 'prod', '--accept-defaults', '--non-interactive', '--set', 'SENTRY_DSN=https://k@sentry.example.com/1', '--set', 'DATABASE_URL=postgres://a:b@h:5432/d'], { env: penv });
+    expect(asked.code).toBe(3);
+    expect(asked.stderr).toMatch(/needs input: .*PAYMENT_API_KEY/);
+    const given = await w.cli(['sync', '--profile', 'prod', '--accept-defaults', '--non-interactive', '--set', 'SENTRY_DSN=https://k@sentry.example.com/1', '--set', 'DATABASE_URL=postgres://a:b@h:5432/d', '--set', 'SMTP_HOST=smtp.example.com', '--set', 'PAYMENT_API_KEY=sk_live_given'], { env: penv });
+    expect(given.code).toBe(0);
+    const chk = await w.cli(['check', '--profile', 'prod'], { env: penv });
+    expect(chk.stderr).not.toMatch(/vault not checked/);
   });
 });
