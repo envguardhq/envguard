@@ -4,6 +4,7 @@ import { initialLang, saveLang, translate, type Key, type Lang } from './i18n.js
 import { Layout, type Page } from './Layout.js';
 import { targetProfile } from './model.js';
 import { ReleaseDiff } from './ReleaseDiff.js';
+import { Inspector } from './Inspector.js';
 import type { Info } from './types.js';
 import { Message } from './ui.js';
 
@@ -44,7 +45,7 @@ export function App() {
   else if (!info) content = <p className="text-ink-2">{t('loading')}</p>;
   else if (!info.latest) content = <Message title={t('errorTitle')} text={t('noManifest')} />;
   else if (page === 'diff') content = <ReleaseDiff info={info} t={t} profile={targetProfile(info.profiles)} />;
-  else content = <p className="text-ink-2">{page}</p>;
+  else content = <Inspector info={info} t={t} initialRight={targetProfile(info.profiles)} onSync={() => {}} reloadKey={0} />;
 
   return (
     <Layout t={t} lang={lang} setLang={setLang} page={page} go={go} project={info?.project ?? null}>
