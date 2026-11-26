@@ -1,0 +1,160 @@
+/**
+ * Editing operations on a parsed .env document. Every function returns a new
+ * document; nodes that are not touched keep their `raw` text byte for byte.
+ */
+import { parse, type EnvDocument, type EnvNode } from './parse.js';
+
+export const DEFAULT_MARKER = '# envguard:default';
+
+type Entry = Extract<EnvNode, { type: 'entry' }>;
+
+const SAFE_UNQUOTED = /^[A-Za-z0-9_\-.\/:@%+,=~]*$/;
+
+/** Chooses quoting so that parse() returns exactly `value` and nothing can spill into another line. */
+export function encodeValue(value: string): string {
+  if (SAFE_UNQUOTED.test(value)) return value;
+  if (!/['\r\n]/.test(value)) return `'${value}'`;
+  return `"${value.replace(/[\\"\r\n]/g, (c) => ({ '\\': '\\\\', '"': '\\"', '\r': '\\r', '\n': '\\n' })[c] as string)}"`;
+}
+
+function eolOf(doc: EnvDocument): string {
+  return doc.nodes.some((n) => n.raw.endsWith('\r\n')) ? '\r\n' : '\n';
+}
+
+function endingOf(raw: string): string {
+  return raw.match(/\r?\n$/)?.[0] ?? '';
+}
+
+function isMarker(node: EnvNode | undefined): boolean {
+  return node?.type === 'comment' && node.raw.trim() === DEFAULT_MARKER;
+}
+
+/** Recomputes line numbers after nodes were inserted, removed or replaced. */
+function renumber(doc: EnvDocument, nodes: EnvNode[]): EnvDocument {
+  let line = 1;
+  const out = nodes.map((node) => {
+    const next = node.type === 'entry' || node.type === 'invalid' ? { ...node, line } : node;
+    line += (node.raw.match(/\n/g) ?? []).length;
+    return next;
+  });
+  return { bom: doc.bom, nodes: out };
+}
+
+/** Makes sure the last node ends with a newline, so something can be appended. */
+function terminated(nodes: EnvNode[], eol: string): EnvNode[] {
+  const last = nodes[nodes.length - 1];
+  if (!last || endingOf(last.raw) !== '') return nodes;
+  return [...nodes.slice(0, -1), { ...last, raw: last.raw + eol }];
+}
+
+/** Parses text that is known to be well-formed into nodes (used for generated lines). */
+function nodesOf(text: string): EnvNode[] {
+  return parse(text).nodes;
+}
+
+function lastIndexOf(doc: EnvDocument, key: string): number {
+  for (let i = doc.nodes.length - 1; i >= 0; i--) {
+    const n = doc.nodes[i] as EnvNode;
+    if (n.type === 'entry' && n.key === key) return i;
+  }
+  return -1;
+}
+
+const KEY = /^[A-Za-z_][A-Za-z0-9_.-]*$/;
+
+function assertKey(key: string): void {
+  if (!KEY.test(key)) throw new Error(`Invalid variable name: ${JSON.stringify(key)}`);
+}
+
+/** Comment text must stay on one line. */
+function oneLine(text: string): string {
+  return text.replace(/[\r\n]+/g, ' ');
+}
+
+export function isDefaultMarked(doc: EnvDocument, key: string): boolean {
+  const i = lastIndexOf(doc, key);
+  return i > 0 && isMarker(doc.nodes[i - 1]);
+}
+
+export interface SetOptions {
+  /** true: ensure a `# envguard:default` line above; false: remove it; omitted: leave as is. */
+  markDefault?: boolean;
+}
+
+/** Sets the last occurrence of `key`, or appends `KEY=value` at the end. */
+export function set(doc: EnvDocument, key: string, value: string, opts: SetOptions = {}): EnvDocument {
+  assertKey(key);
+  const eol = eolOf(doc);
+  const i = lastIndexOf(doc, key);
+  let nodes: EnvNode[];
+  let at: number;
+
+  if (i === -1) {
+    nodes = [...terminated(doc.nodes, eol), ...nodesOf(`${key}=${encodeValue(value)}${eol}`)];
+    at = nodes.length - 1;
+  } else {
+    const old = doc.nodes[i] as Entry;
+    const prefix = old.raw.slice(0, old.raw.indexOf('=') + 1);
+    const comment = old.inlineComment !== undefined ? ` # ${old.inlineComment}` : '';
+    const replaced = nodesOf(prefix + encodeValue(value) + comment + endingOf(old.raw));
+    nodes = [...doc.nodes.slice(0, i), ...replaced, ...doc.nodes.slice(i + 1)];
+    at = i;
+  }
+
+  const marked = at > 0 && isMarker(nodes[at - 1]);
+  if (opts.markDefault === true && !marked) nodes.splice(at, 0, ...nodesOf(DEFAULT_MARKER + eol));
+  if (opts.markDefault === false && marked) nodes.splice(at - 1, 1);
+  return renumber(doc, nodes);
+}
+
+/** Removes every occurrence of `key` together with its default marker. */
+export function remove(doc: EnvDocument, key: string): EnvDocument {
+  const nodes = doc.nodes.filter((n, i, all) => {
+    const isKey = (x: EnvNode | undefined) => x?.type === 'entry' && x.key === key;
+    return !isKey(n) && !(isMarker(n) && isKey(all[i + 1]));
+  });
+  return renumber(doc, nodes);
+}
+
+/** Replaces every occurrence of `key` with `# [envguard] <note>` and the original lines commented out. */
+export function commentOut(doc: EnvDocument, key: string, note: string): EnvDocument {
+  const eol = eolOf(doc);
+  const out: EnvNode[] = [];
+  doc.nodes.forEach((n, i) => {
+    const next = doc.nodes[i + 1];
+    if (isMarker(n) && next?.type === 'entry' && next.key === key) return;
+    if (n.type !== 'entry' || n.key !== key) {
+      out.push(n);
+      return;
+    }
+    const lines = n.raw.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+    const commented = lines.map((l) => `# ${l}`).join('');
+    out.push(...nodesOf(`# [envguard] ${oneLine(note)}${eol}${commented}`));
+  });
+  return renumber(doc, out);
+}
+
+export interface BlockEntry {
+  key: string;
+  value: string;
+  /** Comment line above the entry (e.g. the schema label). */
+  comment?: string;
+  /** Inline comment after the value (e.g. `generated`). */
+  note?: string;
+  markDefault?: boolean;
+}
+
+/** Appends new variables at the end in a block headed `# --- added by envguard <version> (<date>) ---`. */
+export function appendBlock(doc: EnvDocument, block: { version: string; date: string; entries: BlockEntry[] }): EnvDocument {
+  if (block.entries.length === 0) return doc;
+  const eol = eolOf(doc);
+  let text = doc.nodes.length > 0 && doc.nodes[doc.nodes.length - 1]?.type !== 'blank' ? eol : '';
+  text += `# --- added by envguard ${block.version} (${block.date}) ---${eol}`;
+  for (const e of block.entries) {
+    assertKey(e.key);
+    if (e.comment) text += `# ${oneLine(e.comment)}${eol}`;
+    if (e.markDefault) text += DEFAULT_MARKER + eol;
+    text += `${e.key}=${encodeValue(e.value)}${e.note ? ` # ${oneLine(e.note)}` : ''}${eol}`;
+  }
+  return renumber(doc, [...terminated(doc.nodes, eol), ...nodesOf(text)]);
+}
