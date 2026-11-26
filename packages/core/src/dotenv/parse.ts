@@ -35,7 +35,7 @@ export interface EnvDocument {
 }
 
 const BOM = '﻿';
-const ENTRY = /^\s*(export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=\s?(.*)$/;
+const ENTRY = /^\s*(export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=(.*)$/;
 
 /** Splits text into lines, keeping each line's own ending (\n, \r\n or none). */
 function splitLines(text: string): string[] {
@@ -71,17 +71,19 @@ function trailer(after: string, result: ParsedValue): ParsedValue | null {
   return { ...result, inlineComment: rest.slice(1).trim() };
 }
 
+/** `rest` is everything after `=`. A `#` starts a comment only after whitespace. */
 function parseValue(rest: string): ParsedValue | null {
-  const first = rest[0];
+  const value = rest.trimStart();
+  const first = value[0];
   if (first === '"') {
-    const end = findClosingDouble(rest, 1);
+    const end = findClosingDouble(value, 1);
     if (end === -1) return null;
-    return trailer(rest.slice(end + 1), { value: decodeDouble(rest.slice(1, end)), quote: 'double' });
+    return trailer(value.slice(end + 1), { value: decodeDouble(value.slice(1, end)), quote: 'double' });
   }
   if (first === "'") {
-    const end = rest.indexOf("'", 1);
+    const end = value.indexOf("'", 1);
     if (end === -1) return null;
-    return trailer(rest.slice(end + 1), { value: rest.slice(1, end), quote: 'single' });
+    return trailer(value.slice(end + 1), { value: value.slice(1, end), quote: 'single' });
   }
   const trimmed = rest.trimEnd();
   const hash = trimmed.search(/\s#/);
@@ -133,8 +135,9 @@ export function parse(text: string): EnvDocument {
     const match = ENTRY.exec(content);
     let rest = match?.[3] ?? '';
     let span = 1;
-    if (match && rest.startsWith('"') && findClosingDouble(rest, 1) === -1) {
-      const multi = spanMultiline(lines, i, rest);
+    const lead = rest.trimStart();
+    if (match && lead.startsWith('"') && findClosingDouble(lead, 1) === -1) {
+      const multi = spanMultiline(lines, i, lead);
       if (multi) ({ span, rest } = multi);
     }
     const parsed = match ? parseValue(rest) : null;

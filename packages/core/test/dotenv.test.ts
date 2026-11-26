@@ -120,3 +120,20 @@ describe('multi-line double-quoted values', () => {
     expect(doc.nodes).toHaveLength(3);
   });
 });
+
+describe('inline comments', () => {
+  it.each([
+    ['K=a#b\n', 'a#b', undefined],
+    ['K=https://shop.sk/#top\n', 'https://shop.sk/#top', undefined],
+    ['K=a #b\n', 'a', 'b'],
+    ['K=a\t# b\n', 'a', 'b'],
+    ['K=#x\n', '#x', undefined],
+    ['K= # only a comment\n', '', 'only a comment'],
+    ['K=a b  # c\n', 'a b', 'c'],
+  ])('%j → value %j, comment %j', (text, value, comment) => {
+    const node = entry(text, 'K');
+    expect(node).toMatchObject({ value, quote: 'none' });
+    expect(node && 'inlineComment' in node ? node.inlineComment : undefined).toBe(comment);
+    expect(serialize(parse(text))).toBe(text);
+  });
+});
