@@ -91,7 +91,7 @@ export function OneTime({ title, value, note, copyLabel, copiedLabel }: { title:
 }
 
 /** Modal asking for a TOTP code; resolves with the code or null (cancelled). */
-export function CodePrompt({ title, text, submit, cancel, onDone, error }: { title: string; text: string; submit: string; cancel: string; onDone: (code: string | null) => void; error?: string | null }) {
+export function CodePrompt({ title, text, submit, cancel, onDone, error, passkeyLabel, onPasskey }: { title: string; text: string; submit: string; cancel: string; onDone: (code: string | null) => void; error?: string | null; passkeyLabel?: string; onPasskey?: () => void }) {
   const [code, setCode] = useState('');
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => ref.current?.focus(), []);
@@ -112,6 +112,11 @@ export function CodePrompt({ title, text, submit, cancel, onDone, error }: { tit
         <input ref={ref} className={`${input} font-mono tracking-[0.3em] text-lg`} inputMode="numeric" autoComplete="one-time-code" maxLength={6} pattern="\d{6}" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} aria-label={title} />
         <ErrorText>{error}</ErrorText>
         <div className="flex justify-end gap-2">
+          {onPasskey && (
+            <button type="button" className={`${btn.secondary} mr-auto`} onClick={onPasskey}>
+              🔑 {passkeyLabel}
+            </button>
+          )}
           <button type="button" className={btn.secondary} onClick={() => onDone(null)}>
             {cancel}
           </button>

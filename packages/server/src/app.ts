@@ -19,6 +19,7 @@ import { auditEvents } from './db/schema.js';
 import { ApiError, fail, type AppCtx, type Env } from './http.js';
 import { authRoutes } from './routes/auth.js';
 import { manageRoutes } from './routes/manage.js';
+import { passkeyRoutes } from './routes/passkeys.js';
 import { registryRoutes } from './routes/registry.js';
 import { snapshotRoutes } from './routes/snapshots.js';
 import { vaultRoutes } from './routes/vault.js';
@@ -34,11 +35,13 @@ export interface AppOptions {
   log?: (line: string) => void;
   /** Built web UI (packages/web → dist); served with the team-mode marker. */
   webDir?: string;
+  /** The URL users open (behind a proxy); passkeys are bound to its host name. Default: the request's own host. */
+  publicUrl?: string;
   /** Where the vault root key lives (file 0400 or ENVGUARD_ROOT_KEY). */
   keyProvider?: KeyProvider;
 }
 
-const PUBLIC = new Set(['/api/v1/auth/login']);
+const PUBLIC = new Set(['/api/v1/auth/login', '/api/v1/auth/passkey/login/options', '/api/v1/auth/passkey/login/verify']);
 const SECURITY = {
   'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   'X-Content-Type-Options': 'nosniff',
@@ -141,6 +144,7 @@ export function createApp(opts: AppOptions) {
 
   const vault = new Vault(db, opts.keyProvider ?? keyProviderFrom(process.env, process.cwd()), now);
   authRoutes(app, ctx);
+  passkeyRoutes(app, ctx, opts.publicUrl);
   registryRoutes(app, ctx);
   manageRoutes(app, ctx);
   snapshotRoutes(app, ctx);

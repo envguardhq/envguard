@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import type { Lang } from '../i18n.js';
+import { startAuthentication } from '@simplewebauthn/browser';
 import { ApiFailure, api } from './api.js';
 import type { T } from './TeamApp.js';
 import { ErrorText, Field, btn, input } from './ui.js';
@@ -84,6 +85,22 @@ export function Login({ t, lang, setLang, onDone }: { t: T; lang: Lang; setLang:
     }
   };
 
+  const passkey = async () => {
+    if (!email) return setError(t('passkeyEmailFirst'));
+    setBusy(true);
+    setError(null);
+    try {
+      const { challengeId, options } = await api.post<{ challengeId: string; options: Parameters<typeof startAuthentication>[0]['optionsJSON'] }>('/api/v1/auth/passkey/login/options', { email });
+      const response = await startAuthentication({ optionsJSON: options });
+      await api.post('/api/v1/auth/passkey/login/verify', { challengeId, response });
+      onDone();
+    } catch (e) {
+      setError((e as Error).name === 'NotAllowedError' ? t('passkeyCancelled') : (e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <AuthFrame t={t} lang={lang} setLang={setLang}>
       <div>
@@ -113,6 +130,9 @@ export function Login({ t, lang, setLang, onDone }: { t: T; lang: Lang; setLang:
           {t('signIn')}
         </button>
       </form>
+      <button type="button" className={btn.secondary} disabled={busy} onClick={() => void passkey()}>
+        🔑 {t('signInPasskey')}
+      </button>
       <div className="flex gap-3 items-start bg-[#F9FAFB] border border-line rounded-[12px] p-4 text-[13px] text-ink-2">
         <span aria-hidden="true">🛡</span>
         <span>{t('loginNote')}</span>

@@ -225,7 +225,7 @@
   "lockoutValue": "after 5 attempts for 15 min",
   "loginHero": "Configuration under control on every deploy",
   "loginHeroText": "Version comparison, safe .env migration and an overview of all environments in one place.",
-  "loginNote": "Sign-in with a password and a code from your app (TOTP). After 5 failed attempts the account locks for 15 minutes.",
+  "loginNote": "Sign in with a password and a code from your app (TOTP), or with a passkey. After 5 failed attempts the account locks for 15 minutes.",
   "loginPoint1": "Secrets are generated locally and never shown",
   "loginPoint2": "Every change is in the audit log",
   "loginPoint3": "Values stay on your servers",
@@ -437,5 +437,17 @@
   "vsSharesText": "Give each share to a different person (each stores it in their password manager). Any 3 rebuild the key – nobody holds the whole key alone.",
   "vsShareN": "Share {n} of 5",
   "vsSharesStored": "All 5 shares are handed out and stored outside this server",
-  "vsSharesBack": "To verify, paste any 3 shares (one per line)"
+  "vsSharesBack": "To verify, paste any 3 shares (one per line)",
+  "accountTitle": "My account",
+  "passkeys": "Passkeys",
+  "passkeysText": "Sign in and confirm sensitive actions with a fingerprint, face or security key – no password or code.",
+  "passkeyAdded": "Added",
+  "remove": "Remove",
+  "noPasskeys": "No passkey yet.",
+  "passkeyName": "Device name",
+  "passkeyAdd": "Add passkey",
+  "passkeyCancelled": "The passkey prompt was cancelled or timed out.",
+  "usePasskey": "Use a passkey",
+  "signInPasskey": "Sign in with a passkey",
+  "passkeyEmailFirst": "Enter your e-mail first."
 }

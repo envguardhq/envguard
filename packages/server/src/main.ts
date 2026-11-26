@@ -281,7 +281,7 @@ export async function main(argv: string[], io: ServerIo): Promise<number> {
         timer.unref();
         const webDir = values.web ?? io.env.ENVGUARD_WEB_DIR ?? io.defaultWebDir;
         const keyProvider = keyProviderFrom(io.env, io.cwd);
-        const app = createApp({ db: conn.db, sql: conn.sql, now: io.now, log: (l) => io.stderr(`${l}\n`), keyProvider, ...(webDir ? { webDir } : {}) });
+        const app = createApp({ db: conn.db, sql: conn.sql, now: io.now, log: (l) => io.stderr(`${l}\n`), keyProvider, ...(webDir ? { webDir } : {}), ...(io.env.ENVGUARD_PUBLIC_URL ? { publicUrl: io.env.ENVGUARD_PUBLIC_URL } : {}) });
         io.stderr(`Vault root key: ${keyProvider.describe()}\n`);
         await io.listen(app, port, host, (u) => io.stdout(`envguard-server listening on ${u}\n`));
         clearInterval(timer);

@@ -4,6 +4,8 @@ import { initialLang, saveLang, translate, type Key, type Lang } from '../i18n.j
 import { ICONS, Layout, type NavItem } from '../Layout.js';
 import { Message } from '../ui.js';
 import { ApiFailure, api, can, setCsrf, type Me } from './api.js';
+import { startAuthentication } from '@simplewebauthn/browser';
+import { Account } from './Account.js';
 import { Audit } from './Audit.js';
 import { Login } from './Login.js';
 import { Overview } from './Overview.js';
@@ -27,6 +29,14 @@ export interface Screen {
   run: <R>(fn: () => Promise<R>) => Promise<R>;
 }
 
+const PASSKEY = '__passkey__';
+/** Confirms the session with a passkey instead of a TOTP code. */
+async function passkeyReauth() {
+  const { challengeId, options } = await api.post<{ challengeId: string; options: Parameters<typeof startAuthentication>[0]['optionsJSON'] }>('/api/v1/auth/reauth/passkey/options');
+  const response = await startAuthentication({ optionsJSON: options });
+  await api.post('/api/v1/auth/reauth/passkey/verify', { challengeId, response });
+}
+
 const ROUTES: { id: string; href: string; label: Key; permission?: string }[] = [
   { id: 'overview', href: '/', label: 'navOverview' },
   { id: 'diff', href: '/diff', label: 'navReleaseDiff' },
@@ -37,7 +47,7 @@ const ROUTES: { id: string; href: string; label: Key; permission?: string }[] = 
   { id: 'users', href: '/users', label: 'navUsers', permission: 'users:manage' },
   { id: 'system', href: '/system', label: 'navSystem', permission: 'system:manage' },
 ];
-const routeOf = (path: string) => ROUTES.find((r) => r.href !== '/' && path.startsWith(r.href))?.id ?? 'overview';
+const routeOf = (path: string) => (path.startsWith('/account') ? 'account' : (ROUTES.find((r) => r.href !== '/' && path.startsWith(r.href))?.id ?? 'overview'));
 
 export function TeamApp() {
   const [lang, setLangState] = useState<Lang>(initialLang);
@@ -91,7 +101,8 @@ export function TeamApp() {
           throw new ApiFailure(403, t('reauthCancelled'), {});
         }
         try {
-          await api.post('/api/v1/auth/reauth', { code });
+          if (code === PASSKEY) await passkeyReauth();
+          else await api.post('/api/v1/auth/reauth', { code });
           setPrompt(null);
           return await fn();
         } catch (e2) {
@@ -118,6 +129,7 @@ export function TeamApp() {
   else if (route === 'tokens') content = <Tokens s={screen} />;
   else if (route === 'users') content = <Users s={screen} />;
   else if (route === 'system') content = <System s={screen} />;
+  else if (route === 'account') content = <Account s={screen} />;
   else content = <Overview s={screen} />;
 
   const footer = (
@@ -126,7 +138,7 @@ export function TeamApp() {
         {(me.user.name || me.user.email).slice(0, 1).toUpperCase()}
       </span>
       <span className="flex flex-col min-w-0 flex-1">
-        <span className="text-white text-sm font-medium truncate">{me.user.name}</span>
+        <a href="/account" onClick={(e) => { e.preventDefault(); go('/account'); }} className="text-white text-sm font-medium truncate no-underline hover:underline">{me.user.name}</a>
         <span className="text-xs text-side-dim">{t(`role_${me.user.role}` as Key)}</span>
       </span>
       <button
@@ -150,7 +162,7 @@ export function TeamApp() {
       <Layout t={t} lang={lang} setLang={setLang} page="diff" go={() => {}} project={null} nav={nav} active={route} onNavigate={go} footer={footer} top={top}>
         {content}
       </Layout>
-      {prompt && <CodePrompt title={t('reauthTitle')} text={t('reauthText')} submit={t('confirm')} cancel={t('cancel')} error={prompt.error} onDone={(c) => prompt.resolve(c)} />}
+      {prompt && <CodePrompt title={t('reauthTitle')} text={t('reauthText')} submit={t('confirm')} cancel={t('cancel')} error={prompt.error} onDone={(c) => prompt.resolve(c)} passkeyLabel={t('usePasskey')} onPasskey={() => prompt.resolve(PASSKEY)} />}
     </>
   );
 }

@@ -14,7 +14,7 @@ export const ROLES = ['admin', 'maintainer', 'operator', 'viewer'] as const;
 export const AUDIT_ACTIONS = [
   'publish', 'sync', 'generate', 'rename', 'remove',
   'token.create', 'token.revoke',
-  'login', 'login.failed', 'logout', 'reauth', 'totp.enroll', 'password.change',
+  'login', 'login.failed', 'logout', 'reauth', 'totp.enroll', 'password.change', 'passkey.add', 'passkey.remove',
   'user.create', 'user.update', 'project.create',
   'snapshot', 'fingerprint_key.read',
   'vault.setup', 'vault.recover', 'vault.recovery_test', 'vault.write', 'vault.reveal', 'vault.read', 'vault.rollback',
@@ -288,5 +288,28 @@ export const vaultValues = pgTable(
     uniqueIndex('vault_values_org_project_env_path_version').on(t.organizationId, t.projectId, t.env, t.path, t.version),
     check('vault_values_path', sql`${t.path} ~ '^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$'`),
     check('vault_values_env', sql`${t.env} ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'`),
+  ],
+);
+
+/** Passkeys (WebAuthn). Only the public key is stored; a passkey login counts as both factors (user verification required). */
+export const passkeys = pgTable(
+  'passkeys',
+  {
+    organizationId: uuid('organization_id').notNull(),
+    id: id(),
+    userId: uuid('user_id').notNull(),
+    credentialId: text('credential_id').notNull(),
+    publicKey: text('public_key').notNull(),
+    counter: integer('counter').notNull().default(0),
+    transports: text('transports').array(),
+    name: text('name').notNull(),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.organizationId, t.id] }),
+    foreignKey({ columns: [t.organizationId, t.userId], foreignColumns: [users.organizationId, users.id] }),
+    uniqueIndex('passkeys_org_credential').on(t.organizationId, t.credentialId),
+    index('passkeys_org_user').on(t.organizationId, t.userId),
   ],
 );

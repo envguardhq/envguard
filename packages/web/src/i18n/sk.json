@@ -229,7 +229,7 @@
   "lockoutValue": "po 5 pokusoch na 15 min",
   "loginHero": "Konfigurácia pod kontrolou pri každom deployi",
   "loginHeroText": "Porovnanie verzií, bezpečná migrácia .env a prehľad o všetkých prostrediach na jednom mieste.",
-  "loginNote": "Prihlásenie heslom a kódom z aplikácie (TOTP). Účet sa po 5 neúspešných pokusoch na 15 minút zamkne.",
+  "loginNote": "Prihlásenie heslom a kódom z aplikácie (TOTP) alebo cez passkey. Účet sa po 5 neúspešných pokusoch na 15 minút zamkne.",
   "loginPoint1": "Secrets sa generujú lokálne a nikdy sa nezobrazia",
   "loginPoint2": "Každá zmena je v audit logu",
   "loginPoint3": "Hodnoty zostávajú na vašich serveroch",
@@ -448,5 +448,17 @@
   "vsSharesText": "Každú časť daj inému človeku (každý si ju uloží do svojho správcu hesiel). Na obnovu stačia ľubovoľné 3 – nikto sám nemá celý kľúč.",
   "vsShareN": "Časť {n} z 5",
   "vsSharesStored": "Všetkých 5 častí je rozdaných a uložených mimo tohto servera",
-  "vsSharesBack": "Na overenie vlož ľubovoľné 3 časti (každú na nový riadok)"
+  "vsSharesBack": "Na overenie vlož ľubovoľné 3 časti (každú na nový riadok)",
+  "accountTitle": "Môj účet",
+  "passkeys": "Passkeys",
+  "passkeysText": "Prihlásenie a potvrdenie citlivých akcií odtlačkom prsta, tvárou alebo bezpečnostným kľúčom – bez hesla a kódu.",
+  "passkeyAdded": "Pridaný",
+  "remove": "Odstrániť",
+  "noPasskeys": "Zatiaľ žiadny passkey.",
+  "passkeyName": "Názov zariadenia",
+  "passkeyAdd": "Pridať passkey",
+  "passkeyCancelled": "Passkey bol zrušený alebo vypršal.",
+  "usePasskey": "Použiť passkey",
+  "signInPasskey": "Prihlásiť sa cez passkey",
+  "passkeyEmailFirst": "Najprv zadaj e-mail."
 }
