@@ -13,3 +13,5 @@ export { lintSchema } from './schema/lint.js';
 export { diffManifests } from './diff/manifest.js';
 export type { ReleaseDiff, ManifestChange, FieldChange } from './diff/manifest.js';
 export { migrationsBetween, traceMigrations } from './diff/migrations.js';
+export { checkEnv, entriesOf } from './diff/env.js';
+export type { CheckItem, CheckOptions, CheckResult, CheckStatus } from './diff/env.js';
