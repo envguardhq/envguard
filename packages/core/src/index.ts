@@ -1,6 +1,6 @@
 export { parse, serialize, getValue, warnings } from './dotenv/parse.js';
 export type { EnvDocument, EnvNode, EnvWarning, Quote } from './dotenv/parse.js';
-export { set, remove, commentOut, appendBlock, isDefaultMarked, encodeValue, readHeader, writeHeader, DEFAULT_MARKER, UnsafeEditError } from './dotenv/edit.js';
+export { set, remove, commentOut, appendBlock, renameKey, isDefaultMarked, encodeValue, readHeader, writeHeader, DEFAULT_MARKER, UnsafeEditError } from './dotenv/edit.js';
 export type { SetOptions, BlockEntry, EnvHeader } from './dotenv/edit.js';
 export type { Kind, GenerateSpec, VarSpec, VarOverrides, Migration, Manifest } from './schema/types.js';
 export { loadSchema, KINDS } from './schema/load.js';
@@ -15,3 +15,5 @@ export type { ReleaseDiff, ManifestChange, FieldChange } from './diff/manifest.j
 export { migrationsBetween, traceMigrations } from './diff/migrations.js';
 export { checkEnv, entriesOf } from './diff/env.js';
 export type { CheckItem, CheckOptions, CheckResult, CheckStatus } from './diff/env.js';
+export { applyMigrations } from './diff/apply.js';
+export type { AppliedMigration, ApplyOptions } from './diff/apply.js';

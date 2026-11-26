@@ -212,3 +212,14 @@ export function writeHeader(doc: EnvDocument, fields: EnvHeader): EnvDocument {
   const nodes = i === -1 ? [...node, ...doc.nodes] : [...doc.nodes.slice(0, i), ...node, ...doc.nodes.slice(i + 1)];
   return renumber(doc, nodes);
 }
+
+/** Renames every occurrence of `from` to `to` in place (export, spacing, value and comments stay). */
+export function renameKey(doc: EnvDocument, from: string, to: string): EnvDocument {
+  assertKey(to);
+  const nodes = doc.nodes.flatMap((n) => {
+    if (n.type !== 'entry' || n.key !== from) return [n];
+    const at = n.raw.indexOf(from);
+    return nodesOf(n.raw.slice(0, at) + to + n.raw.slice(at + from.length));
+  });
+  return renumber(doc, nodes);
+}
