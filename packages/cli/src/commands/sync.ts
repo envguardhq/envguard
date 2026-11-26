@@ -12,7 +12,7 @@ import { parse } from '../args.js';
 import { context } from '../context.js';
 import { ExitCode } from '../exit-codes.js';
 import { CliError, type Io } from '../io.js';
-import { registryOf, reportSnapshot } from '../registry.js';
+import { registryOf, reportSnapshot, vaultSources, vaultValues } from '../registry.js';
 import { loadManifest, openTarget, profileName } from '../target.js';
 import { buildSync, generatedValues, prepareSync, writeSync, type Removed, type SyncSettings } from '../sync-core.js';
 import { CHECK_OPTIONS } from './check.js';
@@ -101,8 +101,27 @@ export async function run(args: string[], io: Io): Promise<number> {
   }
 
   const values = generatedValues(plan, given);
+  // `source: vault:<path>` – read with a token bound to this environment; a value that is not in the vault is asked as before.
+  // A refused, locked or unreachable vault stops the sync (its own exit code) instead of asking for a production key by hand.
+  const fromVault = new Set<string>();
+  const vaultKeys = vaultSources(manifest, plan.ask.filter((a) => given[a.key] === undefined).map((a) => a.key));
+  if (vaultKeys.size) {
+    const reg = registryOf(ctx);
+    if (reg) {
+      const got = await vaultValues(reg, ctx.config.values.get('project')?.value ?? manifest.project, env, [...new Set(vaultKeys.values())]);
+      for (const [key, path] of vaultKeys) {
+        const value = got[path];
+        if (value === null || value === undefined) continue;
+        const problem = validateValue(resolveSpec(manifest.vars[key] as VarSpec, env), value);
+        if (problem) throw new CliError(ExitCode.InvalidValues, `Vault value ${path} for ${key} is not valid: ${problem}`);
+        values[key] = value;
+        fromVault.add(key);
+      }
+    }
+  }
   const missing: string[] = [];
   for (const a of plan.ask) {
+    if (fromVault.has(a.key)) continue;
     if (given[a.key] !== undefined) values[a.key] = given[a.key] as string;
     else if (opts['accept-defaults'] && a.default !== undefined) values[a.key] = a.default;
     else if (prompter) values[a.key] = await ask(prompter, a.key, a.spec, a.default, a.message);
@@ -136,6 +155,7 @@ export async function run(args: string[], io: Io): Promise<number> {
   }
   for (const a of plan.ask) {
     if (values[a.key] === undefined) out(`${c.yellow('◻')}  ${a.key}  needs input`);
+    else if (fromVault.has(a.key)) out(`${c.green('◇')}  ${a.key}  from vault ${vaultKeys.get(a.key)} · SET · ${await fp(values[a.key] as string)}`);
     else out(`${c.green('◇')}  ${a.key}  ${await show(a.key, values[a.key] as string)}${a.reason === 'invalid' ? ' (was invalid)' : ''}`);
   }
   for (const u of plan.updateDefaults) {

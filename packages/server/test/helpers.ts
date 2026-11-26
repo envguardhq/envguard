@@ -1,4 +1,7 @@
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { FileKeyProvider } from '../src/vault/keys.js';
 import { PGlite } from '@electric-sql/pglite';
 import { beforeAll } from 'vitest';
 import { drizzle } from 'drizzle-orm/pglite';
@@ -37,12 +40,13 @@ export async function freshPg(opts: { migrated?: boolean } = {}): Promise<PGlite
   return (await (opts.migrated ? migrated : empty).clone()) as PGlite; // clone() is typed as the interface, returns a PGlite
 }
 
-export async function setup(start = new Date('2026-11-26T07:00:00Z')) {
+export async function setup(start = new Date('2026-11-26T07:00:00Z'), keyFile = join(mkdtempSync(join(tmpdir(), 'eg-key-')), 'root.key')) {
   const pg = await freshPg({ migrated: true });
   const db = drizzle(pg, { schema }) as unknown as Db;
   const clock = { now: start };
   const logs: string[] = [];
-  const app = createApp({ db, sql: pg, now: () => clock.now, log: (l) => logs.push(l) });
+  const keyProvider = new FileKeyProvider(keyFile);
+  const app = createApp({ db, sql: pg, now: () => clock.now, log: (l) => logs.push(l), keyProvider });
   const responses: string[] = [];
 
   async function call(method: string, path: string, token?: string, body?: string, headers: Record<string, string> = {}) {
@@ -70,5 +74,5 @@ export async function setup(start = new Date('2026-11-26T07:00:00Z')) {
     return (row as { id: string }).id;
   }
 
-  return { pg, db, app, clock, logs, responses, call, token, org, createProject: (slug: string, organizationId: string) => createProject(db, { slug, organizationId }) };
+  return { pg, db, app, clock, logs, responses, call, token, org, keyFile, keyProvider, createProject: (slug: string, organizationId: string) => createProject(db, { slug, organizationId }) };
 }

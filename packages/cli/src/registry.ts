@@ -48,6 +48,7 @@ export async function call<T>(reg: Registry, method: string, path: string, body?
   const msg = typeof error === 'string' ? error : `HTTP ${res.status}`;
   if (res.status === 401 || res.status === 403) throw new CliError(ExitCode.AuthFailed, `Registry refused the token: ${msg}`);
   if (res.status === 404) throw new CliError(ExitCode.ManifestNotFound, `Registry: ${msg}`);
+  if (res.status === 423) throw new CliError(ExitCode.TargetUnreachable, `Registry: ${msg}`);
   if (!res.ok) throw new CliError(res.status >= 500 ? ExitCode.TargetUnreachable : ExitCode.Usage, `Registry: ${msg}`);
   return (path.includes('/manifests/') && method === 'GET' ? text : data) as T;
 }
@@ -86,4 +87,26 @@ export async function reportSnapshot(reg: Registry, project: string, env: string
   );
   await call(reg, 'POST', `${p(project)}/envs/${encodeURIComponent(env)}/snapshots`, { version: manifest.version, host: hostname(), items });
   return items.length;
+}
+
+/** Variables whose value comes from the vault (`source: vault:<path>`). */
+export function vaultSources(manifest: Manifest, keys: Iterable<string>): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const k of keys) {
+    const src = manifest.vars[k]?.source;
+    if (typeof src === 'string' && src.startsWith('vault:') && src.length > 6) out.set(k, src.slice(6));
+  }
+  return out;
+}
+
+const query = (env: string, paths: string[]) => `?env=${encodeURIComponent(env)}${paths.map((x) => `&path=${encodeURIComponent(x)}`).join('')}`;
+
+/** Which paths have a value for this environment (no values). */
+export async function vaultExists(reg: Registry, project: string, env: string, paths: string[]): Promise<Record<string, boolean>> {
+  return (await call<{ exists: Record<string, boolean> }>(reg, 'GET', `${p(project)}/vault/exists${query(env, paths)}`)).exists;
+}
+
+/** Values for `sync` – held in memory only, never printed. A token bound to this environment is required. */
+export async function vaultValues(reg: Registry, project: string, env: string, paths: string[]): Promise<Record<string, string | null>> {
+  return (await call<{ values: Record<string, string | null> }>(reg, 'GET', `${p(project)}/vault/values${query(env, paths)}`)).values;
 }

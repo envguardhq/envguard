@@ -13,3 +13,4 @@ coverage/
 # scratch output (ui:shot screenshots, demo data)
 tmp/
 .claude/worktrees/
+data/

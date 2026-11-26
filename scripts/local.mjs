@@ -17,7 +17,8 @@ const local = join(repo, 'tmp/local');
 const playground = join(local, 'shop-backend');
 const server = join(repo, 'packages/server/dist/index.js');
 const cli = join(repo, 'packages/cli/dist/index.js');
-const env = { ...process.env, DATABASE_URL: process.env.DATABASE_URL ?? 'postgres://envguard:envguard-local-only@127.0.0.1:5433/envguard' };
+// the vault root key and Send files live here – outside the database volume, removed by `reset` together with it
+const env = { ...process.env, DATABASE_URL: process.env.DATABASE_URL ?? 'postgres://envguard:envguard-local-only@127.0.0.1:5433/envguard', ENVGUARD_DATA_DIR: process.env.ENVGUARD_DATA_DIR ?? join(local, 'data') };
 
 function run(cmd, args, opts = {}) {
   const r = spawnSync(cmd, args, { stdio: 'inherit', env, cwd: repo, ...opts });
@@ -55,7 +56,7 @@ if (cmd === 'up') {
 } else if (cmd === 'reset') {
   run('docker', ['compose', 'down', '-v']);
   rmSync(local, { recursive: true, force: true });
-  console.log('Local database and tmp/local removed.');
+  console.log('Local database, vault root key and tmp/local removed.');
 } else {
   console.error('Usage: node scripts/local.mjs up | seed | serve | reset');
   process.exit(2);

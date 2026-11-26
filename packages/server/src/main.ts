@@ -5,6 +5,7 @@
  *   create-admin --email E [--name N]          the first admin (temporary password, printed once)
  *   create-token --project <slug> --scopes a,b [--type deploy|pat] [--env E] [--name N] [--expires-days 90]
  *   seed-demo [--manifest f.json]…            empty database only: admin, project, manifests, tokens (printed once)
+ *   recover < recovery-key.txt              writes a verified vault root key (never overwrites another)
  *   serve [--port 8080] [--host 127.0.0.1] [--web dir]   migrate, prepare audit partitions, serve the API and the web
  * Configuration: DATABASE_URL. Exit codes: 0 OK, 1 error, 2 usage.
  */
@@ -19,6 +20,8 @@ import { eq } from 'drizzle-orm';
 import { hashPassword, temporaryPassword } from './auth.js';
 import { auditEvents, manifests, projects, SCOPES, users, type Scope } from './db/schema.js';
 import { checkManifest } from './routes/registry.js';
+import { keyProviderFrom } from './vault/keys.js';
+import { Vault, VaultError } from './vault/vault.js';
 import { createToken, type TokenType } from './tokens.js';
 
 export interface Connection {
@@ -36,6 +39,10 @@ export interface ServerIo {
   stderr(text: string): void;
   connect(url: string): Promise<Connection>;
   now(): Date;
+  /** Working directory (default location of ./data). */
+  cwd: string;
+  /** All of stdin (recover). */
+  stdin(): Promise<string>;
   /** The built web UI next to this server (monorepo: packages/cli/dist/web). */
   defaultWebDir?: string;
   /** Starts the HTTP server; resolves when it stops. */
@@ -179,6 +186,31 @@ export async function main(argv: string[], io: ServerIo): Promise<number> {
       return 0;
     }
 
+    if (command === 'recover') {
+      // the recovery key is read from stdin (never an argument: it would stay in the shell history)
+      parse({});
+      const bundle = (await io.stdin()).trim();
+      if (!bundle) throw new UsageError('Pipe the recovery key (EGRK1-…) into envguard-server recover, e.g. from your password manager');
+      const conn = await io.connect(url);
+      try {
+        const organizationId = await defaultOrganization(conn.db);
+        const vault = new Vault(conn.db, keyProviderFrom(io.env, io.cwd), io.now);
+        let r: 'written' | 'already';
+        try {
+          r = await vault.recover(organizationId, bundle);
+        } catch (e) {
+          if (e instanceof VaultError || e instanceof Error) throw new UsageError(e.message);
+          throw e;
+        }
+        await ensureAuditPartitions(conn.sql, io.now());
+        await conn.db.insert(auditEvents).values({ organizationId, occurredAt: io.now(), actorType: 'system', action: 'vault.recover' });
+        io.stdout(r === 'written' ? `Root key verified and written to ${vault.provider.describe()}. The vault unlocks on the next request.\n` : 'The root key in place already matches this database.\n');
+      } finally {
+        await conn.close();
+      }
+      return 0;
+    }
+
     if (command === 'create-token') {
       const { values } = parse({
         project: { type: 'string' },
@@ -194,6 +226,7 @@ export async function main(argv: string[], io: ServerIo): Promise<number> {
       const unknown = scopes.filter((s) => !(SCOPES as readonly string[]).includes(s));
       if (!scopes.length || unknown.length) throw new UsageError(`--scopes: comma-separated, from ${SCOPES.join(', ')}${unknown.length ? ` (unknown: ${unknown.join(', ')})` : ''}`);
       if (type === 'deploy' && !values.project) throw new UsageError('A deploy token needs --project');
+      if (scopes.includes('vault:read') && !values.env) throw new UsageError('A token with vault:read must be bound to one environment (--env prod)');
       const days = Number(values['expires-days'] ?? 90);
       if (!Number.isInteger(days) || days < 1 || days > 3650) throw new UsageError('--expires-days must be a whole number of days (1–3650)');
       const conn = await io.connect(url);
@@ -247,7 +280,9 @@ export async function main(argv: string[], io: ServerIo): Promise<number> {
         const timer = setInterval(() => maintain().catch((e: Error) => io.stderr(`envguard-server: audit maintenance failed: ${e.message}\n`)), 86_400_000);
         timer.unref();
         const webDir = values.web ?? io.env.ENVGUARD_WEB_DIR ?? io.defaultWebDir;
-        const app = createApp({ db: conn.db, sql: conn.sql, now: io.now, log: (l) => io.stderr(`${l}\n`), ...(webDir ? { webDir } : {}) });
+        const keyProvider = keyProviderFrom(io.env, io.cwd);
+        const app = createApp({ db: conn.db, sql: conn.sql, now: io.now, log: (l) => io.stderr(`${l}\n`), keyProvider, ...(webDir ? { webDir } : {}) });
+        io.stderr(`Vault root key: ${keyProvider.describe()}\n`);
         await io.listen(app, port, host, (u) => io.stdout(`envguard-server listening on ${u}\n`));
         clearInterval(timer);
       } finally {

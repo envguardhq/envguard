@@ -1,0 +1,249 @@
+/**
+ * The vault (docs/ANALYSIS.md → Vault na API kľúče a secrets; decision 10).
+ * States: disabled (no setup yet) · locked (configured, but the root key is missing or does not match the check value)
+ * · ready. A root key is used only after its backup was confirmed; until then it lives only in this process.
+ */
+import { randomBytes, randomInt } from 'node:crypto';
+import { and, desc, eq, max } from 'drizzle-orm';
+import { createFingerprinter } from '@envguard/core';
+import type { Db } from '../db/client.js';
+import { projects, vaultConfig, vaultKeys, vaultValues } from '../db/schema.js';
+import { aad, bundleGroups, decodeBundle, encodeBundle, keyCheck, newKey, open, ready, seal, wipe } from './crypto.js';
+import type { KeyProvider } from './keys.js';
+
+export class VaultError extends Error {
+  constructor(
+    readonly status: 400 | 404 | 409 | 410 | 423,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export type VaultState = 'disabled' | 'locked' | 'ready';
+const SETUP_TTL_MS = 15 * 60_000;
+const SETUP_ATTEMPTS = 5;
+const PATH = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
+const ENV = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+interface Pending {
+  organizationId: string;
+  userId: string;
+  key: Uint8Array;
+  bundle: string;
+  ask: number[];
+  expires: number;
+  attempts: number;
+}
+
+export class Vault {
+  // ponytail: pending setups live in this process – with several server instances, finish the setup on the same one
+  private pending = new Map<string, Pending>();
+  private root: Uint8Array | null = null;
+
+  constructor(
+    private readonly db: Db,
+    readonly provider: KeyProvider,
+    private readonly now: () => Date,
+  ) {}
+
+  private async config(organizationId: string) {
+    const [row] = await this.db.select().from(vaultConfig).where(eq(vaultConfig.organizationId, organizationId)).limit(1);
+    return row;
+  }
+
+  /** Re-reads the provider while locked, so `envguard-server recover` takes effect without a restart. */
+  async state(organizationId: string): Promise<{ state: VaultState; config?: Awaited<ReturnType<Vault['config']>>; problem?: string }> {
+    await ready;
+    const config = await this.config(organizationId);
+    if (!config) return { state: 'disabled' };
+    if (this.root && keyCheck(this.root) === config.keyCheck) return { state: 'ready', config };
+    let key: Uint8Array | null;
+    try {
+      key = this.provider.read();
+    } catch (e) {
+      return { state: 'locked', config, problem: (e as Error).message };
+    }
+    if (!key) return { state: 'locked', config, problem: `Root key not found (${this.provider.describe()}) – run envguard-server recover` };
+    if (keyCheck(key) !== config.keyCheck) return { state: 'locked', config, problem: 'The root key does not match this database – never used; run envguard-server recover with the right key' };
+    this.root = key;
+    return { state: 'ready', config };
+  }
+
+  private async rootKey(organizationId: string): Promise<Uint8Array> {
+    const s = await this.state(organizationId);
+    if (s.state === 'disabled') throw new VaultError(409, 'The vault is not set up yet (System → Vault)');
+    if (s.state === 'locked' || !this.root) throw new VaultError(423, `The vault is locked: ${s.problem ?? 'root key missing'}`);
+    return this.root;
+  }
+
+  // --- setup (option A: recovery bundle) ---------------------------------------------------------------------------
+  async startSetup(organizationId: string, userId: string) {
+    await ready;
+    if (await this.config(organizationId)) throw new VaultError(409, 'The vault is already set up – a root key is never replaced');
+    if (this.provider.kind !== 'file' || !this.provider.create) throw new VaultError(409, `Setup needs a key file; ${this.provider.describe()} is read-only`);
+    if (this.provider.read()) throw new VaultError(409, `A root key file already exists (${this.provider.describe()}) – it is never overwritten; use envguard-server recover`);
+    for (const [id, p] of this.pending) if (p.organizationId === organizationId) this.pending.delete(id);
+    const key = newKey();
+    const bundle = encodeBundle(key);
+    const groups = bundleGroups(bundle).length;
+    const a = randomInt(1, groups + 1);
+    let b = randomInt(1, groups + 1);
+    while (b === a) b = randomInt(1, groups + 1);
+    const setupId = randomBytes(18).toString('base64url');
+    const ask = [a, b].sort((x, y) => x - y);
+    this.pending.set(setupId, { organizationId, userId, key, bundle, ask, expires: this.now().getTime() + SETUP_TTL_MS, attempts: 0 });
+    return { setupId, bundle, ask };
+  }
+
+  /** The admin retypes two groups of the bundle: proof that it was written down. Only then the key is stored and used. */
+  async confirmSetup(organizationId: string, userId: string, setupId: string, answers: Record<string, string>) {
+    const p = this.pending.get(setupId);
+    if (!p || p.organizationId !== organizationId || p.userId !== userId || p.expires < this.now().getTime()) {
+      this.pending.delete(setupId);
+      throw new VaultError(410, 'This setup expired – start again (a new key will be generated)');
+    }
+    const groups = bundleGroups(p.bundle);
+    const ok = p.ask.every((i) => (answers[String(i)] ?? '').toUpperCase().replace(/\s/g, '') === groups[i - 1]);
+    if (!ok) {
+      p.attempts += 1;
+      if (p.attempts >= SETUP_ATTEMPTS) {
+        this.pending.delete(setupId);
+        wipe(p.key);
+        throw new VaultError(410, 'Too many wrong attempts – start again (a new key will be generated)');
+      }
+      throw new VaultError(400, `The groups ${p.ask.join(' and ')} do not match the recovery key`);
+    }
+    if (await this.config(organizationId)) throw new VaultError(409, 'The vault is already set up');
+    const provider = this.provider;
+    if (!provider.create || !provider.remove) throw new VaultError(409, 'This key provider cannot store keys');
+    provider.create(p.key);
+    try {
+      await this.db.insert(vaultConfig).values({ organizationId, backupMethod: 'bundle', keyCheck: keyCheck(p.key), confirmedAt: this.now(), createdByUserId: userId });
+    } catch (e) {
+      provider.remove(); // never leave a key file without its database row
+      throw e;
+    }
+    this.pending.delete(setupId);
+    this.root = p.key;
+  }
+
+  /** Checks a bundle against the check value without changing anything (the regular recovery drill). */
+  async recoveryTest(organizationId: string, bundle: string): Promise<void> {
+    await ready;
+    const config = await this.config(organizationId);
+    if (!config) throw new VaultError(409, 'The vault is not set up yet');
+    let key: Uint8Array;
+    try {
+      key = decodeBundle(bundle);
+    } catch (e) {
+      throw new VaultError(400, (e as Error).message);
+    }
+    const match = keyCheck(key) === config.keyCheck;
+    wipe(key);
+    if (!match) throw new VaultError(400, 'This recovery key does not belong to this vault');
+    await this.db.update(vaultConfig).set({ lastRecoveryTestAt: this.now() }).where(eq(vaultConfig.organizationId, organizationId));
+  }
+
+  /** envguard-server recover: a verified key is written to the key file. A different existing key file is refused. */
+  async recover(organizationId: string, bundle: string): Promise<'written' | 'already'> {
+    await ready;
+    const config = await this.config(organizationId);
+    if (!config) throw new VaultError(409, 'This database has no vault to recover');
+    const key = decodeBundle(bundle);
+    if (keyCheck(key) !== config.keyCheck) throw new VaultError(400, 'This recovery key does not belong to this database (check value differs)');
+    let existing: Uint8Array | null = null;
+    try {
+      existing = this.provider.read();
+    } catch {
+      throw new VaultError(409, `The key file is damaged (${this.provider.describe()}) – move it away first; it is never overwritten`);
+    }
+    if (existing) {
+      if (keyCheck(existing) === config.keyCheck) return 'already';
+      throw new VaultError(409, `A different root key is in ${this.provider.describe()} – move it away first; it is never overwritten`);
+    }
+    if (!this.provider.create) throw new VaultError(409, `${this.provider.describe()} is read-only – put the key there yourself`);
+    this.provider.create(key);
+    this.root = key;
+    return 'written';
+  }
+
+  // --- project keys and values ---------------------------------------------------------------------------------------
+  async enableProject(organizationId: string, projectId: string) {
+    await this.projectKey(organizationId, projectId, true);
+    await this.db.update(projects).set({ vaultEnabledAt: this.now() }).where(and(eq(projects.organizationId, organizationId), eq(projects.id, projectId)));
+  }
+
+  private async projectKey(organizationId: string, projectId: string, create = false): Promise<{ key: Uint8Array; version: number }> {
+    const root = await this.rootKey(organizationId);
+    const [row] = await this.db
+      .select()
+      .from(vaultKeys)
+      .where(and(eq(vaultKeys.organizationId, organizationId), eq(vaultKeys.projectId, projectId)))
+      .orderBy(desc(vaultKeys.keyVersion))
+      .limit(1);
+    if (row) return { key: open(root, { ciphertext: row.wrappedKey, nonce: row.nonce }, aad.projectKey(organizationId, projectId, row.keyVersion)), version: row.keyVersion };
+    if (!create) throw new VaultError(409, 'The vault is not enabled for this project');
+    const key = newKey();
+    const wrapped = seal(root, key, aad.projectKey(organizationId, projectId, 1));
+    await this.db.insert(vaultKeys).values({ organizationId, projectId, keyVersion: 1, wrappedKey: wrapped.ciphertext, nonce: wrapped.nonce });
+    return { key, version: 1 };
+  }
+
+  private async keyFor(organizationId: string, projectId: string, version: number): Promise<Uint8Array> {
+    const root = await this.rootKey(organizationId);
+    const [row] = await this.db
+      .select()
+      .from(vaultKeys)
+      .where(and(eq(vaultKeys.organizationId, organizationId), eq(vaultKeys.projectId, projectId), eq(vaultKeys.keyVersion, version)));
+    if (!row) throw new Error(`Project key version ${version} is missing`);
+    return open(root, { ciphertext: row.wrappedKey, nonce: row.nonce }, aad.projectKey(organizationId, projectId, version));
+  }
+
+  private async fingerprint(organizationId: string, projectId: string, value: string): Promise<string> {
+    const [p] = await this.db.select({ key: projects.fingerprintKey }).from(projects).where(and(eq(projects.organizationId, organizationId), eq(projects.id, projectId)));
+    return (await createFingerprinter(Uint8Array.from(Buffer.from(p?.key ?? '', 'hex'))))(value);
+  }
+
+  async write(organizationId: string, projectId: string, env: string, path: string, value: string, userId: string | null): Promise<{ version: number; fingerprint: string }> {
+    if (!ENV.test(env)) throw new VaultError(400, 'Environment name: letters, digits, . _ -');
+    if (!PATH.test(path)) throw new VaultError(400, 'Path: letters, digits and . _ / - (e.g. payments/gateway)');
+    if (value.length > 64 * 1024) throw new VaultError(400, 'A vault value can have at most 64 KB');
+    const { key, version: keyVersion } = await this.projectKey(organizationId, projectId);
+    const [cur] = await this.db
+      .select({ v: max(vaultValues.version) })
+      .from(vaultValues)
+      .where(and(eq(vaultValues.organizationId, organizationId), eq(vaultValues.projectId, projectId), eq(vaultValues.env, env), eq(vaultValues.path, path)));
+    const version = (cur?.v ?? 0) + 1;
+    const fingerprint = await this.fingerprint(organizationId, projectId, value);
+    await this.db.insert(vaultValues).values({
+      organizationId,
+      projectId,
+      env,
+      path,
+      version,
+      keyVersion,
+      fingerprint,
+      createdByUserId: userId,
+      ...seal(key, value, aad.value(organizationId, projectId, env, path, version)),
+    });
+    return { version, fingerprint };
+  }
+
+  /** The plaintext of a value (latest or a given version), or null when there is none. */
+  async read(organizationId: string, projectId: string, env: string, path: string, version?: number): Promise<{ value: string; version: number } | null> {
+    const where = [eq(vaultValues.organizationId, organizationId), eq(vaultValues.projectId, projectId), eq(vaultValues.env, env), eq(vaultValues.path, path)];
+    if (version !== undefined) where.push(eq(vaultValues.version, version));
+    const [row] = await this.db.select().from(vaultValues).where(and(...where)).orderBy(desc(vaultValues.version)).limit(1);
+    if (!row) return null;
+    const key = await this.keyFor(organizationId, projectId, row.keyVersion);
+    const plain = open(key, row, aad.value(organizationId, projectId, env, path, row.version));
+    return { value: new TextDecoder().decode(plain), version: row.version };
+  }
+
+  async rollback(organizationId: string, projectId: string, env: string, path: string, version: number, userId: string | null) {
+    const old = await this.read(organizationId, projectId, env, path, version);
+    if (!old) throw new VaultError(404, `Version ${version} not found`);
+    return this.write(organizationId, projectId, env, path, old.value, userId);
+  }
+}

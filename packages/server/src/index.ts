@@ -12,6 +12,12 @@ const io: ServerIo = {
   stdout: (t) => process.stdout.write(t),
   stderr: (t) => process.stderr.write(t),
   now: () => new Date(),
+  cwd: process.cwd(),
+  async stdin() {
+    const chunks: Buffer[] = [];
+    for await (const c of process.stdin) chunks.push(c as Buffer);
+    return Buffer.concat(chunks).toString('utf8');
+  },
   defaultWebDir: fileURLToPath(new URL('../../cli/dist/web', import.meta.url)),
   async connect(url) {
     const pool = new pg.Pool({ connectionString: url, max: 10 });

@@ -255,6 +255,7 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     if (slug && !p) throw fail(404, 'Project not found');
     if (type === 'deploy' && !p) throw fail(400, 'A deploy token needs a project');
     const env = b.env === undefined || b.env === null || b.env === '' ? undefined : str(b.env, 'env', 64);
+    if ((scopes as string[]).includes('vault:read') && !env) throw fail(400, 'A token with vault:read must be bound to one environment');
     const now = ctx.now();
     const t = await createToken(db, {
       organizationId: u.organizationId,

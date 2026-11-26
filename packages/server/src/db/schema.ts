@@ -43,6 +43,8 @@ export const projects = pgTable(
     name: text('name').notNull(),
     /** Random HMAC key for snapshot fingerprints (hex). Never leaves the server. */
     fingerprintKey: text('fingerprint_key').notNull(),
+    /** The vault is switched on per project (docs/ANALYSIS.md → Vault: „zapínať vault per projekt“). */
+    vaultEnabledAt: timestamp('vault_enabled_at', { withTimezone: true }),
     createdAt: createdAt(),
   },
   (t) => [
@@ -213,5 +215,78 @@ export const snapshots = pgTable(
     foreignKey({ columns: [t.organizationId, t.projectId], foreignColumns: [projects.organizationId, projects.id] }),
     index('snapshots_org_project_env_time').on(t.organizationId, t.projectId, t.env, t.createdAt),
     check('snapshots_env', sql`${t.env} ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'`),
+  ],
+);
+
+/**
+ * Vault of an organization (docs/ANALYSIS.md → Vault, Záloha a obnova koreňového kľúča).
+ * The root key itself is never in the database – only key_check, a keyed BLAKE2b of it, to verify a recovered key.
+ */
+export const vaultConfig = pgTable(
+  'vault_config',
+  {
+    organizationId: uuid('organization_id').notNull().references(() => organizations.id),
+    id: id(),
+    backupMethod: text('backup_method').notNull(),
+    keyCheck: text('key_check').notNull(),
+    confirmedAt: timestamp('confirmed_at', { withTimezone: true }).notNull(),
+    lastRecoveryTestAt: timestamp('last_recovery_test_at', { withTimezone: true }),
+    createdByUserId: uuid('created_by_user_id'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.organizationId, t.id] }),
+    uniqueIndex('vault_config_org').on(t.organizationId),
+    check('vault_config_backup_method', sql`${t.backupMethod} in ('bundle', 'shamir', 'kms')`),
+    check('vault_config_key_check', sql`${t.keyCheck} ~ '^[0-9a-f]{64}$'`),
+  ],
+);
+
+/** Project keys, each wrapped (XChaCha20-Poly1305) by the root key. Several versions allow a later rotation. */
+export const vaultKeys = pgTable(
+  'vault_keys',
+  {
+    organizationId: uuid('organization_id').notNull(),
+    id: id(),
+    projectId: uuid('project_id').notNull(),
+    keyVersion: integer('key_version').notNull(),
+    wrappedKey: text('wrapped_key').notNull(),
+    nonce: text('nonce').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.organizationId, t.id] }),
+    foreignKey({ columns: [t.organizationId, t.projectId], foreignColumns: [projects.organizationId, projects.id] }),
+    uniqueIndex('vault_keys_org_project_version').on(t.organizationId, t.projectId, t.keyVersion),
+  ],
+);
+
+/**
+ * Secret values: one row per version. Encrypted with the project key (key_version), the AAD binds organization,
+ * project, environment, path and version – a ciphertext moved to another row does not decrypt.
+ */
+export const vaultValues = pgTable(
+  'vault_values',
+  {
+    organizationId: uuid('organization_id').notNull(),
+    id: id(),
+    projectId: uuid('project_id').notNull(),
+    env: text('env').notNull(),
+    path: text('path').notNull(),
+    version: integer('version').notNull(),
+    ciphertext: text('ciphertext').notNull(),
+    nonce: text('nonce').notNull(),
+    keyVersion: integer('key_version').notNull(),
+    /** HMAC fingerprint with the project fingerprint_key – compared with snapshots, never reversible to the value. */
+    fingerprint: text('fingerprint').notNull(),
+    createdByUserId: uuid('created_by_user_id'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.organizationId, t.id] }),
+    foreignKey({ columns: [t.organizationId, t.projectId], foreignColumns: [projects.organizationId, projects.id] }),
+    uniqueIndex('vault_values_org_project_env_path_version').on(t.organizationId, t.projectId, t.env, t.path, t.version),
+    check('vault_values_path', sql`${t.path} ~ '^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$'`),
+    check('vault_values_env', sql`${t.env} ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'`),
   ],
 );

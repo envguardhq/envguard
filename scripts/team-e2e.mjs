@@ -22,7 +22,9 @@ const DB = `${BASE}/envguard_e2e`;
 const PORT = Number(process.env.E2E_PORT ?? 8090);
 const URL0 = `http://localhost:${PORT}`;
 const server = join(repo, 'packages/server/dist/index.js');
-const env = { ...process.env, DATABASE_URL: DB };
+const dataDir = join(repo, 'tmp/e2e-data');
+rmSync(dataDir, { recursive: true, force: true }); // the database is new every run, so is the vault root key
+const env = { ...process.env, DATABASE_URL: DB, ENVGUARD_DATA_DIR: dataDir };
 
 const step = (msg) => console.log(`✓ ${msg}`);
 const code = (secret, offsetSteps = 0) => new TOTP({ secret: Secret.fromBase32(secret) }).generate({ timestamp: Date.now() + offsetSteps * 30_000 });

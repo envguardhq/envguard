@@ -1,4 +1,7 @@
 import { drizzle } from 'drizzle-orm/pglite';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { freshPg } from './helpers.js';
 import type { Db } from '../src/db/client.js';
@@ -15,8 +18,11 @@ async function harness() {
   const err: string[] = [];
   const now = new Date('2026-11-26T07:00:00Z');
   const listened: { port: number; host: string }[] = [];
+  let stdinText = '';
   const io: ServerIo = {
-    env: { DATABASE_URL: 'postgres://test' },
+    env: { DATABASE_URL: 'postgres://test', ENVGUARD_DATA_DIR: mkdtempSync(join(tmpdir(), 'eg-main-')) },
+    cwd: tmpdir(),
+    stdin: async () => stdinText,
     stdout: (t) => out.push(t),
     stderr: (t) => err.push(t),
     now: () => now,
@@ -31,7 +37,7 @@ async function harness() {
     err.length = 0;
     return main(argv, io);
   };
-  return { pg, db, io, out, err, run, now, listened };
+  return { pg, db, io, out, err, run, now, listened, setStdin: (t: string) => void (stdinText = t) };
 }
 
 describe('envguard-server', () => {

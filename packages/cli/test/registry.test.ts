@@ -92,3 +92,43 @@ describe('envguard ↔ registry', () => {
     expect(off.stderr).toMatch(/not reachable \(ECONNREFUSED\)/);
   });
 });
+
+describe('envguard ↔ vault', () => {
+  it('sync fills source: vault:<path> from the vault; the value never appears in output; check does not ask for it', async () => {
+    const w = await world();
+    const { Vault } = await import('../../server/src/vault/vault.js');
+    const vault = new Vault(w.t.db, w.t.keyProvider, () => w.t.clock.now);
+    const { uuidv7 } = await import('../../server/src/ids.js');
+    const adminId = uuidv7();
+    const s = await vault.startSetup(w.org, adminId);
+    const groups = s.bundle.split('-').slice(1);
+    await vault.confirmSetup(w.org, adminId, s.setupId, Object.fromEntries(s.ask.map((i: number) => [String(i), groups[i - 1] as string])));
+    await vault.enableProject(w.org, w.p.id);
+    const VALUE = `sk_live_from_vault_${SENTINEL}_x`;
+    await vault.write(w.org, w.p.id, 'prod', 'payments/gateway', VALUE, null);
+    const prod = await w.t.token({ organizationId: w.org, projectId: w.p.id, env: 'prod', scopes: ['manifest:read', 'manifest:publish', 'env:report', 'vault:read'] });
+    const env = { ENVGUARD_REGISTRY: URL0, ENVGUARD_TOKEN: prod.token };
+    expect((await w.cli(['export', '--version', '1.30.0', '--publish'], { env })).code).toBe(0);
+    writeFileSync(join(w.root, 'prod.env'), `# envguard: version=1.2.0\nAPP_ENV=production\nDATABASE_URL=postgres://shop:pw@db1.int:5432/shop\nMAIL_HOST=smtp.example.com\n`);
+
+    const check = await w.cli(['check', '--profile', 'prod', '--json'], { env });
+    const json = JSON.parse(check.stdout);
+    expect(json.needsInput).not.toContain('PAYMENT_API_KEY');
+    expect(json.items.find((i: { key: string }) => i.key === 'PAYMENT_API_KEY')).toMatchObject({ autoFix: true, source: 'vault' });
+
+    const dry = await w.cli(['sync', '--profile', 'prod', '--accept-defaults', '--non-interactive', '--dry-run', '--set', 'SENTRY_DSN=https://k@sentry.example.com/1'], { env });
+    const sync = await w.cli(['sync', '--profile', 'prod', '--accept-defaults', '--non-interactive', '--set', 'SENTRY_DSN=https://k@sentry.example.com/1'], { env });
+    expect(sync.code).toBe(0);
+    expect(sync.stdout).toMatch(/PAYMENT_API_KEY {2}from vault payments\/gateway · SET · [0-9a-f]{8}/);
+    expect(readFileSync(join(w.root, 'prod.env'), 'utf8')).toContain(`PAYMENT_API_KEY=${VALUE}`);
+    for (const r of [check, dry, sync]) expect(r.stdout + r.stderr).not.toContain(VALUE);
+    expect(w.t.logs.join('')).not.toContain(VALUE);
+
+    // a token for staging cannot read prod's vault: sync stops with exit 8 instead of asking for the key
+    const staging = await w.t.token({ organizationId: w.org, projectId: w.p.id, env: 'staging', scopes: ['manifest:read', 'vault:read'] });
+    writeFileSync(join(w.root, 'prod.env'), `# envguard: version=1.2.0\nAPP_ENV=production\n`);
+    const denied = await w.cli(['sync', '--profile', 'prod', '--accept-defaults', '--non-interactive'], { env: { ENVGUARD_REGISTRY: URL0, ENVGUARD_TOKEN: staging.token } });
+    expect(denied.code).toBe(8);
+    expect(denied.stderr).toMatch(/valid only for environment staging/);
+  });
+});

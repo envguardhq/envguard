@@ -21,6 +21,9 @@ import { authRoutes } from './routes/auth.js';
 import { manageRoutes } from './routes/manage.js';
 import { registryRoutes } from './routes/registry.js';
 import { snapshotRoutes } from './routes/snapshots.js';
+import { vaultRoutes } from './routes/vault.js';
+import { keyProviderFrom, type KeyProvider } from './vault/keys.js';
+import { Vault, VaultError } from './vault/vault.js';
 import { authenticate } from './tokens.js';
 
 export interface AppOptions {
@@ -31,6 +34,8 @@ export interface AppOptions {
   log?: (line: string) => void;
   /** Built web UI (packages/web → dist); served with the team-mode marker. */
   webDir?: string;
+  /** Where the vault root key lives (file 0400 or ENVGUARD_ROOT_KEY). */
+  keyProvider?: KeyProvider;
 }
 
 const PUBLIC = new Set(['/api/v1/auth/login']);
@@ -96,6 +101,7 @@ export function createApp(opts: AppOptions) {
 
   app.onError((e, c) => {
     if (e instanceof ApiError) return c.json({ error: e.message, ...e.extra }, e.status);
+    if (e instanceof VaultError) return c.json({ error: e.message }, e.status);
     if (e instanceof HTTPException) return c.json({ error: e.message }, e.status);
     // Drizzle wraps driver errors with the SQL and its parameters (token hashes…) – log only the innermost driver error
     let root: Error = e;
@@ -133,10 +139,12 @@ export function createApp(opts: AppOptions) {
     await next();
   });
 
+  const vault = new Vault(db, opts.keyProvider ?? keyProviderFrom(process.env, process.cwd()), now);
   authRoutes(app, ctx);
   registryRoutes(app, ctx);
   manageRoutes(app, ctx);
   snapshotRoutes(app, ctx);
+  vaultRoutes(app, ctx, vault);
   app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404));
 
   // --- team web ----------------------------------------------------------------------------------------------------
