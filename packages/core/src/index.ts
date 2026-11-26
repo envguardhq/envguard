@@ -24,3 +24,4 @@ export { createFingerprinter } from './secrets/fingerprint.js';
 export type { Fingerprinter } from './secrets/fingerprint.js';
 export { compareEnvs, isSensitive, maskUrlPassword } from './diff/compare.js';
 export type { CompareItem, SideValue } from './diff/compare.js';
+export { generateTs } from './codegen/ts.js';

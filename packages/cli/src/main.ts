@@ -1,6 +1,9 @@
 import { ExitCode } from './exit-codes.js';
 import { CliError, type Io } from './io.js';
 import * as config from './commands/config.js';
+import * as init from './commands/init.js';
+import * as exportCmd from './commands/export.js';
+import * as codegen from './commands/codegen.js';
 
 interface Command {
   help: string;
@@ -8,9 +11,9 @@ interface Command {
 }
 
 const COMMANDS: Record<string, Command> = {
-  init: { help: 'Create env.schema.yaml and .envguardrc from an existing .env' },
-  export: { help: 'Compile env.schema.yaml into env.manifest.json' },
-  codegen: { help: 'Generate typed config loader (--lang ts)' },
+  init,
+  export: exportCmd,
+  codegen,
   check: { help: 'Check a target .env against a manifest (exit codes for scripts)' },
   sync: { help: 'Bring a target .env up to date (interactive or --answers)' },
   diff: { help: 'Compare versions or environments (secrets masked)' },
