@@ -225,6 +225,27 @@ try {
   await shot('system');
   step('system shows PostgreSQL and migrations');
 
+  // passkeys with Chrome's virtual authenticator (CDP WebAuthn): add one, sign out, sign in with it – no password, no code
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('WebAuthn.enable');
+  await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
+  await page.getByRole('link', { name: 'Demo Admin' }).click();
+  await page.getByLabel('Názov zariadenia').fill('e2e virtual authenticator');
+  await page.getByRole('button', { name: '+ Pridať passkey' }).click();
+  if (await page.getByRole('dialog', { name: 'Potvrď kódom 2FA' }).isVisible().catch(() => false)) {
+    await page.getByRole('dialog').getByRole('textbox').fill(code(totpSecret, 2));
+    await page.getByRole('dialog').getByRole('button', { name: 'Potvrdiť' }).click();
+  }
+  await page.getByText('🔑 e2e virtual authenticator').waitFor();
+  await shot('account');
+  await page.getByRole('button', { name: 'Odhlásiť' }).click();
+  await page.getByLabel('E-mail').fill(creds.email);
+  await page.getByRole('button', { name: /Prihlásiť sa cez passkey/ }).click();
+  await page.getByRole('heading', { name: 'Môj účet' }).waitFor(); // back on the page where the user signed out
+  await page.getByText('teraz').nth(1).waitFor(); // "last used: now"
+  await page.getByRole('link', { name: 'Systém' }).click(); // the language check below runs on System
+  step('passkey added (virtual authenticator), signed out, signed in with the passkey only');
+
   // English
   await page.getByRole('button', { name: 'EN' }).click();
   await page.getByRole('heading', { name: 'System and server settings' }).waitFor();
