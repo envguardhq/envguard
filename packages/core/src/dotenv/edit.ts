@@ -84,7 +84,15 @@ function assertKey(key: string): void {
   if (!KEY.test(key)) throw new Error(`Invalid variable name: ${JSON.stringify(key)}`);
 }
 
-/** Comment text must stay on one line. */
+/** Parses one generated entry line and checks it reads back as exactly `key` = `value`. */
+function entryNode(text: string, key: string, value: string, line?: number): EnvNode {
+  const nodes = nodesOf(text);
+  const node = nodes[0];
+  if (nodes.length !== 1 || node?.type !== 'entry' || node.key !== key || node.value !== value) throw new UnsafeEditError(line);
+  return node;
+}
+
+/** Comment text must stay on one line (a lone \r would also break the line). */
 function oneLine(text: string): string {
   return text.replace(/[\r\n]+/g, ' ');
 }
@@ -108,14 +116,14 @@ export function set(doc: EnvDocument, key: string, value: string, opts: SetOptio
   let at: number;
 
   if (i === -1) {
-    nodes = [...terminated(doc.nodes, eol), ...nodesOf(`${key}=${encodeValue(value)}${eol}`)];
+    nodes = [...terminated(doc.nodes, eol), entryNode(`${key}=${encodeValue(value)}${eol}`, key, value)];
     at = nodes.length - 1;
   } else {
     const old = doc.nodes[i] as Entry;
     const prefix = old.raw.slice(0, old.raw.indexOf('=') + 1);
-    const comment = old.inlineComment !== undefined ? ` # ${old.inlineComment}` : '';
-    const replaced = nodesOf(prefix + encodeValue(value) + comment + endingOf(old.raw));
-    nodes = [...doc.nodes.slice(0, i), ...replaced, ...doc.nodes.slice(i + 1)];
+    const comment = old.inlineComment !== undefined ? ` # ${oneLine(old.inlineComment)}` : '';
+    const replaced = entryNode(prefix + encodeValue(value) + comment + endingOf(old.raw), key, value, old.line);
+    nodes = [...doc.nodes.slice(0, i), replaced, ...doc.nodes.slice(i + 1)];
     at = i;
   }
 

@@ -145,3 +145,11 @@ describe('unsafe edits', () => {
     expect(serialize(set(parse('BROKEN="x\nA=1\n'), 'A', '2'))).toBe('BROKEN="x\nA=2\n');
   });
 });
+
+describe('fast-check regressions', () => {
+  it('a kept inline comment with a lone CR does not break the rewritten line', () => {
+    const doc = parse('export _ = "\n"#_=\ra\n');
+    const out = serialize(set(doc, '_', ''));
+    expect(getValue(parse(out), '_')).toBe('');
+  });
+});
