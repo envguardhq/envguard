@@ -6,6 +6,7 @@ import { isMap, isScalar, isSeq, LineCounter, parseDocument, type Node, type Pai
 import type { Migration, VarSpec } from './types.js';
 import { validateValue } from './validate.js';
 import { isVersion } from '../semver.js';
+import { lintSchema } from './lint.js';
 
 export interface SchemaProblem {
   line: number;
@@ -265,5 +266,8 @@ export function loadSchema(text: string): LoadResult {
       if (typeof target === 'string' && !names.has(target)) warn(to?.value, `$migrations[${i}].to`, `${target} is not defined in this schema`);
     });
   }
+  const reported = new Set(errors.map((e) => `${e.line}:${e.col}`));
+  warnings.push(...lintSchema(text).filter((w) => !reported.has(`${w.line}:${w.col}`)));
+  warnings.sort((a, b) => a.line - b.line || a.col - b.col);
   return { schema, errors, warnings };
 }

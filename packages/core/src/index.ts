@@ -9,3 +9,4 @@ export { validateValue, resolveSpec } from './schema/validate.js';
 export { compareVersions, isVersion } from './semver.js';
 export { compileManifest, parseManifest, manifestHash, canonicalJson, sha256Hex, MANIFEST_VERSION } from './schema/manifest.js';
 export type { ManifestMeta } from './schema/manifest.js';
+export { lintSchema } from './schema/lint.js';
