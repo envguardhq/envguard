@@ -62,4 +62,20 @@ describe('snapshots', () => {
     const audit = (await t.db.select().from(auditEvents)).filter((e) => e.action === 'fingerprint_key.read');
     expect(audit).toMatchObject([{ env: 'prod', projectId: t.p.id, actorType: 'token' }]);
   });
+
+  it('a sync summary becomes audit rows (names only); anything else in it is refused', async () => {
+    const t = await world();
+    const post = (sync: unknown) => t.call('POST', `${base}/envs/prod/snapshots`, t.prod, JSON.stringify({ version: '1.30.0', host: 'app1', items, sync }));
+    expect((await post({ fromVersion: '1.2.0', generated: ['APP_KEY'], renamed: [{ from: 'MAIL_HOST', to: 'SMTP_HOST' }], removed: ['LEGACY_CACHE'] })).status).toBe(201);
+    const rows = (await t.db.select().from(auditEvents)).filter((e) => e.action !== 'snapshot');
+    expect(rows.map((e) => [e.action, e.key, e.env, e.fromVersion, e.toVersion, e.host])).toEqual([
+      ['sync', null, 'prod', '1.2.0', '1.30.0', 'app1'],
+      ['generate', 'APP_KEY', 'prod', '1.2.0', '1.30.0', 'app1'],
+      ['rename', 'MAIL_HOST → SMTP_HOST', 'prod', '1.2.0', '1.30.0', 'app1'],
+      ['remove', 'LEGACY_CACHE', 'prod', '1.2.0', '1.30.0', 'app1'],
+    ]);
+    for (const bad of [{ values: { APP_KEY: 'x' } }, { generated: ['APP_KEY=secret'] }, { renamed: [{ from: 'A', to: 'B', value: 'x' }] }, { fromVersion: 'old' }, []]) {
+      expect((await post(bad)).status, JSON.stringify(bad)).toBe(400);
+    }
+  });
 });

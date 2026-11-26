@@ -92,7 +92,14 @@ export async function publishManifest(reg: Registry, project: string, text: stri
 }
 
 /** Sends key + state + HMAC fingerprint (project key, computed here) – never a value. */
-export async function reportSnapshot(reg: Registry, project: string, env: string, doc: EnvDocument, manifest: Manifest): Promise<number> {
+export interface SyncSummary {
+  fromVersion?: string;
+  generated: string[];
+  renamed: { from: string; to: string }[];
+  removed: string[];
+}
+
+export async function reportSnapshot(reg: Registry, project: string, env: string, doc: EnvDocument, manifest: Manifest, sync?: SyncSummary): Promise<number> {
   const { key } = await call<{ key: string }>(reg, 'GET', `${p(project)}/fingerprint-key`);
   const fp = await createFingerprinter(Uint8Array.from(Buffer.from(key, 'hex')));
   const values = new Map([...entriesOf(doc).keys()].map((k) => [k, getValue(doc, k)]));
@@ -105,7 +112,7 @@ export async function reportSnapshot(reg: Registry, project: string, env: string
       return { key: k, state: 'set', fingerprint: await fp(v) };
     }),
   );
-  await call(reg, 'POST', `${p(project)}/envs/${encodeURIComponent(env)}/snapshots`, { version: manifest.version, host: hostname(), items });
+  await call(reg, 'POST', `${p(project)}/envs/${encodeURIComponent(env)}/snapshots`, { version: manifest.version, host: hostname(), items, ...(sync ? { sync } : {}) });
   return items.length;
 }
 

@@ -39,6 +39,33 @@ function parseItems(raw: unknown): SnapshotItem[] {
   });
 }
 
+/** What a sync changed – variable names only, never values. Becomes audit rows sync / generate / rename / remove. */
+interface SyncSummary {
+  fromVersion: string | null;
+  generated: string[];
+  renamed: { from: string; to: string }[];
+  removed: string[];
+}
+function parseSync(raw: unknown): SyncSummary | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== 'object' || Array.isArray(raw)) throw fail(400, 'sync must be an object');
+  const o = raw as Record<string, unknown>;
+  const extra = Object.keys(o).filter((k) => !['fromVersion', 'generated', 'renamed', 'removed'].includes(k));
+  if (extra.length) throw fail(400, `sync: only fromVersion, generated, renamed and removed are accepted (got ${extra.join(', ')})`);
+  const keys = (v: unknown, name: string): string[] => {
+    if (v === undefined) return [];
+    if (!Array.isArray(v) || v.length > 500 || v.some((k) => typeof k !== 'string' || !KEY.test(k))) throw fail(400, `sync.${name} must be a list of variable names`);
+    return v as string[];
+  };
+  const fromVersion = o.fromVersion === undefined || o.fromVersion === null ? null : String(o.fromVersion);
+  if (fromVersion !== null && !isVersion(fromVersion)) throw fail(400, 'sync.fromVersion must be a version');
+  const renamed = o.renamed === undefined ? [] : o.renamed;
+  if (!Array.isArray(renamed) || renamed.length > 500 || renamed.some((r) => !r || typeof r !== 'object' || Object.keys(r).sort().join() !== 'from,to' || !KEY.test(String((r as { from: unknown }).from)) || !KEY.test(String((r as { to: unknown }).to)))) {
+    throw fail(400, 'sync.renamed must be a list of { from, to } variable names');
+  }
+  return { fromVersion, generated: keys(o.generated, 'generated'), renamed: renamed as { from: string; to: string }[], removed: keys(o.removed, 'removed') };
+}
+
 export function snapshotRoutes(app: Hono<Env>, ctx: AppCtx) {
   const { db } = ctx;
 
@@ -65,6 +92,7 @@ export function snapshotRoutes(app: Hono<Env>, ctx: AppCtx) {
     if (version !== null && !isVersion(version)) throw fail(400, 'version must be a version such as 1.30.0');
     const host = b.host === undefined ? null : String(b.host).slice(0, 200);
     const items = parseItems(b.items);
+    const sync = parseSync(b.sync);
     const at = ctx.now();
     await ctx.prepareAudit(at);
     const id = await db.transaction(async (tx) => {
@@ -83,6 +111,13 @@ export function snapshotRoutes(app: Hono<Env>, ctx: AppCtx) {
         })
         .returning({ id: snapshots.id });
       await ctx.audit({ organizationId: p.organizationId, occurredAt: at, ...ctx.actor(c), action: 'snapshot', projectId: p.id, env, toVersion: version, host }, tx);
+      if (sync) {
+        const base = { organizationId: p.organizationId, occurredAt: at, ...ctx.actor(c), projectId: p.id, env, fromVersion: sync.fromVersion, toVersion: version, host };
+        await ctx.audit({ ...base, action: 'sync' }, tx);
+        for (const key of sync.generated) await ctx.audit({ ...base, action: 'generate', key }, tx);
+        for (const r of sync.renamed) await ctx.audit({ ...base, action: 'rename', key: `${r.from} → ${r.to}` }, tx);
+        for (const key of sync.removed) await ctx.audit({ ...base, action: 'remove', key }, tx);
+      }
       return row?.id;
     });
     return c.json({ id, env, version, items: items.length }, 201);

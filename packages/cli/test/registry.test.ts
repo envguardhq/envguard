@@ -19,7 +19,7 @@ async function world() {
   const root = tmpTree({
     'env.schema.yaml': readFileSync(new URL('env.schema.yaml', examples), 'utf8'),
     '.envguardrc': `project = shop-backend\nmanifest = ./env.manifest.json\n\n[profile.prod]\npath = ./prod.env\nenv = prod\n`,
-    'prod.env': `# envguard: version=1.2.0\nAPP_ENV=production\nDATABASE_URL=postgres://shop:${SENTINEL}@db1.int:5432/shop\nMAIL_HOST=smtp.example.com\nLOG_LEVEL=warn\nPAYMENT_API_KEY=sk_live_${SENTINEL}\n`,
+    'prod.env': `# envguard: version=1.2.0\nAPP_ENV=production\nDATABASE_URL=postgres://shop:${SENTINEL}@db1.int:5432/shop\nMAIL_HOST=smtp.example.com\nLOG_LEVEL=warn\nLEGACY_CACHE=memcached://10.0.0.5\nPAYMENT_API_KEY=sk_live_${SENTINEL}\n`,
   });
   const fetch = ((input: string | URL | Request, init?: RequestInit) => t.app.request(String(input), init)) as typeof globalThis.fetch;
   const cli = (argv: string[], over: Record<string, unknown> = {}) => run(argv, { cwd: root, fetch, ...over });
@@ -80,6 +80,14 @@ describe('envguard ↔ registry', () => {
     const items = snap?.items as { key: string; state: string; fingerprint?: string }[];
     expect(items.find((i) => i.key === 'PAYMENT_API_KEY')).toMatchObject({ state: 'set', fingerprint: expect.stringMatching(/^[0-9a-f]{8}$/) });
     expect(snap?.version).toBe('1.30.0');
+    // the audit log learns what the sync did – names only
+    const { auditEvents } = await import('../../server/src/db/schema.js');
+    const audit = (await w.t.db.select().from(auditEvents)).filter((e) => ['sync', 'generate', 'rename', 'remove'].includes(e.action));
+    expect(audit.find((e) => e.action === 'sync')).toMatchObject({ env: 'prod', fromVersion: '1.2.0', toVersion: '1.30.0' });
+    expect(audit.filter((e) => e.action === 'rename').map((e) => e.key)).toEqual(['MAIL_HOST → SMTP_HOST']);
+    expect(audit.filter((e) => e.action === 'remove').map((e) => e.key)).toEqual(['LEGACY_CACHE']);
+    expect(audit.filter((e) => e.action === 'generate').map((e) => e.key)).toContain('APP_KEY');
+    expect(JSON.stringify(audit)).not.toContain(SENTINEL);
     const everything = JSON.stringify(snap) + sync.stdout + sync.stderr + check.stdout + check.stderr + w.t.logs.join('');
     expect(everything).not.toContain(SENTINEL);
     expect(everything).not.toContain(w.pat.slice(4));

@@ -7,12 +7,12 @@
 import { basename, resolve } from 'node:path';
 import { readFileSync } from 'node:fs';
 import pc from 'picocolors';
-import { createFingerprinter, isSensitive, parse as parseEnv, type EnvDocument, maskUrlPassword, resolveSpec, validateValue, warnings as envWarnings, type Manifest, type VarSpec } from '@envguard/core';
+import { createFingerprinter, isSensitive, parse as parseEnv, readHeader, type EnvDocument, maskUrlPassword, resolveSpec, validateValue, warnings as envWarnings, type Manifest, type VarSpec } from '@envguard/core';
 import { parse } from '../args.js';
 import { context } from '../context.js';
 import { ExitCode } from '../exit-codes.js';
 import { CliError, type Io } from '../io.js';
-import { registryOf, reportSnapshot, vaultAccess, vaultSources, vaultValues } from '../registry.js';
+import { registryOf, reportSnapshot, vaultAccess, vaultSources, vaultValues, type SyncSummary } from '../registry.js';
 import { loadManifest, openTarget, profileName } from '../target.js';
 import { buildSync, generatedValues, prepareSync, writeSync, type Removed, type SyncSettings } from '../sync-core.js';
 import { CHECK_OPTIONS } from './check.js';
@@ -170,12 +170,12 @@ export async function run(args: string[], io: Io): Promise<number> {
     return ExitCode.SyncRequired;
   }
   /** After a successful sync the registry learns the state: key + state + HMAC fingerprint, never a value. */
-  const report = async (state: EnvDocument) => {
+  const report = async (state: EnvDocument, summary?: SyncSummary) => {
     if (opts['no-report']) return;
     try {
       const reg = registryOf(ctx);
       if (!reg) return;
-      const n = await reportSnapshot(reg, ctx.config.values.get('project')?.value ?? manifest.project, env, state, manifest);
+      const n = await reportSnapshot(reg, ctx.config.values.get('project')?.value ?? manifest.project, env, state, manifest, summary);
       out(`${c.green('◇')}  Snapshot sent to ${reg.url} (${env}, ${n} keys, fingerprints only)`);
     } catch (e) {
       io.stderr(`warning: snapshot not sent: ${(e as Error).message}\n`);
@@ -206,7 +206,16 @@ export async function run(args: string[], io: Io): Promise<number> {
   out(c.dim('│'));
   if (backupPath) out(`${c.green('◇')}  Backup created ${basename(backupPath)}`);
   out(`${c.green('◇')}  Written ${where}`);
-  if (code === ExitCode.Ok) await report(parseEnv(built.text));
+  if (code === ExitCode.Ok) {
+    // for the audit log: what this sync did – names only, never values
+    const from = opts.from ?? readHeader(doc)?.version;
+    await report(parseEnv(built.text), {
+      ...(from ? { fromVersion: from } : {}),
+      generated: plan.generate.filter((g) => given[g.key] === undefined).map((g) => g.key),
+      renamed: plan.renames.map((r) => ({ from: r.from, to: r.to })),
+      removed: plan.removedAction === 'keep' ? [] : plan.removals.map((r) => r.key),
+    });
+  }
 
   out(code === ExitCode.Ok ? `${c.green('└')}  ✓ check OK (exit 0)` : `${c.red('└')}  ✗ check still fails (exit ${code}) – run envguard check`);
   return code;
