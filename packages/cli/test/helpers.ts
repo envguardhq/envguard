@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Io } from '../src/io.js';
@@ -6,7 +6,7 @@ import { main } from '../src/main.js';
 
 /** A fresh temp directory with the given files (outside the repo, so no real .envguardrc is found). */
 export function tmpTree(files: Record<string, string> = {}): string {
-  const root = mkdtempSync(join(tmpdir(), 'envguard-test-'));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'envguard-test-')));
   for (const [name, content] of Object.entries(files)) {
     mkdirSync(dirname(join(root, name)), { recursive: true });
     writeFileSync(join(root, name), content);

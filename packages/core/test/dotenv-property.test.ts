@@ -2,6 +2,8 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { getValue, parse, serialize, set, UnsafeEditError } from '../src/index.js';
 
+/** FC_RUNS=200000 pnpm vitest run packages/core/test/dotenv-property.test.ts for a soak run */
+const RUNS = Number(process.env.FC_RUNS ?? 2000);
 const key = fc.stringMatching(/^[A-Za-z_][A-Za-z0-9_]{0,8}$/);
 const eol = fc.constantFrom('\n', '\r\n', '');
 const anyText = fc.string({ unit: 'binary', maxLength: 40 });
@@ -22,11 +24,11 @@ const envFile = fc
 
 describe('property: parser', () => {
   it('serialize(parse(s)) === s for arbitrary text', () => {
-    fc.assert(fc.property(anyText, (s) => serialize(parse(s)) === s), { numRuns: 2000 });
+    fc.assert(fc.property(anyText, (s) => serialize(parse(s)) === s), { numRuns: RUNS });
   });
 
   it('serialize(parse(s)) === s for .env-like files', () => {
-    fc.assert(fc.property(envFile, (s) => serialize(parse(s)) === s), { numRuns: 2000 });
+    fc.assert(fc.property(envFile, (s) => serialize(parse(s)) === s), { numRuns: RUNS });
   });
 
   it('set() stores any value so that parsing returns it again, or refuses', () => {
@@ -43,7 +45,7 @@ describe('property: parser', () => {
         }
         expect(getValue(parse(serialize(doc)), k)).toBe(v);
       }),
-      { numRuns: 2000 },
+      { numRuns: RUNS },
     );
   });
 
@@ -65,7 +67,7 @@ describe('property: parser', () => {
         // identical, except that an unterminated last line may get a line ending appended
         a.forEach((raw, i) => expect([b[i], `${b[i]}\n`, `${b[i]}\r\n`]).toContain(raw));
       }),
-      { numRuns: 2000 },
+      { numRuns: RUNS },
     );
   });
 });
