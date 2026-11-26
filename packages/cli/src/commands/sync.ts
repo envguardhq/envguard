@@ -7,21 +7,17 @@
 import { basename, resolve } from 'node:path';
 import { readFileSync } from 'node:fs';
 import pc from 'picocolors';
-import {
-  applySync, checkEnv, createFingerprinter, generateSecret, getValue, isSensitive, maskUrlPassword, parse as parseEnv, planSync,
-  readHeader, resolveSpec, serialize, set, UnsafeEditError, validateValue, warnings as envWarnings,
-  type GenerateSpec, type Manifest, type SyncPlan, type VarSpec,
-} from '@envguard/core';
+import { createFingerprinter, isSensitive, maskUrlPassword, resolveSpec, validateValue, warnings as envWarnings, type Manifest, type VarSpec } from '@envguard/core';
 import { parse } from '../args.js';
 import { context } from '../context.js';
 import { ExitCode } from '../exit-codes.js';
 import { CliError, type Io } from '../io.js';
 import { loadManifest, openTarget, profileName } from '../target.js';
-import { CHECK_OPTIONS, exitCodeOf } from './check.js';
+import { buildSync, generatedValues, prepareSync, writeSync, type Removed, type SyncSettings } from '../sync-core.js';
+import { CHECK_OPTIONS } from './check.js';
 
 export const help = 'Bring a target .env up to date (interactive or --answers)';
 
-type Removed = SyncPlan['removedAction'];
 const v = (version: string) => (version.startsWith('v') ? version : `v${version}`);
 
 /** --answers file.json and --set KEY=VALUE (later wins). Unknown keys and invalid values stop before anything happens. */
@@ -79,11 +75,9 @@ export async function run(args: string[], io: Io): Promise<number> {
   const given = givenAnswers(io.cwd, manifest, env, opts.answers, opts.set);
   const where = target.driver.describe();
 
-  const current = await target.driver.read();
-  if ('symlink' in current && current.symlink) throw new CliError(ExitCode.TargetUnreachable, `${where} is a symlink; the ssh driver cannot replace it safely – set path to the real file`);
-  if (current.binary) throw new CliError(ExitCode.Unexpected, `${where} is not valid UTF-8 text; refusing to rewrite it`);
-  const doc = parseEnv(current.text);
-  const plan = planSync(manifest, doc, { env, defaults, ...(opts.from ? { fromVersion: opts.from } : {}), ...(opts.removed ? { removed: opts.removed as Removed } : {}) });
+  const settings: SyncSettings = { env, defaults, fromVersion: opts.from, removed: opts.removed as Removed | undefined };
+  const prepared = await prepareSync(target, manifest, settings);
+  const { doc, plan } = prepared;
 
   const out = (line = '') => io.stdout(`${line}\n`);
   out(`${c.cyan('┌')}  EnvGuard sync · ${manifest.project} → ${v(manifest.version)}`);
@@ -104,13 +98,7 @@ export async function run(args: string[], io: Io): Promise<number> {
     )) as Removed;
   }
 
-  const values: Record<string, string> = {};
-  for (const g of plan.generate) {
-    values[g.key] = given[g.key] ?? generateSecret(g.spec.generate as GenerateSpec);
-    if (given[g.key] === undefined && validateValue(g.spec, values[g.key] as string)) {
-      throw new CliError(ExitCode.Usage, `Schema problem: ${g.key} generate ${g.spec.generate} does not satisfy its own pattern/min/max – fix env.schema.yaml or pass --set ${g.key}=…`);
-    }
-  }
+  const values = generatedValues(plan, given);
   const missing: string[] = [];
   for (const a of plan.ask) {
     if (given[a.key] !== undefined) values[a.key] = given[a.key] as string;
@@ -129,28 +117,8 @@ export async function run(args: string[], io: Io): Promise<number> {
     needsInput();
     return ExitCode.SyncRequired;
   }
-  const planned = new Set([...plan.generate, ...plan.ask, ...plan.updateDefaults].map((i) => i.key));
-
-  let next = doc;
-  let extra: [string, string][] = [];
-  try {
-    if (!missing.length) {
-      next = applySync(doc, plan, values, { version: manifest.version, date: io.now().toISOString().slice(0, 10), synced: `${io.now().toISOString().slice(0, 16)}Z` });
-      // --set/--answers for keys sync would not touch: only real changes count (no rewrite, no extra backup)
-      extra = Object.entries(given).filter(([k, val]) => !planned.has(k) && getValue(next, k) !== val);
-      for (const [k, val] of extra) {
-        const def = manifest.vars[k]?.default;
-        next = set(next, k, val, { markDefault: def !== undefined && String(def) === val && defaults === 'write' });
-      }
-    }
-  } catch (e) {
-    if (e instanceof UnsafeEditError) {
-      // report the line in the file as it is now, not in the edited copy
-      const line = envWarnings(doc).find((w) => w.code === 'invalid-line')?.line;
-      throw new CliError(ExitCode.Unexpected, `Refusing to write ${where}: the change would alter how existing lines are read${line ? ` (check the unterminated quote on line ${line})` : ''}`);
-    }
-    throw e;
-  }
+  const built = missing.length ? undefined : buildSync(prepared, manifest, values, given, settings, io.now(), where);
+  const extra = built?.extra ?? [];
 
   // summary – sensitive values only as SET + one-time HMAC fingerprint
   const fp = await createFingerprinter();
@@ -179,10 +147,7 @@ export async function run(args: string[], io: Io): Promise<number> {
     needsInput();
     return ExitCode.SyncRequired;
   }
-  const text = serialize(next);
-  const actions = plan.renames.length + (plan.removedAction === 'keep' ? 0 : plan.removals.length) + Object.keys(values).length + extra.length;
-  const changed = text !== current.text && (actions > 0 || readHeader(doc)?.version !== manifest.version);
-  if (!changed) {
+  if (!built?.changed) {
     out(`${c.green('└')}  Already up to date (${v(manifest.version)}) – nothing to write`);
     return ExitCode.Ok;
   }
@@ -202,13 +167,11 @@ export async function run(args: string[], io: Io): Promise<number> {
     throw new CliError(ExitCode.Unexpected, 'Cancelled – nothing was written');
   }
 
-  const { backupPath } = await target.driver.write(text, { ifEtag: current.etag, backup: true });
+  const { backupPath, code } = await writeSync(target, prepared, built.text, manifest, settings);
   out(c.dim('│'));
   if (backupPath) out(`${c.green('◇')}  Backup created ${basename(backupPath)}`);
   out(`${c.green('◇')}  Written ${where}`);
 
-  const after = checkEnv(manifest, parseEnv((await target.driver.read()).text), { env, defaults });
-  const code = exitCodeOf(after, false);
   out(code === ExitCode.Ok ? `${c.green('└')}  ✓ check OK (exit 0)` : `${c.red('└')}  ✗ check still fails (exit ${code}) – run envguard check`);
   return code;
 }
