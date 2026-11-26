@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { appendBlock, commentOut, getValue, isDefaultMarked, parse, remove, serialize, set } from '../src/index.js';
+import { appendBlock, commentOut, getValue, isDefaultMarked, parse, remove, serialize, set, UnsafeEditError } from '../src/index.js';
 
 const edit = (text: string, fn: (d: ReturnType<typeof parse>) => ReturnType<typeof parse>) => serialize(fn(parse(text)));
 
@@ -126,5 +126,22 @@ describe('input hardening', () => {
     const out = edit('', (d) => appendBlock(d, { version: '1', date: 'd', entries: [{ key: 'A', value: '1', comment: 'x\nEVIL=1', note: 'y\nEVIL2=1' }] }));
     expect(getValue(parse(out), 'EVIL')).toBeUndefined();
     expect(getValue(parse(out), 'EVIL2')).toBeUndefined();
+  });
+});
+
+describe('unsafe edits', () => {
+  it('refuses to append a line that an unterminated quote above would swallow', () => {
+    const doc = parse('BROKEN="secret-sentinel\nA=1\n');
+    expect(() => set(doc, 'B', "#'")).toThrow(UnsafeEditError);
+    try {
+      set(doc, 'B', "#'");
+    } catch (e) {
+      expect((e as Error).message).toMatch(/line 1/);
+      expect((e as Error).message).not.toContain('sentinel');
+    }
+  });
+
+  it('still allows safe edits in such a file', () => {
+    expect(serialize(set(parse('BROKEN="x\nA=1\n'), 'A', '2'))).toBe('BROKEN="x\nA=2\n');
   });
 });

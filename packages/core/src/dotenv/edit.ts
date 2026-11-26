@@ -2,7 +2,7 @@
  * Editing operations on a parsed .env document. Every function returns a new
  * document; nodes that are not touched keep their `raw` text byte for byte.
  */
-import { parse, type EnvDocument, type EnvNode } from './parse.js';
+import { parse, serialize, type EnvDocument, type EnvNode } from './parse.js';
 
 export const DEFAULT_MARKER = '# envguard:default';
 
@@ -29,7 +29,21 @@ function isMarker(node: EnvNode | undefined): boolean {
   return node?.type === 'comment' && node.raw.trim() === DEFAULT_MARKER;
 }
 
-/** Recomputes line numbers after nodes were inserted, removed or replaced. */
+/** Thrown when an edit would make existing lines parse differently (e.g. after an unterminated quote). */
+export class UnsafeEditError extends Error {
+  constructor(public readonly line?: number) {
+    super(
+      'Refusing to write: the change would alter how existing lines are read' +
+        (line ? ` (check the unterminated quote on line ${line})` : ''),
+    );
+    this.name = 'UnsafeEditError';
+  }
+}
+
+/**
+ * Recomputes line numbers after nodes were inserted, removed or replaced, and
+ * checks that the result reads back exactly as built. Every edit goes through here.
+ */
 function renumber(doc: EnvDocument, nodes: EnvNode[]): EnvDocument {
   let line = 1;
   const out = nodes.map((node) => {
@@ -37,7 +51,11 @@ function renumber(doc: EnvDocument, nodes: EnvNode[]): EnvDocument {
     line += (node.raw.match(/\n/g) ?? []).length;
     return next;
   });
-  return { bom: doc.bom, nodes: out };
+  const result = { bom: doc.bom, nodes: out };
+  if (JSON.stringify(parse(serialize(result))) !== JSON.stringify(result)) {
+    throw new UnsafeEditError(out.find((n) => n.type === 'invalid')?.line);
+  }
+  return result;
 }
 
 /** Makes sure the last node ends with a newline, so something can be appended. */
