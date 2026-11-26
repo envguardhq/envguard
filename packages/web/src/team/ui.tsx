@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Select, type Option } from '../Select.js';
 import { card } from '../ui.js';
 import { ApiFailure } from './api.js';
 
@@ -75,13 +76,13 @@ export function ErrorText({ children, error }: { children?: ReactNode; error?: E
 }
 
 /** Environment name: free text (a new environment is allowed), known ones offered; a hint flags a new name (typo → orphan). */
-export function EnvField({ label, newHint, value, onChange, known, required = false }: { label: string; newHint: string; value: string; onChange: (v: string) => void; known: string[]; required?: boolean }) {
-  const id = useId();
+export function EnvField({ label, newHint, value, onChange, known, none }: { label: string; newHint: string; value: string; onChange: (v: string) => void; known: string[]; /** label of "no environment" (optional field) */ none?: string }) {
   const v = value.trim();
+  // the current value stays in the list even when it is new
+  const options: Option[] = [...(none ? [{ value: '', label: none }] : []), ...known, ...(v && !known.includes(v) ? [v] : [])];
   return (
     <Field label={label} hint={v && known.length > 0 && !known.includes(v) ? newHint : undefined}>
-      <input className={`${input} font-mono`} list={id} required={required} value={value} onChange={(e) => onChange(e.target.value)} placeholder="prod" autoComplete="off" />
-      <datalist id={id}>{known.map((e) => <option key={e} value={e} />)}</datalist>
+      <Select label={label} className={input} mono creatable value={value} onChange={onChange} options={options} placeholder="prod" />
     </Field>
   );
 }

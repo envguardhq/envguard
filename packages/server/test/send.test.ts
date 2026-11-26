@@ -184,9 +184,9 @@ describe('Send', () => {
     expect(((await list.json()) as { sends: { id: string }[] }).sends.map((s) => s.id)).toEqual([id]);
     const [audit] = (await t.db.select().from(auditEvents)).filter((e) => e.action === 'send.create');
     expect(audit).toMatchObject({ actorType: 'token', actorId: pat.id });
-    // the operator is disabled: the token stops working for Send
+    // the operator is disabled: the token stops working at all (SEC-01: a PAT lives only as long as its creator)
     await t.db.update(users).set({ disabledAt: t.clock.now }).where(eq(users.id, t.operator));
-    expect((await post(pat.token)).status).toBe(403);
+    expect((await post(pat.token)).status).toBe(401);
   });
 
   it('the public endpoints are rate-limited per client', async () => {

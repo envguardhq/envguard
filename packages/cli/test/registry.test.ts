@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:f
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { setup } from '../../server/test/helpers.js';
-import { snapshots } from '../../server/src/db/schema.js';
+import { snapshots, users } from '../../server/src/db/schema.js';
 import { run, tmpTree } from './helpers.js';
 
 const examples = new URL('../../../examples/shop-backend/', import.meta.url);
@@ -14,7 +14,9 @@ async function world() {
   const t = await setup();
   const org = await t.org('A');
   const p = await t.createProject('shop-backend', org);
-  const pat = await t.token({ organizationId: org, type: 'pat', scopes: ['manifest:publish', 'manifest:read', 'env:report', 'env:read'] });
+  // a PAT works only while its creator is active, with at most the creator's role (SEC-01)
+  const [dev] = await t.db.insert(users).values({ organizationId: org, email: 'dev@example.com', name: 'Dev', role: 'maintainer', passwordHash: 'x' }).returning({ id: users.id });
+  const pat = await t.token({ organizationId: org, type: 'pat', scopes: ['manifest:publish', 'manifest:read', 'env:report', 'env:read'], createdByUserId: dev!.id });
   const reader = await t.token({ organizationId: org, projectId: p.id, scopes: ['manifest:read'] });
   const root = tmpTree({
     'env.schema.yaml': readFileSync(new URL('env.schema.yaml', examples), 'utf8'),
@@ -167,6 +169,42 @@ describe('envguard ↔ vault', () => {
     const chk = await w.cli(['check', '--profile', 'prod'], { env: penv });
     expect(chk.stderr).not.toMatch(/vault not checked/);
   });
+
+  it('a vault-sourced value missing for this environment says so; --accept-defaults is suggested only when it would help', async () => {
+    const w = await world();
+    const { Vault } = await import('../../server/src/vault/vault.js');
+    const vault = new Vault(w.t.db, w.t.keyProvider, () => w.t.clock.now);
+    const { uuidv7 } = await import('../../server/src/ids.js');
+    const adminId = uuidv7();
+    const s = await vault.startSetup(w.org, adminId);
+    const groups = (s.bundle as string).split('-').slice(1);
+    await vault.confirmSetup(w.org, adminId, s.setupId, Object.fromEntries((s.ask as number[]).map((i: number) => [String(i), groups[i - 1] as string])));
+    await vault.enableProject(w.org, w.p.id);
+    const VALUE = `sk_live_staging_only_${SENTINEL}_x`;
+    await vault.write(w.org, w.p.id, 'staging', 'payments/gateway', VALUE, null);
+    const prod = await w.t.token({ organizationId: w.org, projectId: w.p.id, env: 'prod', scopes: ['manifest:read', 'manifest:publish', 'vault:read'] });
+    const env = { ENVGUARD_REGISTRY: URL0, ENVGUARD_TOKEN: prod.token };
+    expect((await w.cli(['export', '--version', '1.30.0', '--publish'], { env })).code).toBe(0);
+    writeFileSync(join(w.root, 'prod.env'), `# envguard: version=1.2.0\nAPP_ENV=production\nDATABASE_URL=postgres://shop:pw@db1.int:5432/shop\nMAIL_HOST=smtp.example.com\n`);
+    const base = ['sync', '--profile', 'prod', '--non-interactive', '--set', 'SENTRY_DSN=https://k@sentry.example.com/1'];
+
+    // only PAYMENT_API_KEY is left and it has no default → no --accept-defaults hint
+    const r = await w.cli([...base, '--accept-defaults'], { env });
+    expect(r.code).toBe(3);
+    expect(r.stderr).toMatch(/needs input: PAYMENT_API_KEY \(use --set KEY=VALUE, --answers file\.json, or run in a terminal\)/);
+    expect(r.stderr).toContain('PAYMENT_API_KEY: vault has no value for payments/gateway in environment prod');
+    expect(r.stderr).not.toContain('--accept-defaults');
+    const dry = await w.cli([...base, '--accept-defaults', '--dry-run'], { env });
+    expect(dry.code).toBe(3);
+    expect(dry.stderr).toContain('PAYMENT_API_KEY: vault has no value for payments/gateway in environment prod');
+
+    // without --accept-defaults, variables with a default are missing too → the hint is useful
+    const d = await w.cli(base, { env });
+    expect(d.code).toBe(3);
+    expect(d.stderr).toMatch(/needs input: .*PAYMENT_API_KEY.*--accept-defaults/);
+    expect(d.stderr).toContain('PAYMENT_API_KEY: vault has no value for payments/gateway in environment prod');
+    for (const x of [r, dry, d]) expect(x.stdout + x.stderr).not.toContain(VALUE);
+  });
 });
 
 describe('envguard diff --reveal', () => {
@@ -212,5 +250,65 @@ describe('envguard diff --reveal', () => {
     const local = await w.cli(['diff', 'prod', '--reveal'], { env: {}, ...tty(true) });
     expect(local.code).toBe(0);
     expect(local.stderr).toMatch(/not recorded in any audit log/);
+  });
+});
+
+describe('registry transport (SEC-14) and per-environment fingerprint key (SEC-06)', () => {
+  it('a plain http:// registry outside loopback is refused before any request; loopback http is allowed', async () => {
+    const w = await world();
+    const calls: string[] = [];
+    const spy = (async (input: string | URL | Request) => {
+      calls.push(String(input));
+      return new Response(JSON.stringify({ error: 'x', code: 'token_invalid' }), { status: 401 });
+    }) as unknown as typeof fetch;
+    const rc = (url: string) => writeFileSync(join(w.root, '.envguardrc'), `project = shop-backend\nregistry = ${url}\n\n[profile.prod]\npath = ./prod.env\nenv = prod\n`);
+    rc('http://envguard.firma.sk');
+    const r = await w.cli(['check', '--profile', 'prod'], { env: { ENVGUARD_TOKEN: w.pat }, fetch: spy });
+    expect(r.code).toBe(2);
+    expect(r.stderr).toMatch(/https:\/\//);
+    expect(calls).toEqual([]); // the token never left
+    expect(r.stdout + r.stderr).not.toContain(w.pat);
+    for (const ok of ['http://localhost:8080', 'http://127.0.0.1:8080', 'http://[::1]:8080']) {
+      calls.length = 0;
+      rc(ok);
+      expect((await w.cli(['check', '--profile', 'prod'], { env: { ENVGUARD_TOKEN: w.pat }, fetch: spy })).code, ok).toBe(8);
+      expect(calls.length, ok).toBeGreaterThan(0);
+    }
+  });
+
+  it('every registry request refuses redirects; a redirect is a clear error and the token is not re-sent', async () => {
+    const w = await world();
+    const inits: (RequestInit | undefined)[] = [];
+    const spy = (async (_input: string | URL | Request, init?: RequestInit) => {
+      inits.push(init);
+      // what undici does for redirect: 'error' when the server answers 307
+      throw new TypeError('fetch failed', { cause: new Error('unexpected redirect') });
+    }) as unknown as typeof fetch;
+    writeFileSync(join(w.root, '.envguardrc'), `project = shop-backend\nregistry = ${URL0}\n\n[profile.prod]\npath = ./prod.env\nenv = prod\n`);
+    const r = await w.cli(['check', '--profile', 'prod'], { env: { ENVGUARD_TOKEN: w.pat }, fetch: spy });
+    expect(r.code).not.toBe(0);
+    expect(r.stderr).toMatch(/redirect/);
+    expect(inits.length).toBeGreaterThan(0);
+    expect(inits.every((i) => i?.redirect === 'error')).toBe(true);
+  });
+
+  it('a sync asks for the key of its own environment and refuses a key for another one', async () => {
+    const w = await world();
+    const prod = await w.t.token({ organizationId: w.org, projectId: w.p.id, env: 'prod', scopes: ['manifest:read', 'manifest:publish', 'env:report'] });
+    writeFileSync(join(w.root, '.envguardrc'), `project = shop-backend\nregistry = ${URL0}\nmanifest = ./env.manifest.json\n\n[profile.prod]\npath = ./prod.env\nenv = prod\n`);
+    await w.cli(['export', '--version', '1.30.0', '--publish'], { env: { ENVGUARD_TOKEN: prod.token } });
+    const seen: string[] = [];
+    let lie = false;
+    const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      seen.push(String(input));
+      if (lie && String(input).includes('/fingerprint-key')) return new Response(JSON.stringify({ key: 'a'.repeat(64), env: 'staging' }), { status: 200, headers: { 'content-type': 'application/json' } });
+      return w.t.app.request(String(input), init);
+    }) as typeof globalThis.fetch;
+    const ok = await w.cli(['sync', '--profile', 'prod', '--non-interactive', '--accept-defaults', '--set', 'PAYMENT_API_KEY=sk_live_x', '--set', 'SENTRY_DSN=https://k@sentry.example/1'], { env: { ENVGUARD_TOKEN: prod.token }, fetch });
+    expect(seen.some((u) => u.endsWith('/fingerprint-key?env=prod'))).toBe(true);
+    expect(ok.stdout + ok.stderr).toMatch(/Snapshot sent/);
+    lie = true;
+    const sync2 = await w.cli(['sync', '--profile', 'prod', '--non-interactive'], { env: { ENVGUARD_TOKEN: prod.token }, fetch });
+    expect(sync2.stdout + sync2.stderr).toMatch(/fingerprint key of another environment/);
   });
 });

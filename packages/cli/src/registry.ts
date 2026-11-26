@@ -35,11 +35,40 @@ export function tokenFor(ctx: Context, url: string): string | undefined {
   return best?.value ?? plain?.value;
 }
 
+/**
+ * The token is sent only over https://, plain http:// only to this machine (local docker: http://localhost:8080).
+ * Anything else is a usage error (exit 2) – a cloned project .envguardrc must not send a token over the network in clear.
+ */
+export function checkRegistryUrl(url: string): void {
+  let u: URL | undefined;
+  try {
+    u = /^https?:\/\//i.test(url) ? new URL(url) : undefined;
+  } catch {
+    u = undefined;
+  }
+  if (!u) throw new CliError(ExitCode.Usage, `registry must be an https:// URL (got ${url})`);
+  const loopback = u.hostname === 'localhost' || u.hostname === '[::1]' || /^127(\.\d{1,3}){3}$/.test(u.hostname);
+  if (u.protocol === 'http:' && !loopback) {
+    throw new CliError(ExitCode.Usage, `registry must use https:// (got ${url}); plain http:// is allowed only for localhost, 127.0.0.0/8 and [::1]`);
+  }
+}
+
+/** fetch options for every registry request: the Bearer token never follows a redirect. */
+export const NO_REDIRECT = { redirect: 'error' } as const;
+
+/** Why a registry request failed, without the URL query or the token. */
+export function fetchFailure(e: unknown): string {
+  const err = e as Error & { cause?: { code?: string; message?: string } };
+  if (err.name === 'TimeoutError') return 'timeout';
+  if (err.cause?.message === 'unexpected redirect') return 'it answered with a redirect; set registry to the final https:// URL';
+  return err.cause?.code ?? err.message;
+}
+
 /** The configured registry, or undefined when there is no URL. A URL without a token is a usage error. */
 export function registryOf(ctx: Context): Registry | undefined {
   const url = ctx.config.values.get('registry')?.value;
   if (!url) return undefined;
-  if (!/^https?:\/\//.test(url)) throw new CliError(ExitCode.Usage, `registry must be an http(s) URL (got ${url})`);
+  checkRegistryUrl(url);
   const token = tokenFor(ctx, url);
   if (!token) throw new CliError(ExitCode.AuthFailed, 'No token for the registry: run envguard login, or set ENVGUARD_TOKEN');
   return { url: url.replace(/\/+$/, ''), token, fetch: ctx.io.fetch ?? globalThis.fetch };
@@ -53,9 +82,10 @@ export async function call<T>(reg: Registry, method: string, path: string, body?
       headers: { Authorization: `Bearer ${reg.token}`, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
       ...(body !== undefined ? { body: typeof body === 'string' ? body : JSON.stringify(body) } : {}),
       signal: AbortSignal.timeout(30_000),
+      ...NO_REDIRECT,
     });
   } catch (e) {
-    throw new CliError(ExitCode.TargetUnreachable, `Registry ${reg.url} is not reachable (${(e as Error).name === 'TimeoutError' ? 'timeout' : ((e as { cause?: { code?: string } }).cause?.code ?? (e as Error).message)})`);
+    throw new CliError(ExitCode.TargetUnreachable, `Registry ${reg.url} is not reachable (${fetchFailure(e)})`);
   }
   const text = await res.text();
   let data: unknown;
@@ -100,8 +130,11 @@ export interface SyncSummary {
 }
 
 export async function reportSnapshot(reg: Registry, project: string, env: string, doc: EnvDocument, manifest: Manifest, sync?: SyncSummary): Promise<number> {
-  const { key } = await call<{ key: string }>(reg, 'GET', `${p(project)}/fingerprint-key`);
-  const fp = await createFingerprinter(Uint8Array.from(Buffer.from(key, 'hex')));
+  // one key per environment (SEC-06): a staging token never learns the key that fingerprints prod
+  const res = await call<{ key?: unknown; env?: unknown }>(reg, 'GET', `${p(project)}/fingerprint-key?env=${encodeURIComponent(env)}`);
+  if (typeof res.key !== 'string' || !/^[0-9a-f]{64}$/i.test(res.key)) throw new CliError(ExitCode.TargetUnreachable, 'Registry returned no valid fingerprint key');
+  if (res.env !== undefined && res.env !== env) throw new CliError(ExitCode.TargetUnreachable, `Registry returned the fingerprint key of another environment (${String(res.env)}, expected ${env})`);
+  const fp = await createFingerprinter(Uint8Array.from(Buffer.from(res.key, 'hex')));
   const values = new Map([...entriesOf(doc).keys()].map((k) => [k, getValue(doc, k)]));
   const keys = [...new Set([...Object.keys(manifest.vars), ...values.keys()])].filter((k) => /^[A-Za-z_][A-Za-z0-9_.]{0,199}$/.test(k)).sort();
   const items = await Promise.all(

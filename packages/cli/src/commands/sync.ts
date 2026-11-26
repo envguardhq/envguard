@@ -106,35 +106,41 @@ export async function run(args: string[], io: Io): Promise<number> {
   // A refused, locked or unreachable vault stops the sync (its own exit code) instead of asking for a production key by hand.
   const fromVault = new Set<string>();
   const vaultKeys = vaultSources(manifest, plan.ask.filter((a) => given[a.key] === undefined).map((a) => a.key));
-  if (vaultKeys.size) {
-    const reg = await vaultAccess(ctx);
-    if (reg) {
-      const got = await vaultValues(reg, ctx.config.values.get('project')?.value ?? manifest.project, env, [...new Set(vaultKeys.values())]);
-      for (const [key, path] of vaultKeys) {
-        const value = got[path];
-        if (value === null || value === undefined) continue;
-        const problem = validateValue(resolveSpec(manifest.vars[key] as VarSpec, env), value);
-        if (problem) throw new CliError(ExitCode.InvalidValues, `Vault value ${path} for ${key} is not valid: ${problem}`);
-        values[key] = value;
-        fromVault.add(key);
-      }
+  const reg = vaultKeys.size ? await vaultAccess(ctx) : undefined;
+  if (reg) {
+    const got = await vaultValues(reg, ctx.config.values.get('project')?.value ?? manifest.project, env, [...new Set(vaultKeys.values())]);
+    for (const [key, path] of vaultKeys) {
+      const value = got[path];
+      if (value === null || value === undefined) continue;
+      const problem = validateValue(resolveSpec(manifest.vars[key] as VarSpec, env), value);
+      if (problem) throw new CliError(ExitCode.InvalidValues, `Vault value ${path} for ${key} is not valid: ${problem}`);
+      values[key] = value;
+      fromVault.add(key);
     }
   }
   const missing: string[] = [];
+  let missingDefault = false; // --accept-defaults is only worth suggesting when it would fill something
   for (const a of plan.ask) {
     if (fromVault.has(a.key)) continue;
     if (given[a.key] !== undefined) values[a.key] = given[a.key] as string;
     else if (opts['accept-defaults'] && a.default !== undefined) values[a.key] = a.default;
     else if (prompter) values[a.key] = await ask(prompter, a.key, a.spec, a.default, a.message);
-    else missing.push(a.key);
+    else {
+      missing.push(a.key);
+      if (a.default !== undefined) missingDefault = true;
+    }
   }
   for (const u of plan.updateDefaults) {
     if (given[u.key] !== undefined) values[u.key] = given[u.key] as string;
     else if (opts['accept-defaults']) values[u.key] = u.to;
     else if (prompter && (await prompter.confirm(`${u.key}: the default changed to ${u.to} – update the value?`, true))) values[u.key] = u.to;
   }
-  const needsInput = () =>
-    io.stderr(`error: needs input: ${missing.join(', ')} (use --set KEY=VALUE, --answers file.json or --accept-defaults, or run in a terminal)\n`);
+  const needsInput = () => {
+    const how = missingDefault ? '--answers file.json or --accept-defaults' : '--answers file.json';
+    io.stderr(`error: needs input: ${missing.join(', ')} (use --set KEY=VALUE, ${how}, or run in a terminal)\n`);
+    // vaultKeys only holds keys that were not given; a reachable vault was asked for them and had nothing
+    if (reg) for (const k of missing) if (vaultKeys.has(k)) io.stderr(`  ${k}: vault has no value for ${vaultKeys.get(k)} in environment ${env}\n`);
+  };
   if (missing.length && !opts['dry-run']) {
     needsInput();
     return ExitCode.SyncRequired;

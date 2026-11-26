@@ -1,7 +1,8 @@
 /**
  * Environment snapshots (docs/ANALYSIS.md → Centrálny server; Bezpečnosť → Odtlačky).
- * The CLI fetches the project's fingerprint_key (env:report, audited), computes HMAC fingerprints locally and sends
- * only key + state + fingerprint. A request carrying a value is refused. A token bound to an env only reports/reads it.
+ * The CLI fetches its environment's fingerprint key (env:report, audited; SEC-06: derived from the project's
+ * fingerprint_key, which never leaves the server), computes HMAC fingerprints locally and sends only key + state +
+ * fingerprint. A request carrying a value is refused. A token bound to an env only reports/reads it.
  */
 import { and, desc, eq } from 'drizzle-orm';
 import type { Hono } from 'hono';
@@ -9,6 +10,8 @@ import { bodyLimit } from 'hono/body-limit';
 import { isVersion } from '@envguard/core';
 import { projects, snapshots } from '../db/schema.js';
 import { fail, type AppCtx, type Ctx, type Env } from '../http.js';
+import { seesFingerprints } from './vault.js';
+import { envFingerprintKey } from '../vault/vault.js';
 
 const ENV = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const KEY = /^[A-Za-z_][A-Za-z0-9_.]{0,199}$/;
@@ -69,18 +72,19 @@ function parseSync(raw: unknown): SyncSummary | null {
 export function snapshotRoutes(app: Hono<Env>, ctx: AppCtx) {
   const { db } = ctx;
 
-  const envOf = (c: Ctx, binding: string | null) => {
-    const env = c.req.param('env') ?? '';
+  const envOf = (c: Ctx, binding: string | null, env = c.req.param('env') ?? '') => {
     if (!ENV.test(env)) throw fail(400, 'Environment name: letters, digits, . _ -', { code: 'invalid_env' });
-    if (binding && binding !== env) throw fail(403, `Token is valid only for environment ${binding}`, { code: 'token_wrong_env' });
+    if (binding && binding !== env) throw fail(403, `Token is valid only for environment ${binding}`, { code: 'token_wrong_env', env: binding });
     return env;
   };
 
   app.get('/api/v1/projects/:p/fingerprint-key', async (c) => {
     const p = await ctx.project(c, 'env:report');
+    const env = envOf(c, p.principal.env, c.req.query('env') ?? '');
     const [row] = await db.select({ key: projects.fingerprintKey }).from(projects).where(and(eq(projects.organizationId, p.organizationId), eq(projects.id, p.id)));
-    await ctx.audit({ organizationId: p.organizationId, ...ctx.actor(c), action: 'fingerprint_key.read', projectId: p.id, env: p.principal.env });
-    return c.json({ key: row?.key });
+    if (!row) throw fail(404, 'Project not found', { code: 'project_not_found' });
+    await ctx.audit({ organizationId: p.organizationId, ...ctx.actor(c), action: 'fingerprint_key.read', projectId: p.id, env });
+    return c.json({ key: envFingerprintKey(row.key, env).toString('hex'), env });
   });
 
   app.post('/api/v1/projects/:p/envs/:env/snapshots', bodyLimit({ maxSize: 512 * 1024, onError: () => { throw fail(413, 'Snapshot larger than 512 KB', { code: 'snapshot_too_large' }); } }), async (c) => {
@@ -137,7 +141,9 @@ export function snapshotRoutes(app: Hono<Env>, ctx: AppCtx) {
     const p = await ctx.project(c, 'env:read');
     const row = await latest(p.organizationId, p.id, envOf(c, p.principal.env));
     if (!row) throw fail(404, 'No snapshot for this environment yet', { code: 'snapshot_not_found' });
-    return c.json(row);
+    // SEC-06: fingerprints only for vault:reveal (see seesFingerprints in vault.ts) – states are enough for everyone else
+    if (seesFingerprints(p)) return c.json(row);
+    return c.json({ ...row, items: (row.items as SnapshotItem[]).map(({ key, state }) => ({ key, state })) });
   });
 
   /**
@@ -152,18 +158,20 @@ export function snapshotRoutes(app: Hono<Env>, ctx: AppCtx) {
     const envs = Array.isArray(b?.envs) ? b.envs : [];
     const keys = Array.isArray(b?.keys) ? b.keys : [];
     if (!envs.length || envs.length > 2 || envs.some((e) => typeof e !== 'string' || !ENV.test(e))) throw fail(400, 'envs: one or two environment names');
-    if (!keys.length || keys.length > 500 || keys.some((k) => typeof k !== 'string' || !KEY.test(k))) throw fail(400, 'keys: variable names');
+    if (!keys.length || keys.length > 200 || keys.some((k) => typeof k !== 'string' || !KEY.test(k))) throw fail(400, 'keys: 1–200 variable names');
     if (p.principal.env && envs.some((e) => e !== p.principal.env)) throw fail(403, `Token is valid only for environment ${p.principal.env}`, { code: 'token_wrong_env' });
+    // SEC-10: at most 200 distinct names per request. Not limited to keys the server knows: `diff --reveal` also shows
+    // local-only variables and works before the first publish – the web marks the host of these rows as client-reported.
     const at = ctx.now();
     await ctx.prepareAudit(at);
     await db.transaction(async (tx) => {
       for (const env of envs as string[]) {
-        for (const key of keys as string[]) {
+        for (const key of new Set(keys as string[])) {
           await ctx.audit({ organizationId: p.organizationId, occurredAt: at, ...ctx.actor(c), action: 'env.reveal', projectId: p.id, env, key, host: typeof b?.host === 'string' ? b.host.slice(0, 200) : null }, tx);
         }
       }
     });
-    return c.json({ recorded: envs.length * keys.length }, 201);
+    return c.json({ recorded: envs.length * new Set(keys).size }, 201);
   });
 
   /** Environments with their latest snapshot summary (overview, inspector). */

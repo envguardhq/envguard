@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { loadSchema, validateValue, type VarSpec } from '../src/index.js';
+import { loadSchema, validateValue, validateValueCode, type VarSpec } from '../src/index.js';
 
 const ok = (spec: VarSpec, values: string[]) => values.forEach((v) => expect(validateValue(spec, v), v).toBeNull());
 const bad = (spec: VarSpec, values: string[], message: string) =>
@@ -55,6 +55,31 @@ describe('validateValue by kind', () => {
     for (const kind of ['url', 'email', 'number', 'port', 'boolean', 'select'] as const) {
       const msg = validateValue({ kind, options: ['a'], pattern: 'x' }, 'sentinel-value') ?? '';
       expect(msg).not.toContain('sentinel');
+    }
+  });
+});
+
+describe('validateValueCode', () => {
+  it('gives the code + params validateValue builds its English reason from', () => {
+    const cases: [VarSpec, string, ReturnType<typeof validateValueCode>, string][] = [
+      [{ kind: 'url' }, '', { code: 'empty' }, 'Must not be empty'],
+      [{ kind: 'select', options: ['a', 'b'] }, 'c', { code: 'option', params: { options: 'a, b' } }, 'Must be one of: a, b'],
+      [{ kind: 'url' }, 'nope', { code: 'url' }, 'Invalid URL'],
+      [{ kind: 'email' }, 'nope', { code: 'email' }, 'Invalid e-mail address'],
+      [{ kind: 'number' }, 'x', { code: 'number' }, 'Must be a number'],
+      [{ kind: 'number', min: 2 }, '1', { code: 'min', params: { min: 2 } }, 'Must be at least 2'],
+      [{ kind: 'number', max: 2 }, '3', { code: 'max', params: { max: 2 } }, 'Must be at most 2'],
+      [{ kind: 'port' }, '0', { code: 'port' }, 'Must be a port number (1-65535)'],
+      [{ kind: 'port', min: 1024 }, '80', { code: 'min', params: { min: 1024 } }, 'Must be at least 1024'],
+      [{ kind: 'boolean' }, 'maybe', { code: 'boolean' }, 'Must be true or false'],
+      [{ kind: 'secret', min: 4 }, 'abc', { code: 'min_length', params: { min: 4 } }, 'Must be at least 4 characters'],
+      [{ kind: 'string', max: 2 }, 'abc', { code: 'max_length', params: { max: 2 } }, 'Must be at most 2 characters'],
+      [{ kind: 'string', pattern: '^x' }, 'abc', { code: 'pattern' }, 'Does not match the required pattern'],
+      [{ kind: 'string' }, 'abc', null, ''],
+    ];
+    for (const [spec, value, code, text] of cases) {
+      expect(validateValueCode(spec, value), JSON.stringify(spec)).toEqual(code);
+      expect(validateValue(spec, value) ?? '', JSON.stringify(spec)).toBe(text);
     }
   });
 });

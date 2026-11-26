@@ -31,10 +31,33 @@ function raw(s: UiServer, path: string, headers: Record<string, string> = {}, me
 }
 
 describe('envguard ui server', () => {
-  it('listens on 127.0.0.1 with a random port and a 32-byte token in the URL hash', async () => {
+  it('listens on 127.0.0.1 with a random port; the URL carries a one-time code, never the API token (SEC-20)', async () => {
     const s = await start();
-    expect(s.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/#token=[A-Za-z0-9_-]{43}$/);
+    expect(s.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/#code=[A-Za-z0-9_-]{43}$/);
+    expect(s.url).not.toContain(s.token);
     expect(s.port).toBeGreaterThan(0);
+  });
+
+  it('the code is exchanged once for the token, expires, and needs JSON from the same origin (SEC-20)', async () => {
+    let now = 1_000_000;
+    server = await startUi({ staticDir: statics(), api: async () => ({ body: { ok: true } }), now: () => now });
+    const s = server;
+    const code = new URL(s.url).hash.slice('#code='.length);
+    const json = { 'content-type': 'application/json' };
+    const exchange = (c: string, h: Record<string, string> = json) => raw(s, '/api/session', h, 'POST', JSON.stringify({ code: c }));
+    expect((await exchange('wrong')).status).toBe(401);
+    expect((await exchange(code, { ...json, origin: 'http://evil.example' })).status).toBe(403);
+    expect((await raw(s, '/api/session', {}, 'POST', JSON.stringify({ code }))).status).toBe(415);
+    const ok = await exchange(code);
+    expect(ok.status).toBe(200);
+    expect(JSON.parse(ok.body)).toEqual({ token: s.token });
+    expect((await exchange(code)).status).toBe(401); // used up
+    // a fresh server: the code expires after 2 minutes unused
+    await s.close();
+    server = await startUi({ staticDir: statics(), api: async () => ({ body: { ok: true } }), now: () => now });
+    const late = new URL(server.url).hash.slice('#code='.length);
+    now += 121_000;
+    expect((await raw(server, '/api/session', json, 'POST', JSON.stringify({ code: late }))).status).toBe(401);
   });
 
   it('serves the app with a strict CSP and without CORS', async () => {

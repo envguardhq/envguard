@@ -14,8 +14,9 @@ describe('schema/envguard-schema-v1.json stays in sync with core', () => {
 
   it('uses the same variable-name rule as loadSchema', () => {
     const pattern = new RegExp(Object.keys(json.patternProperties)[0] as string);
-    for (const name of ['APP_KEY', '_X', 'a1', '1A', 'MY-VAR', 'A.B']) {
+    for (const name of ['APP_KEY', '_X', 'a1', '1A', 'MY-VAR', 'A.B', '__proto__', 'constructor', 'prototype', '__proto__x']) {
       expect(pattern.test(name), name).toBe(loadSchema(`${name}:\n  kind: string\n`).errors.length === 0);
+      expect(new RegExp(json.$defs.name.pattern).test(name), name).toBe(pattern.test(name));
     }
   });
 

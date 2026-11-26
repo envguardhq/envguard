@@ -42,6 +42,8 @@ describe('POST /api/sync/apply', () => {
     expect((await post('/api/sync/apply', { planId, answers: { ...answers, EVIL: 'x' }, confirm: 'prod' })).body.error).toBe('Unknown answer: EVIL');
     const invalid = await post('/api/sync/apply', { planId, answers: { ...answers, MAILER: ANSWER }, confirm: 'prod' });
     expect([invalid.status, invalid.body.error]).toEqual([400, 'Invalid value for MAILER: Must be one of: smtp, ses']);
+    expect(invalid.body).toMatchObject({ code: 'answer_invalid', key: 'MAILER', problem: { code: 'option', params: { options: 'smtp, ses' } } });
+    expect(JSON.stringify(invalid.body)).not.toContain(ANSWER);
     expect((await post('/api/sync/apply', { planId, answers, confirm: 'prod', updateDefaults: ['APP_KEY'] })).status).toBe(400);
     expect(readFileSync(prodFile(dir), 'utf8')).toBe(before);
 

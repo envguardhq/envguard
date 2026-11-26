@@ -1,6 +1,6 @@
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync, chmodSync, mkdirSync, utimesSync } from 'node:fs';
+import { existsSync, promises, readdirSync, readFileSync, statSync, writeFileSync, chmodSync, mkdirSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { FileDriver } from '../src/drivers/file.js';
 import { ABSENT_ETAG } from '../src/drivers/types.js';
 import { CliError } from '../src/io.js';
@@ -133,5 +133,57 @@ describe('file driver on real servers', () => {
     const results = await Promise.allSettled([a.lock(), b.lock()]);
     expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
     expect(readdirSync(dir).sort()).toEqual(['.env', '.env.lock.d']);
+  });
+
+  it('a run that saw the lock stale cannot take it after another run took it over (SEC-22)', async () => {
+    for (const owner of ['owner.0123456789abcdef0123456789abcdef', null]) {
+      const dir = tmpTree({ '.env': '' });
+      const lockDir = join(dir, '.env.lock.d');
+      mkdirSync(lockDir);
+      if (owner) writeFileSync(join(lockDir, owner), '');
+      utimesSync(lockDir, new Date('2020-01-01'), new Date('2020-01-01'));
+      const b = new FileDriver(join(dir, '.env'), { now: () => new Date(), lockTimeoutMs: 300 });
+      const c = new FileDriver(join(dir, '.env'), { now: () => new Date(), lockTimeoutMs: 300 });
+      let releaseB: (() => Promise<void>) | undefined;
+      // C reads the stale lock's age; before C acts on it, B takes the lock over
+      const realStat = promises.stat.bind(promises);
+      const spy = vi.spyOn(promises, 'stat').mockImplementation(async (...args: Parameters<typeof promises.stat>) => {
+        const st = await realStat(...args);
+        if (!releaseB && String(args[0]) === lockDir) {
+          spy.mockImplementation(realStat as typeof promises.stat);
+          releaseB = await b.lock();
+        }
+        return st;
+      });
+      try {
+        await expect(c.lock(), String(owner)).rejects.toSatisfy((e) => e instanceof CliError && e.code === 6 && /locked by another envguard run/.test(e.message));
+      } finally {
+        spy.mockRestore();
+      }
+      expect(releaseB).toBeDefined();
+      const owners = readdirSync(lockDir).filter((n) => n.startsWith('owner.'));
+      expect(owners).toHaveLength(1);
+      expect(owners[0]).not.toBe(owner);
+      await releaseB?.();
+      expect(existsSync(lockDir)).toBe(false);
+      expect(readdirSync(dir)).toEqual(['.env']);
+    }
+  });
+
+  it('a stale run never removes the lock of the run that took it over (SEC-22)', async () => {
+    const dir = tmpTree({ '.env': '' });
+    const lockDir = join(dir, '.env.lock.d');
+    const a = new FileDriver(join(dir, '.env'), { now: () => new Date(), lockTimeoutMs: 300 });
+    const b = new FileDriver(join(dir, '.env'), { now: () => new Date(), lockTimeoutMs: 300 });
+    const releaseA = await a.lock();
+    // A hangs past STALE_LOCK_MS; B takes the lock over
+    utimesSync(lockDir, new Date('2020-01-01'), new Date('2020-01-01'));
+    const releaseB = await b.lock();
+    expect(statSync(lockDir).mtimeMs).toBeGreaterThan(Date.now() - 60_000); // takeover refreshes the age
+    await releaseA();
+    expect(existsSync(lockDir)).toBe(true);
+    await expect(a.lock()).rejects.toSatisfy((e) => e instanceof CliError && e.code === 6);
+    await releaseB();
+    expect(existsSync(lockDir)).toBe(false);
   });
 });

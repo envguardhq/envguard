@@ -10,7 +10,7 @@ import { parse } from '../args.js';
 import { context } from '../context.js';
 import { ExitCode } from '../exit-codes.js';
 import { CliError, type Io } from '../io.js';
-import { call, registryKey } from '../registry.js';
+import { call, checkRegistryUrl, registryKey } from '../registry.js';
 
 
 export const help = 'Store a registry URL and a personal token in ~/.envguardrc';
@@ -44,6 +44,7 @@ export async function run(args: string[], io: Io): Promise<number> {
   const ctx = context(io, opts.registry ? { registry: opts.registry } : {});
   const url = (opts.registry ?? ctx.config.values.get('registry')?.value ?? '').replace(/\/+$/, '');
   if (!/^https?:\/\/[^/]+/.test(url)) throw new CliError(ExitCode.Usage, 'Pass --registry https://envguard.example.com (the URL of envguard-server)');
+  checkRegistryUrl(url); // before asking for the token
 
   let token: string;
   if (io.isTTY && io.prompter) {

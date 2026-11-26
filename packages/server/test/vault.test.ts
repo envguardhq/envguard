@@ -1,8 +1,10 @@
+import { createHmac } from 'node:crypto';
 import { existsSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { and, eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
-import { auditEvents, vaultConfig, vaultKeys, vaultValues } from '../src/db/schema.js';
+import { createFingerprinter } from '@envguard/core';
+import { auditEvents, projects, snapshots, vaultConfig, vaultKeys, vaultValues } from '../src/db/schema.js';
 import { decodeBundle } from '../src/vault/crypto.js';
 import { FileKeyProvider } from '../src/vault/keys.js';
 import { Vault } from '../src/vault/vault.js';
@@ -49,6 +51,7 @@ describe('vault gate: the root key backup comes first', () => {
     expect((await t.b.req('POST', '/api/v1/projects/shop/vault/enable')).status).toBe(409);
     const wrong = await t.b.req('POST', '/api/v1/vault/setup/confirm', { setupId: s.json.setupId, answers: { [s.json.ask[0]]: 'AAAAA', [s.json.ask[1]]: 'BBBBB' } });
     expect(wrong.status).toBe(400);
+    expect(wrong.json).toMatchObject({ code: 'setup_answer_mismatch', groups: s.json.ask }); // QA-08: the web's text needs the numbers
     expect(existsSync(t.keyFile)).toBe(false);
     const groups = (s.json.bundle as string).split('-').slice(1);
     const answers = Object.fromEntries((s.json.ask as number[]).map((i) => [String(i), groups[i - 1]?.toLowerCase()]));
@@ -94,7 +97,7 @@ describe('vault gate: the root key backup comes first', () => {
     await t.b.req('PUT', '/api/v1/projects/shop/vault/value', { env: 'prod', path: 'payments/gateway', value: SECRET });
     unlinkSync(t.keyFile);
     // "restart": a new app on the same database
-    const app2 = createApp({ db: t.db, sql: t.pg, now: () => t.clock.now, keyProvider: new FileKeyProvider(t.keyFile), sendBlobs: t.sendBlobs });
+    const app2 = createApp({ db: t.db, sql: t.pg, now: () => t.clock.now, keyProvider: new FileKeyProvider(t.keyFile), sendBlobs: t.sendBlobs, serverKey: t.serverKey });
     const b2 = browser({ ...t, app: app2 });
     later(t);
     await b2.login(t.a.email, t.a.password, code(t.a.secret, t.clock.now));
@@ -128,7 +131,9 @@ describe('vault gate: option B (Shamir, 3 of 5)', () => {
     expect(s.json).toMatchObject({ method: 'shamir', threshold: 3 });
     const shares = s.json.shares as string[];
     expect(shares).toHaveLength(5);
-    expect((await t.b.req('POST', '/api/v1/vault/setup/confirm', { setupId: s.json.setupId, shares: shares.slice(0, 2).join('\n') })).status).toBe(400);
+    const few = await t.b.req('POST', '/api/v1/vault/setup/confirm', { setupId: s.json.setupId, shares: shares.slice(0, 2).join('\n') });
+    expect(few.status).toBe(400);
+    expect(few.json).toMatchObject({ code: 'setup_shares_mismatch', threshold: 3 });
     expect(existsSync(t.keyFile)).toBe(false);
     expect((await t.b.req('POST', '/api/v1/vault/setup/confirm', { setupId: s.json.setupId, shares: [shares[4], shares[1], shares[3]].join('\n') })).status).toBe(200);
     expect((await t.b.req('GET', '/api/v1/vault')).json).toMatchObject({ state: 'ready', backupMethod: 'shamir' });
@@ -173,6 +178,7 @@ describe('vault values', () => {
     const versionsOf = (action: string) => rows.filter((e) => e.action === action).map((e) => [e.fromVersion, e.toVersion]);
     expect(versionsOf('vault.write').sort()).toEqual([[null, '1'], ['1', '2']]);
     expect(versionsOf('vault.rollback')).toEqual([['2', '1']]);
+    expect(versionsOf('vault.reveal')).toEqual([[null, '3']]); // UX-15: which version was shown
     expect(audit).toContain('vault.rollback');
     expect(audit).toContain('vault.reveal');
     // only the reveal answers carried the value
@@ -208,7 +214,7 @@ describe('vault values', () => {
     const put = (value: string, extra: Record<string, unknown> = {}, env = 'prod') => t.b.req('PUT', '/api/v1/projects/shop/vault/value', { env, path: 'payments/gateway', value, ...extra });
     const refused = await put(BAD);
     expect(refused.status).toBe(422);
-    expect(refused.json).toMatchObject({ code: 'vault_value_invalid', variables: ['STRIPE_KEY'], reasons: ['Does not match the required pattern'] });
+    expect(refused.json).toMatchObject({ code: 'vault_value_invalid', variables: ['STRIPE_KEY'], reasons: ['Does not match the required pattern'], problems: [{ code: 'pattern' }] });
     expect(await t.db.select().from(vaultValues)).toEqual([]);
     expect((await put(SECRET)).status).toBe(200); // v1, valid
     expect((await put('sk_test_ok', {}, 'staging')).status).toBe(200); // the env override applies
@@ -229,6 +235,7 @@ describe('vault values', () => {
     await t.setUp();
     await t.reauth();
     await t.b.req('POST', '/api/v1/projects/shop/vault/enable');
+    await t.b.req('PUT', '/api/v1/projects/shop/vault/value', { env: 'prod', path: 'payments/gateway', value: 'sk_live_older' });
     await t.b.req('PUT', '/api/v1/projects/shop/vault/value', { env: 'prod', path: 'payments/gateway', value: SECRET });
     const prod = await t.token({ organizationId: t.org, projectId: t.p.id, env: 'prod', scopes: ['vault:read'] });
     const unbound = await t.token({ organizationId: t.org, projectId: t.p.id, scopes: ['vault:read'] });
@@ -238,7 +245,9 @@ describe('vault values', () => {
     expect((await t.call('GET', '/api/v1/projects/shop/vault/values?env=staging&path=payments/gateway', prod.token)).status).toBe(403);
     expect((await t.call('GET', '/api/v1/projects/shop/vault/values?env=prod&path=payments/gateway', unbound.token)).status).toBe(403);
     expect((await t.b.req('GET', '/api/v1/projects/shop/vault/values?env=prod&path=payments/gateway')).status).toBe(403);
-    expect((await t.db.select().from(auditEvents)).filter((e) => e.action === 'vault.read')).toHaveLength(1);
+    const reads = (await t.db.select().from(auditEvents)).filter((e) => e.action === 'vault.read');
+    expect(reads.map((e) => [e.key, e.env, e.toVersion])).toEqual([['payments/gateway', 'prod', '2']]); // UX-15: the version read
+    expect(JSON.stringify(reads)).not.toContain(SECRET);
     // the API refuses to create a vault:read token without an environment
     await t.reauth();
     expect((await t.b.req('POST', '/api/v1/tokens', { type: 'deploy', project: 'shop', scopes: ['vault:read'] })).json.error).toMatch(/bound to one environment/);
@@ -289,5 +298,98 @@ describe('vault values', () => {
       expect(t.logs.join('\n')).not.toContain(f);
     }
     expect(tables).not.toContain(SECRET);
+  });
+});
+
+describe('security round 4', () => {
+  it('SEC-06: fingerprints of secrets only for vault:reveal – an Operator has the environment key, so it must not get them', async () => {
+    const t = await world();
+    await t.setUp();
+    await t.reauth();
+    await t.b.req('POST', '/api/v1/projects/shop/vault/enable');
+    await t.b.req('PUT', '/api/v1/projects/shop/vault/value', { env: 'prod', path: 'payments/gateway', value: SECRET, force: true });
+    const prod = await t.token({ organizationId: t.org, projectId: t.p.id, env: 'prod', scopes: ['env:report', 'env:read'] });
+    await t.call('POST', '/api/v1/projects/shop/envs/prod/snapshots', prod.token, JSON.stringify({ items: [{ key: 'STRIPE_KEY', state: 'set', fingerprint: 'a1b2c3d4' }, { key: 'EMPTY', state: 'empty' }] }));
+    const op = await admin(t, t.org, { role: 'operator', email: 'op@example.com' });
+    const ob = browser(t);
+    await ob.login(op.email, op.password, code(op.secret, t.clock.now));
+    const list = (b: typeof ob) => b.req('GET', '/api/v1/projects/shop/vault');
+    const versions = (b: typeof ob) => b.req('GET', '/api/v1/projects/shop/vault/versions?env=prod&path=payments/gateway');
+    const snap = (b: typeof ob) => b.req('GET', '/api/v1/projects/shop/envs/prod/snapshots/latest');
+    // the Operator: state and deployed status, never a fingerprint
+    expect((await list(ob)).json.items).toEqual([expect.objectContaining({ env: 'prod', path: 'payments/gateway', fingerprint: null })]);
+    expect((await versions(ob)).json.versions.map((v: { fingerprint: unknown }) => v.fingerprint)).toEqual([null]);
+    expect((await snap(ob)).json.items).toEqual([{ key: 'STRIPE_KEY', state: 'set' }, { key: 'EMPTY', state: 'empty' }]);
+    expect((await t.call('GET', '/api/v1/projects/shop/envs/prod/snapshots/latest', prod.token)).json.items[0]).toEqual({ key: 'STRIPE_KEY', state: 'set' });
+    // the admin (vault:reveal – may see the value itself anyway)
+    expect((await list(t.b)).json.items[0].fingerprint).toMatch(/^[0-9a-f]{8}$/);
+    expect((await versions(t.b)).json.versions[0].fingerprint).toMatch(/^[0-9a-f]{8}$/);
+    expect((await snap(t.b)).json.items[0]).toEqual({ key: 'STRIPE_KEY', state: 'set', fingerprint: 'a1b2c3d4' });
+  });
+
+  it('SEC-06: vault fingerprints use the key of the value\'s environment; legacy rows are recomputed and never compared across schemes', async () => {
+    const t = await world();
+    await t.setUp();
+    await t.reauth();
+    await t.b.req('POST', '/api/v1/projects/shop/vault/enable');
+    const pub = await t.token({ organizationId: t.org, projectId: t.p.id, scopes: ['manifest:publish'] });
+    const vars = { STRIPE_KEY: { kind: 'secret', source: 'vault:payments/gateway' } };
+    expect((await t.call('POST', '/api/v1/projects/shop/manifests', pub.token, await manifestJson('1.0.0', 'shop', { vars }))).status).toBe(201);
+    const w = await t.b.req('PUT', '/api/v1/projects/shop/vault/value', { env: 'prod', path: 'payments/gateway', value: SECRET });
+    const [proj] = await t.db.select().from(projects);
+    const fpWith = async (key: Buffer) => (await createFingerprinter(Uint8Array.from(key)))(SECRET);
+    const projectKey = Buffer.from(proj!.fingerprintKey, 'hex');
+    const envKey = createHmac('sha256', projectKey).update('envguard:v1:fingerprint:prod').digest();
+    const envFp = await fpWith(envKey);
+    const legacyFp = await fpWith(projectKey);
+    expect(w.json.fingerprint).toBe(envFp);
+    expect(envFp).not.toBe(legacyFp);
+    const prod = await t.token({ organizationId: t.org, projectId: t.p.id, env: 'prod', scopes: ['env:report'] });
+    const report = (fingerprint: string) => t.call('POST', '/api/v1/projects/shop/envs/prod/snapshots', prod.token, JSON.stringify({ items: [{ key: 'STRIPE_KEY', state: 'set', fingerprint }] }));
+    const deployed = async () => (await t.b.req('GET', '/api/v1/projects/shop/vault')).json.items.map((i: { env: string; deployed: string }) => [i.env, i.deployed]);
+    later(t);
+    await report(envFp);
+    expect(await deployed()).toEqual([['prod', 'current']]);
+    later(t);
+    await report('00000000');
+    expect(await deployed()).toEqual([['prod', 'stale']]);
+    // an install from before SEC-06: value and snapshot fingerprinted with the project key (scheme 1)
+    await t.db.update(vaultValues).set({ fingerprint: legacyFp, fingerprintScheme: 1 });
+    await t.db.update(snapshots).set({ items: [{ key: 'STRIPE_KEY', state: 'set', fingerprint: legacyFp }], fingerprintScheme: 1 });
+    // the unlocked vault recomputes the value's fingerprint; the old snapshot is not comparable with it (not a false "stale")
+    expect(await deployed()).toEqual([['prod', 'unknown']]);
+    expect((await t.db.select().from(vaultValues)).map((r) => [r.fingerprint, r.fingerprintScheme])).toEqual([[envFp, 2]]);
+    later(t);
+    await report(envFp); // the next sync reports with the environment key
+    expect(await deployed()).toEqual([['prod', 'current']]);
+  });
+
+  it('SEC-09: version in reveal and rollback must be a positive integer → 400, never 500', async () => {
+    const t = await world();
+    await t.setUp();
+    await t.reauth();
+    await t.b.req('POST', '/api/v1/projects/shop/vault/enable');
+    await t.b.req('PUT', '/api/v1/projects/shop/vault/value', { env: 'prod', path: 'x', value: SECRET });
+    for (const version of ['abc', '1', 0, -1, 1.5, 2 ** 31, null, true, [1]]) {
+      for (const route of ['reveal', 'rollback']) {
+        const r = await t.b.req('POST', `/api/v1/projects/shop/vault/${route}`, { env: 'prod', path: 'x', version });
+        expect([route, version, r.status, r.json.code]).toEqual([route, version, 400, 'invalid_version']);
+      }
+    }
+    expect(t.logs.join('\n')).not.toMatch(/invalid input syntax/);
+    expect((await t.b.req('POST', '/api/v1/projects/shop/vault/reveal', { env: 'prod', path: 'x', version: 1 })).json.version).toBe(1);
+    expect((await t.b.req('POST', '/api/v1/projects/shop/vault/rollback', { env: 'prod', path: 'x', version: 9 })).status).toBe(404);
+  });
+
+  it('SEC-13: the vault status needs vault:read or system:manage', async () => {
+    const t = await world();
+    await t.setUp();
+    for (const [role, status] of [['viewer', 403], ['operator', 200]] as const) {
+      const u = await admin(t, t.org, { role, email: `${role}@example.com` });
+      const b = browser(t);
+      await b.login(u.email, u.password, code(u.secret, t.clock.now));
+      const r = await b.req('GET', '/api/v1/vault');
+      expect([role, r.status, r.json.code ?? r.json.state]).toEqual([role, status, status === 403 ? 'forbidden_permission' : 'ready']);
+    }
   });
 });

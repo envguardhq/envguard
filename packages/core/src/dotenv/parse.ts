@@ -48,7 +48,7 @@ function stripEol(raw: string): string {
 
 type ParsedValue = { value: string; quote: Quote; inlineComment?: string };
 
-const ESCAPES: Record<string, string> = { n: '\n', r: '\r', t: '\t', '"': '"', '\\': '\\' };
+const ESCAPES: Record<string, string> = { n: '\n', r: '\r', t: '\t', '"': '"', '\\': '\\', $: '$', '`': '`' };
 
 /** Finds the closing double quote, honouring backslash escapes. Returns its index or -1. */
 function findClosingDouble(text: string, from: number): number {

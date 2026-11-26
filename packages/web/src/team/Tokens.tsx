@@ -1,7 +1,9 @@
 /** Tokens for deploy and CLI (docs/design/static/sk/Tokens.html). A new token is shown once; creating one needs 2FA. */
 import { useEffect, useState } from 'react';
 import { Badge, Message, PageHeader, Loader } from '../ui.js';
+import { Select } from '../Select.js';
 import { ago, api } from './api.js';
+import { useProject } from './useProject.js';
 import type { Screen } from './TeamApp.js';
 import { EnvField, ErrorText, Field, OneTime, Panel, Table, btn, input, td } from './ui.js';
 
@@ -17,6 +19,10 @@ interface TokenRow {
   revokedAt: string | null;
   createdBy: string | null;
 }
+interface Project {
+  slug: string;
+  latestVersion: string | null;
+}
 const SCOPE_HINT: Record<string, string> = {
   'manifest:read': 'scopeManifestRead',
   'env:report': 'scopeEnvReport',
@@ -29,14 +35,14 @@ const SCOPE_HINT: Record<string, string> = {
 export function Tokens({ s }: { s: Screen }) {
   const { t, lang, me } = s;
   const [rows, setRows] = useState<TokenRow[] | null>(null);
-  const [projects, setProjects] = useState<string[]>([]);
+  const [projects, setProjects] = useState<Project[] | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [reload, setReload] = useState(0);
   const [created, setCreated] = useState<string | null>(null);
 
   useEffect(() => {
     api.get<{ tokens: TokenRow[] }>('/api/v1/tokens').then((r) => setRows(r.tokens), (e: Error) => setError(e));
-    api.get<{ projects: { slug: string }[] }>('/api/v1/projects').then((r) => setProjects(r.projects.map((p) => p.slug)), () => {});
+    api.get<{ projects: Project[] }>('/api/v1/projects').then((r) => setProjects(r.projects), () => setProjects([]));
   }, [reload]);
 
   const revoke = (id: string) => {
@@ -57,7 +63,10 @@ export function Tokens({ s }: { s: Screen }) {
             <div className="font-mono font-semibold">{r.name}</div>
             <div className="text-xs text-ink-2">{r.createdBy ?? t('actor_system')}</div>
           </td>
-          <td className={`${td} [overflow-wrap:anywhere]`}>{r.project ? `${r.project}${r.env ? ` / ${r.env}` : ''}` : t('allProjects')}</td>
+          <td className={`${td} [overflow-wrap:anywhere]`}>
+            {`${r.project ?? t('allProjects')}${r.env ? ` / ${r.env}` : ''}`}
+            {!r.project && r.scopes.includes('vault:read') && <div className="text-xs text-removed mt-1" data-testid="token-vault-all-projects">{t('tokenVaultAllProjects')}</div>}
+          </td>
           <td className={td}>
             <div className="flex flex-col items-start gap-1">
               {r.scopes.map((x) => <code key={x} className="font-mono text-xs bg-neutral-bg rounded-md px-1.5 py-0.5 whitespace-nowrap">{x}</code>)}
@@ -83,7 +92,7 @@ export function Tokens({ s }: { s: Screen }) {
           <Panel title={t('personalTokens')} subtitle={t('personalTokensText')}>{rows ? table(rows.filter((r) => r.type === 'pat')) : null}</Panel>
         </div>
         <div className="flex flex-col gap-4">
-          <NewToken s={s} projects={projects} rows={rows ?? []} onCreated={(token) => { setCreated(token); setReload((x) => x + 1); }} allowed={me.permissions} />
+          <NewToken s={s} projects={projects} reload={reload} onCreated={(token) => { setCreated(token); setReload((x) => x + 1); }} allowed={me.permissions} />
           {created && <OneTime title={t('tokenCreated')} value={created} note={t('tokenOnce')} copyLabel={t('copyValue')} copiedLabel={t('copied')} />}
         </div>
       </div>
@@ -91,26 +100,27 @@ export function Tokens({ s }: { s: Screen }) {
   );
 }
 
-function NewToken({ s, projects, rows, onCreated, allowed }: { s: Screen; projects: string[]; rows: TokenRow[]; onCreated: (token: string) => void; allowed: string[] }) {
+function NewToken({ s, projects, reload, onCreated, allowed }: { s: Screen; projects: Project[] | null; reload: number; onCreated: (token: string) => void; allowed: string[] }) {
   const { t } = s;
   const [type, setType] = useState<'deploy' | 'pat'>('deploy');
   const [name, setName] = useState('');
-  const [project, setProject] = useState('');
+  // UX-16: the same remembered project as Diff, Vault and Inspector
+  const [project, setProject] = useProject(projects, (p) => p.latestVersion !== null);
   const [env, setEnv] = useState('prod');
   const [scopes, setScopes] = useState<string[]>(['manifest:read', 'env:report']);
   const [days, setDays] = useState(90);
   const [error, setError] = useState<Error | null>(null);
   const [busy, setBusy] = useState(false);
-  const proj = project || projects[0] || '';
+  const proj = project ?? '';
   const options = Object.keys(SCOPE_HINT).filter((x) => allowed.includes(x));
   // the server's default name for the same body (manage.ts, POST /api/v1/tokens)
   const defaultName = [type, env, proj].filter(Boolean).join('-');
-  const [snapshotEnvs, setSnapshotEnvs] = useState<string[]>([]);
+  // UX-11: the same known environments as the Vault form (snapshots ∪ vault ∪ tokens); a new token adds its own
+  const [knownEnvs, setKnownEnvs] = useState<string[]>([]);
   useEffect(() => {
     if (!proj) return;
-    api.get<{ envs: { env: string }[] }>(`/api/v1/projects/${encodeURIComponent(proj)}/envs`).then((r) => setSnapshotEnvs(r.envs.map((e) => e.env)), () => setSnapshotEnvs([]));
-  }, [proj]);
-  const knownEnvs = [...new Set([...snapshotEnvs, ...rows.filter((r) => r.project === proj && r.env).map((r) => r.env as string)])].sort();
+    api.get<{ envs: string[] }>(`/api/v1/projects/${encodeURIComponent(proj)}/environments`).then((r) => setKnownEnvs(r.envs), () => setKnownEnvs([]));
+  }, [proj, reload]);
   return (
     <Panel title={t('newToken')}>
       <form
@@ -136,11 +146,9 @@ function NewToken({ s, projects, rows, onCreated, allowed }: { s: Screen; projec
         </Field>
         <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-3">
           <Field label={t('project')}>
-            <select className={`${input} font-mono pr-8`} value={proj} onChange={(e) => setProject(e.target.value)}>
-              {projects.map((p) => <option key={p}>{p}</option>)}
-            </select>
+            <Select label={t('project')} className={input} mono value={proj} onChange={setProject} options={(projects ?? []).map((p) => p.slug)} />
           </Field>
-          <EnvField label={t('environment')} newHint={t('environmentNew')} value={env} onChange={setEnv} known={knownEnvs} />
+          <EnvField label={t('environment')} newHint={t('environmentNew')} value={env} onChange={setEnv} known={knownEnvs} none={t('environmentNone')} />
         </div>
         <fieldset className="border-0 p-0 m-0 flex flex-col gap-2">
           <legend className="text-sm font-semibold mb-2">{t('colScopes')}</legend>

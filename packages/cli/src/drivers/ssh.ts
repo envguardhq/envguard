@@ -1,9 +1,11 @@
 /**
  * ssh driver (decision 6): uses the system `ssh` (keys, agent, ProxyJump, known_hosts from ~/.ssh/config)
- * and on the server only `sh` builtins plus cat, cp -p, mv, rm, mkdir, rmdir (and flock when present).
+ * and on the server only `sh` builtins plus cat, cp -p, mv, rm, mkdir, rmdir (and flock, sync when present).
  * Nothing is installed remotely. Each operation is one script sent on stdin – values never appear in argv.
  * A write is a single remote run: lock → byte-exact check → backup → temp file → mv → prune, so a dropped
  * connection leaves the old .env intact. The lock is the directory `<file>.lock.d`, shared with the file driver.
+ * Temp and backup files are created exclusively (noclobber, never through a symlink); the temp name has a random
+ * suffix from the client, so another user who can write to the directory cannot plant a link there in advance.
  */
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
@@ -43,6 +45,8 @@ const R = { missing: 10, busy: 20, symlink: 21, changed: 22, io: 23, noBackup: 2
 /** Single-quoted shell literal. */
 export const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const sha256 = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+/** Unpredictable temp name suffix (not `$$`: a PID can be guessed and a link planted in advance). */
+const tmpSuffix = () => randomBytes(12).toString('hex');
 const BACKUP_NAME = /\.bak\.\d{8}T\d{6}Z(-\d+)?$/;
 const STAMP = '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z';
 
@@ -64,7 +68,7 @@ export class SshDriver implements EnvStoreDriver {
   private held = false;
 
   constructor(private readonly opts: SshDriverOptions) {
-    if (!/^[^\s-][^\s]*$/.test(opts.host)) throw new CliError(ExitCode.Usage, `Invalid ssh host: ${JSON.stringify(opts.host)}`);
+    if (!/^[A-Za-z0-9_.@:%[\]][A-Za-z0-9_.@:%[\]-]*$/.test(opts.host)) throw new CliError(ExitCode.Usage, `Invalid ssh host: ${JSON.stringify(opts.host)}`);
     if (!opts.path.startsWith('/')) throw new CliError(ExitCode.Usage, `ssh profile path must be absolute: ${opts.path}`);
     if (opts.sudo !== undefined && !/^[A-Za-z_][A-Za-z0-9_-]*$/.test(opts.sudo)) throw new CliError(ExitCode.Usage, `Invalid sudo user: ${JSON.stringify(opts.sudo)}`);
     this.runner = opts.runner ?? systemSsh;
@@ -95,6 +99,17 @@ take_lock() {
   [ -d "$lock" ] && exit ${R.busy}
   exit ${R.io}
 }
+# a new empty file, never an existing one or a symlink (noclobber alone opens a link to a FIFO or device)
+new_file() {
+  { [ -e "$1" ] || [ -L "$1" ]; } && return 1
+  (set -C; : > "$1") 2>/dev/null || return 1
+  [ -f "$1" ] && [ ! -L "$1" ]
+}
+# fsync before rename where the server has sync (GNU/busybox sync one file, BSD sync all); harmless without
+flush() {
+  command -v sync >/dev/null 2>&1 || return 0
+  sync "$1" 2>/dev/null || sync
+}
 main() {
 ${body}
 }
@@ -119,7 +134,7 @@ main
       case R.busy:
         throw new CliError(
           ExitCode.TargetUnreachable,
-          `${where} is locked by another envguard run; if none is running, remove the stale lock on the server: rmdir ${this.opts.path}.lock.d`,
+          `${where} is locked by another envguard run; if none is running, remove the stale lock on the server: rm -r ${this.opts.path}.lock.d`,
         );
       case R.symlink:
         throw new CliError(ExitCode.TargetUnreachable, `${where} is a symlink; the ssh driver cannot replace it safely – set path to the real file`);
@@ -166,7 +181,7 @@ cat "$f" || exit ${R.io}`,
   /** The body of one atomic write. `old` is the text that was read (compared byte for byte under the lock). */
   writeBody(text: string, old: string | undefined, backup: boolean, marker = this.marker()): string {
     const ts = backupStamp(this.opts.now());
-    return `t="$f.envguard-tmp.$$"
+    return `t="$f.envguard-tmp.${tmpSuffix()}"
 ${this.lockLines()}
 [ -L "$f" ] && exit ${R.symlink}
 if command -v flock >/dev/null 2>&1; then exec 9>>"$f.lock" || exit ${R.io}; flock -n 9 || exit ${R.busy}; fi
@@ -182,24 +197,25 @@ b=''
 if [ ${backup ? 1 : 0} = 1 ] && [ -e "$f" ]; then
   b="$f.bak.${ts}"; n=0
   for x in "$b"-*; do
-    [ -e "$x" ] || continue
+    [ -e "$x" ] || [ -L "$x" ] || continue
     k="\${x##*-}"
     case "$k" in ''|*[!0-9]*) continue;; esac
     [ "$k" -gt "$n" ] && n=$k
   done
-  if [ -e "$b" ] || [ "$n" -gt 0 ]; then b="$b-$((n + 1))"; fi
-  cp -p "$f" "$b" || exit ${R.io}
+  if [ -e "$b" ] || [ -L "$b" ] || [ "$n" -gt 0 ]; then b="$b-$((n + 1))"; fi
+  new_file "$b" || exit ${R.io}
+  cp -p "$f" "$b" || { rm -f "$b"; exit ${R.io}; }
 fi
+new_file "$t" || exit ${R.io}
 if [ -e "$f" ]; then
   cp -p "$f" "$t" || exit ${R.io}
   # cp -p keeps owner and group only when allowed; never hand the app a file it cannot read
   if [ -O "$t" ] && [ ! -O "$f" ]; then exit ${R.owner}; fi
   if [ -G "$t" ] && [ ! -G "$f" ]; then exit ${R.owner}; fi
-else
-  : > "$t" || exit ${R.io}
 fi
 new=${q(text)}
 printf '%s' "$new" > "$t" || exit ${R.io}
+flush "$t"
 mv -f "$t" "$f" || exit ${R.io}
 # ponytail: glob order is by name, so 10+ backups within one second prune slightly out of order
 set --
@@ -250,12 +266,14 @@ done`);
 
   async restore(backupPath: string): Promise<void> {
     if (!(await this.listBackups()).includes(backupPath)) throw new CliError(ExitCode.Usage, `Not a backup of ${this.describe()}: ${backupPath}`);
-    await this.exec(`t="$f.envguard-tmp.$$"
+    await this.exec(`t="$f.envguard-tmp.${tmpSuffix()}"
 ${this.lockLines()}
 [ -L "$f" ] && exit ${R.symlink}
 b=${q(backupPath)}
 [ -f "$b" ] || exit ${R.noBackup}
+new_file "$t" || exit ${R.io}
 cp -p "$b" "$t" || exit ${R.io}
+flush "$t"
 mv -f "$t" "$f" || exit ${R.io}`);
   }
 }

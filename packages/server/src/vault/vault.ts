@@ -3,7 +3,7 @@
  * States: disabled (no setup yet) · locked (configured, but the root key is missing or does not match the check value)
  * · ready. A root key is used only after its backup was confirmed; until then it lives only in this process.
  */
-import { randomBytes, randomInt } from 'node:crypto';
+import { createHmac, randomBytes, randomInt } from 'node:crypto';
 import { and, desc, eq, max } from 'drizzle-orm';
 import { createFingerprinter } from '@envguard/core';
 import type { Db } from '../db/client.js';
@@ -11,12 +11,23 @@ import { projects, vaultConfig, vaultKeys, vaultValues } from '../db/schema.js';
 import { aad, bundleGroups, encodeBundle, keyCheck, keyFromRecoveryText, newKey, open, ready, seal, splitKey, THRESHOLD, wipe } from './crypto.js';
 import type { KeyProvider } from './keys.js';
 
+/**
+ * SEC-06: one fingerprint key per environment, derived from the project's fingerprint_key (hex-decoded, 32 bytes):
+ * HMAC-SHA256(project key, "envguard:v1:fingerprint:" + env). The CLI gets only its environment's key, so a staging
+ * token cannot fingerprint (or dictionary-test) prod values. Returned as bytes; the API sends it as hex.
+ */
+export function envFingerprintKey(projectKeyHex: string, env: string): Buffer {
+  return createHmac('sha256', Buffer.from(projectKeyHex, 'hex')).update(`envguard:v1:fingerprint:${env}`).digest();
+}
+
 export class VaultError extends Error {
   constructor(
     readonly status: 400 | 404 | 409 | 410 | 423,
     message: string,
     /** Machine-readable, for the web (see http.ts STATUS_CODES for the fallback). */
     readonly code?: string,
+    /** Extra JSON fields for the web's `code_<code>` text, e.g. { groups: [1, 6] }. Never a key or value. */
+    readonly extra: Record<string, unknown> = {},
   ) {
     super(message);
   }
@@ -125,7 +136,8 @@ export class Vault {
         wipe(p.key);
         throw new VaultError(410, 'Too many wrong attempts – start again (a new key will be generated)', 'setup_attempts_exceeded');
       }
-      throw new VaultError(400, p.method === 'shamir' ? `Enter ${THRESHOLD} of the shares exactly as shown` : `The groups ${p.ask.join(' and ')} do not match the recovery key`, 'setup_answer_mismatch');
+      if (p.method === 'shamir') throw new VaultError(400, `Enter ${THRESHOLD} of the shares exactly as shown`, 'setup_shares_mismatch', { threshold: THRESHOLD });
+      throw new VaultError(400, `The groups ${p.ask.join(' and ')} do not match the recovery key`, 'setup_answer_mismatch', { groups: p.ask });
     }
     if (await this.config(organizationId)) throw new VaultError(409, 'The vault is already set up', 'vault_already_set_up');
     const provider = this.provider;
@@ -213,9 +225,28 @@ export class Vault {
     return open(root, { ciphertext: row.wrappedKey, nonce: row.nonce }, aad.projectKey(organizationId, projectId, version));
   }
 
-  private async fingerprint(organizationId: string, projectId: string, value: string): Promise<string> {
+  private async fingerprint(organizationId: string, projectId: string, env: string, value: string): Promise<string> {
     const [p] = await this.db.select({ key: projects.fingerprintKey }).from(projects).where(and(eq(projects.organizationId, organizationId), eq(projects.id, projectId)));
-    return (await createFingerprinter(Uint8Array.from(Buffer.from(p?.key ?? '', 'hex'))))(value);
+    if (!p) throw new Error('Project not found');
+    return (await createFingerprinter(Uint8Array.from(envFingerprintKey(p.key, env))))(value);
+  }
+
+  /**
+   * Values written before SEC-06 carry a project-key fingerprint (scheme 1). When the vault is unlocked they are
+   * recomputed with their environment's key; while it is locked they stay and are compared only with scheme-1 snapshots.
+   */
+  async upgradeFingerprints(organizationId: string, projectId: string): Promise<void> {
+    if ((await this.state(organizationId)).state !== 'ready') return;
+    const old = await this.db
+      .select({ id: vaultValues.id, env: vaultValues.env, path: vaultValues.path, version: vaultValues.version })
+      .from(vaultValues)
+      .where(and(eq(vaultValues.organizationId, organizationId), eq(vaultValues.projectId, projectId), eq(vaultValues.fingerprintScheme, 1)));
+    for (const r of old) {
+      const plain = await this.read(organizationId, projectId, r.env, r.path, r.version);
+      if (!plain) continue;
+      const fingerprint = await this.fingerprint(organizationId, projectId, r.env, plain.value);
+      await this.db.update(vaultValues).set({ fingerprint, fingerprintScheme: 2 }).where(and(eq(vaultValues.organizationId, organizationId), eq(vaultValues.id, r.id)));
+    }
   }
 
   async write(organizationId: string, projectId: string, env: string, path: string, value: string, userId: string | null): Promise<{ version: number; fingerprint: string }> {
@@ -228,7 +259,7 @@ export class Vault {
       .from(vaultValues)
       .where(and(eq(vaultValues.organizationId, organizationId), eq(vaultValues.projectId, projectId), eq(vaultValues.env, env), eq(vaultValues.path, path)));
     const version = (cur?.v ?? 0) + 1;
-    const fingerprint = await this.fingerprint(organizationId, projectId, value);
+    const fingerprint = await this.fingerprint(organizationId, projectId, env, value);
     await this.db.insert(vaultValues).values({
       organizationId,
       projectId,
@@ -237,6 +268,7 @@ export class Vault {
       version,
       keyVersion,
       fingerprint,
+      fingerprintScheme: 2,
       createdByUserId: userId,
       ...seal(key, value, aad.value(organizationId, projectId, env, path, version)),
     });

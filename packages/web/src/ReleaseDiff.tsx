@@ -4,6 +4,7 @@ import { api } from './api.js';
 import type { Key } from './i18n.js';
 import { checklist, checklistName, newOptions, releaseView, syncCommand, v, versionChoices, type DiffTab, type DiffType } from './model.js';
 import type { DiffRow, Info, ReleaseDiffResponse } from './types.js';
+import { Select } from './Select.js';
 import { replaceQuery } from './team/useProject.js';
 import { Badge, card, Message, PageHeader, type Tone, Loader } from './ui.js';
 
@@ -103,8 +104,12 @@ function download(name: string, text: string) {
   URL.revokeObjectURL(a.href);
 }
 
-/** Local mode loads from envguard ui; team mode passes `load` (manifests from the server, diff computed with core). */
-export function ReleaseDiff({ info, t, profile, load, children }: { info: Info; t: T; profile: string; load?: (from: string, to: string) => Promise<ReleaseDiffResponse>; children?: ReactNode }) {
+/**
+ * Local mode loads from envguard ui; team mode passes `load` (manifests from the server, diff computed with core).
+ * `loading`: the versions of `info.project` are still on the way – the header (with the project select in `children`)
+ * stays mounted, so keyboard focus survives a project change (UX-14).
+ */
+export function ReleaseDiff({ info, t, profile, load, loading = false, children }: { info: Info; t: T; profile: string; load?: (from: string, to: string) => Promise<ReleaseDiffResponse>; loading?: boolean; children?: ReactNode }) {
   const versions = info.versions;
   // ?from=&to= in the URL survive a reload and can be shared; invalid values fall back to the defaults
   const [fromPick, setFrom] = useState(() => new URLSearchParams(location.search).get('from') ?? '');
@@ -113,33 +118,48 @@ export function ReleaseDiff({ info, t, profile, load, children }: { info: Info; 
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<DiffTab>('all');
   const [copied, setCopied] = useState(false);
+  // another project: start over (versions, data, tab) without remounting the header
+  const [shown, setShown] = useState(info.project);
+  if (shown !== info.project) {
+    setShown(info.project);
+    setFrom('');
+    setTo('');
+    setData(null);
+    setError(null);
+    setTab('all');
+  }
   const choices = versionChoices(versions, fromPick, toPick);
   const { from, to } = choices;
   const same = from === to;
 
-  useEffect(() => replaceQuery(versions.length ? { from, to } : { from: null, to: null }), [from, to, versions.length]);
+  useEffect(() => {
+    if (!loading) replaceQuery(versions.length ? { from, to } : { from: null, to: null }); // a ?from=&to= link survives the loading
+  }, [from, to, versions.length, loading]);
 
   useEffect(() => {
     if (!from || same) return;
+    let live = true; // a late answer for the previous project/versions must not land here
     setError(null);
     (load ? load(from, to) : api.get<ReleaseDiffResponse>(`/api/release-diff?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&profile=${encodeURIComponent(profile)}`)).then(
-      setData,
-      (e: Error) => setError(e.message),
+      (d) => live && setData(d),
+      (e: Error) => live && setError(e.message),
     );
+    return () => {
+      live = false;
+    };
   }, [from, to, same, profile, load]);
 
   const select = (label: Key, value: string, set: (x: string) => void, options: string[], strong: boolean) => (
     <label className="flex flex-col gap-1.5 text-xs font-semibold text-ink-2">
       {t(label)}
-      <select
+      <Select
+        label={t(label)}
         value={value}
-        onChange={(e) => set(e.target.value)}
-        className={`font-mono min-h-11 pl-3.5 pr-9 rounded-[10px] bg-white text-[15px] font-semibold text-ink ${strong ? 'border-2 border-accent' : 'border border-[#D0D5DD]'}`}
-      >
-        {options.map((o) => (
-          <option key={o} value={o}>{v(o)}</option>
-        ))}
-      </select>
+        onChange={set}
+        options={options.map((o) => ({ value: o, label: v(o) }))}
+        mono
+        className={`min-w-36 min-h-11 px-3.5 rounded-[10px] bg-white text-[15px] font-semibold text-ink ${strong ? 'border-2 border-accent' : 'border border-[#D0D5DD]'}`}
+      />
     </label>
   );
 
@@ -154,6 +174,7 @@ export function ReleaseDiff({ info, t, profile, load, children }: { info: Info; 
     </PageHeader>
   );
   // the header (with the project select in team mode) stays in every state
+  if (loading) return <>{header}<Loader messages={[t('loading'), t('loadingStill')]} cycle={false} /></>;
   if (!versions.length) return <>{header}<Message title={t('noManifestYet')} text={t(load ? 'noManifestTeam' : 'noManifest')} /></>;
   if (same) return <>{header}<Message title={t('sameVersionTitle')} text={t('sameVersionText', { version: v(to) })} /></>;
   if (error) return <>{header}<Message title={t('errorTitle')} text={error} /></>;

@@ -22,9 +22,25 @@ export function codeText(lang: Lang, data: Record<string, unknown>, fallback: st
   const key = `code_${String(data.code)}`;
   if (typeof data.code !== 'string' || !(key in DICTS.sk)) return fallback;
   const params: Record<string, string | number> = { error: fallback };
-  for (const [k, v] of Object.entries(data)) if (typeof v === 'string' || typeof v === 'number') params[k] = v;
+  for (const [k, v] of Object.entries(data)) {
+    if (typeof v === 'string' || typeof v === 'number') params[k] = v;
+    else if (Array.isArray(v) && v.every((x) => typeof x === 'string' || typeof x === 'number')) params[k] = v.join(', '); // groups: [1, 6]
+    else if (v && typeof v === 'object') {
+      const r = reasonText(lang, v); // problem: { code, params } from core's validateValueCode
+      if (r !== undefined) params[k] = r;
+    }
+  }
   const text = translate(lang, key as Key, params);
   return /\{\w+\}/.test(text) ? fallback : text;
+}
+
+/** Why a value is invalid (core's validateValueCode `{ code, params }`) as the `reason_<code>` text; undefined if unknown. */
+export function reasonText(lang: Lang, problem: unknown): string | undefined {
+  const p = problem as { code?: unknown; params?: Record<string, string | number> } | null;
+  const key = `reason_${String(p?.code)}`;
+  if (typeof p?.code !== 'string' || !(key in DICTS.sk)) return undefined;
+  const text = translate(lang, key as Key, p.params ?? {});
+  return /\{\w+\}/.test(text) ? undefined : text;
 }
 
 const STORAGE = 'envguard.lang';

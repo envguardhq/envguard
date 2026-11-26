@@ -29,6 +29,16 @@ export interface LoadResult {
 
 export const KINDS = ['secret', 'select', 'string', 'url', 'email', 'number', 'port', 'boolean'] as const;
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+/** Names that would collide with JavaScript object internals (vars[name] lookups, `__proto__` assignment). */
+const RESERVED_NAMES = new Set(['__proto__', 'constructor', 'prototype']);
+const NAME_HINT = 'Invalid variable name (use letters, digits and _; must not start with a digit)';
+
+/** The variable-name rule shared by the schema and the manifest. */
+export function varNameProblem(name: unknown): string | null {
+  if (typeof name !== 'string' || !NAME.test(name)) return NAME_HINT;
+  if (RESERVED_NAMES.has(name)) return `"${name}" is a reserved name; choose another variable name`;
+  return null;
+}
 const GENERATE = /^((hex|base64|base64url|alnum):[1-9][0-9]*|uuid)$/;
 export const KNOWN_FIELDS = new Set([
   'kind', 'required', 'default', 'options', 'pattern', 'min', 'max', 'generate',
@@ -82,7 +92,7 @@ function checkField(field: string, node: Node, path: string, source: string, err
 
 function checkEnv(node: Node, path: string, source: string, error: Report): VarSpec['env'] | undefined {
   if (!isMap(node)) return void error(node, path, 'Expected a map of environment names');
-  const out: NonNullable<VarSpec['env']> = {};
+  const out = Object.create(null) as NonNullable<VarSpec['env']>; // environment names are user text
   let ok = true;
   for (const pair of node.items as Pair<Node, Node>[]) {
     const env = String(isScalar(pair.key) ? pair.key.value : '');
@@ -104,7 +114,8 @@ function checkEnv(node: Node, path: string, source: string, error: Report): VarS
 }
 
 function checkVar(name: string, keyNode: Node, node: Node | null, source: string, error: Report, warn: Report): VarSpec | undefined {
-  if (!NAME.test(name)) return void error(keyNode, name, 'Invalid variable name (use letters, digits and _; must not start with a digit)');
+  const nameProblem = varNameProblem(name);
+  if (nameProblem) return void error(keyNode, name, nameProblem);
   if (!node || !isMap(node)) return void error(node ?? keyNode, name, 'Expected a map with at least "kind"');
 
   const fields = new Map<string, Pair<Node, Node>>();
@@ -204,8 +215,9 @@ function checkMigrations(node: Node | null, source: string, error: Report): Migr
       const value = pair.value.toJSON() as unknown;
       if (name === 'reason') {
         if (typeof value !== 'string') ok = error(pair.value, `${path}.reason`, 'Expected a string');
-      } else if (typeof value !== 'string' || !NAME.test(value)) {
-        ok = error(pair.value, `${path}.${name}`, 'Invalid variable name (use letters, digits and _; must not start with a digit)');
+      } else {
+        const problem = varNameProblem(value);
+        if (problem) ok = error(pair.value, `${path}.${name}`, problem);
       }
     }
     if (!fields.has('since')) ok = error(item, path, 'Missing "since"');
@@ -221,7 +233,7 @@ export function loadSchema(text: string): LoadResult {
   const doc = parseDocument(text, { lineCounter, version: '1.2', prettyErrors: false });
   const errors: SchemaProblem[] = [];
   const warnings: SchemaProblem[] = [];
-  const schema: Schema = { vars: {}, migrations: [] };
+  const schema: Schema = { vars: Object.create(null) as Schema['vars'], migrations: [] };
 
   const at = (node: Node | null | undefined, path: string, message: string): SchemaProblem => {
     const { line, col } = lineCounter.linePos(node?.range?.[0] ?? 0);

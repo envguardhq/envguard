@@ -1,7 +1,9 @@
 /**
  * Local web UI server (docs/ANALYSIS.md → Environment Inspector, lokálny režim):
  * node:http on 127.0.0.1 only, random port, a one-time token per run.
- * - The page URL carries the token in the hash (#token=…); the page sends it as `X-Envguard-Token`.
+ * - The page URL carries a one-time code in the hash (#code=…, 2 min, SEC-20) – never the token itself, so it is not in
+ *   the argv of `open`/`xdg-open` for long. The page exchanges it once (POST /api/session) for the token and sends that
+ *   as `X-Envguard-Token`.
  * - Every /api/* request needs the token (constant-time compare) and the exact Host header (DNS rebinding).
  * - No CORS headers, JSON bodies only (64 KB max), CSP default-src 'self' – the page loads nothing external.
  */
@@ -99,8 +101,13 @@ function serveStatic(res: ServerResponse, root: string, path: string): void {
   send(res, 200, readFileSync(target), TYPES[extname(target)] ?? 'application/octet-stream');
 }
 
-export async function startUi(opts: { staticDir: string; api: ApiHandler; port?: number; token?: string; log?: (line: string) => void }): Promise<UiServer> {
+const CODE_TTL_MS = 2 * 60_000;
+
+export async function startUi(opts: { staticDir: string; api: ApiHandler; port?: number; token?: string; log?: (line: string) => void; now?: () => number }): Promise<UiServer> {
   const token = opts.token ?? randomBytes(32).toString('base64url');
+  const now = opts.now ?? Date.now;
+  let code: string | null = randomBytes(32).toString('base64url');
+  const codeUntil = now() + CODE_TTL_MS;
   let host = '';
 
   const server = createServer(async (req, res) => {
@@ -110,6 +117,16 @@ export async function startUi(opts: { staticDir: string; api: ApiHandler; port?:
       if (!url.pathname.startsWith('/api/')) {
         if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Method not allowed', 'text/plain');
         return serveStatic(res, opts.staticDir, url.pathname);
+      }
+      if (url.pathname === '/api/session' && req.method === 'POST') {
+        // the one-time code from the URL → the token; same origin, JSON only (no simple cross-site form post)
+        if (req.headers.origin !== undefined && req.headers.origin !== `http://${host}`) return json(res, 403, { error: 'Cross-origin request refused' });
+        if (!String(req.headers['content-type'] ?? '').startsWith('application/json')) return json(res, 415, { error: 'Content-Type must be application/json' });
+        const b = (await readBody(req)) as { code?: unknown } | undefined;
+        const valid = code !== null && now() <= codeUntil && typeof b?.code === 'string' && tokenOk(b.code, code);
+        if (!valid) return json(res, 401, { error: 'This link was already used or has expired – restart envguard ui', code: 'ui_code_invalid' });
+        code = null; // single use
+        return json(res, 200, { token });
       }
       if (!tokenOk(req.headers['x-envguard-token'], token)) return json(res, 401, { error: 'Missing or wrong token – open the URL printed by envguard ui' });
       if (req.method === 'POST' && !String(req.headers['content-type'] ?? '').startsWith('application/json')) {
@@ -135,7 +152,7 @@ export async function startUi(opts: { staticDir: string; api: ApiHandler; port?:
   if (address !== '127.0.0.1') throw new Error(`UI server bound to ${address}, expected 127.0.0.1`);
   host = `127.0.0.1:${port}`;
   return {
-    url: `http://${host}/#token=${token}`,
+    url: `http://${host}/#code=${code}`,
     token,
     port,
     close: () =>

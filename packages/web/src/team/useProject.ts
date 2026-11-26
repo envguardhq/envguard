@@ -1,5 +1,5 @@
 /**
- * The selected project of the team pages (Release Diff, Inspector, Vault): remembered across pages and reloads
+ * The selected project of the team pages (Release Diff, Inspector, Vault, Tokens): remembered across pages and reloads
  * (localStorage) and shown in the URL (`?project=<slug>`, so a link opens the same project).
  */
 import { useEffect, useState } from 'react';

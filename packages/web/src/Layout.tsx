@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { Key, Lang } from './i18n.js';
 
 export type Page = 'diff' | 'inspector';
@@ -65,67 +65,110 @@ export function Layout(props: {
     { id: 'inspector', href: '/inspector', label: t('navInspector'), icon: ICONS.inspector },
   ];
   const active = props.active ?? page;
+  // below 840 px the menu collapses into a top bar with a toggle (UX-13); from 840 px it is always shown
+  const [open, setOpen] = useState(false);
+  const menuId = useId();
+  const menu = useRef<HTMLDivElement>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const close = () => {
+    if (menu.current?.contains(document.activeElement)) toggle.current?.focus(); // the link disappears; on desktop the toggle is hidden and focus stays
+    setOpen(false);
+  };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- any navigation (menu, account link in the footer, back button)
+  useEffect(close, [active]);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      toggle.current?.focus();
+      setOpen(false);
+    };
+    addEventListener('keydown', onKey);
+    return () => removeEventListener('keydown', onKey);
+  }, [open]);
   return (
-    <div className="flex flex-wrap min-h-screen bg-page">
-      {/* side by side (≥ 248 + 560 px, with room for a scrollbar) the menu stays in view; stacked on narrow screens it scrolls with the page */}
-      <aside className="flex-[1_1_248px] max-w-full bg-navy text-side px-4 py-6 box-border flex flex-col gap-6 min-[840px]:sticky min-[840px]:top-0 min-[840px]:h-screen min-[840px]:overflow-y-auto">
+    <div className="flex flex-wrap max-[839px]:content-start min-h-screen bg-page">
+      {/* side by side (≥ 840 px) the menu stays in view; on narrow screens it is a top bar and the menu opens below it */}
+      <aside className="flex-[1_1_248px] max-[839px]:basis-full max-w-full bg-navy text-side px-4 py-6 max-[839px]:py-3 box-border flex flex-col gap-6 min-[840px]:sticky min-[840px]:top-0 min-[840px]:h-screen min-[840px]:overflow-y-auto">
         <div className="flex items-center gap-2.5 px-2">
           <Logo />
           <span className="font-display text-xl font-bold text-white tracking-[-0.01em]">EnvGuard</span>
+          <button
+            ref={toggle}
+            type="button"
+            aria-expanded={open}
+            aria-controls={menuId}
+            aria-label={t('navMenu')}
+            onClick={() => setOpen((o) => !o)}
+            className="min-[840px]:hidden ml-auto inline-flex items-center justify-center w-11 h-11 rounded-lg border border-navy-line bg-navy-2 text-white cursor-pointer hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-2"
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+              {open ? <path d="M6 6l12 12M18 6 6 18" /> : <path d="M4 7h16M4 12h16M4 17h16" />}
+            </svg>
+          </button>
         </div>
-        {props.top ?? (
-          <div className="flex flex-col items-start gap-0.5 bg-navy-2 border border-navy-line rounded-[10px] px-3 py-2.5 text-white text-sm min-h-11 justify-center">
-            <span className="text-[11px] text-side-dim uppercase tracking-[0.06em]">{t('project')}</span>
-            <span className="font-mono font-semibold">{props.project ?? '—'}</span>
-          </div>
-        )}
-        <nav className="flex flex-col gap-1" aria-label={t('navLabel')}>
-          {nav.map((item) => (
-            <a
-              key={item.id}
-              href={item.href}
-              aria-current={active === item.id ? 'page' : undefined}
-              onClick={(e) => {
-                e.preventDefault();
-                if (props.onNavigate) props.onNavigate(item.href);
-                else go(item.id as Page);
-              }}
-              className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium no-underline hover:bg-navy-hover hover:text-white ${active === item.id ? 'bg-navy-active text-white' : 'text-side'}`}
-            >
-              {item.icon}
-              {item.label}
-            </a>
-          ))}
-        </nav>
-        <div className="mt-auto flex flex-col gap-3">
-          <div role="group" aria-label={t('langLabel')} className="flex items-center justify-between gap-2 px-2">
-            <span className="text-xs text-side-dim">{t('langLabel')}</span>
-            <div className="flex gap-0.5 bg-navy-2 border border-navy-line rounded-lg p-[3px]">
-              {(['sk', 'en'] as const).map((l) => (
-                <button
-                  key={l}
-                  type="button"
-                  aria-pressed={lang === l}
-                  onClick={() => setLang(l)}
-                  className={`border-0 rounded-md min-w-11 min-h-8 text-xs font-bold tracking-[0.04em] cursor-pointer ${lang === l ? 'bg-accent-2 text-white' : 'bg-transparent text-side'}`}
-                >
-                  {l.toUpperCase()}
-                </button>
-              ))}
-            </div>
-          </div>
-          {props.footer ?? (
-            <div className="flex items-center gap-2.5 px-2 py-3 border-t border-navy-active">
-              <span className="w-2 h-2 rounded-full bg-[#12B76A] mx-3" aria-hidden="true" />
-              <span className="flex flex-col">
-                <span className="text-white text-sm font-medium">{t('localMode')}</span>
-                <span className="text-xs text-side-dim">{t('localModeHint')}</span>
-              </span>
+        <div
+          ref={menu}
+          id={menuId}
+          className={`${open ? 'flex' : 'hidden'} min-[840px]:flex flex-1 flex-col gap-6 max-[839px]:pb-3`}
+          onClick={(e) => {
+            if ((e.target as Element).closest('a')) close(); // also the current page and the footer links
+          }}
+        >
+          {props.top ?? (
+            <div className="flex flex-col items-start gap-0.5 bg-navy-2 border border-navy-line rounded-[10px] px-3 py-2.5 text-white text-sm min-h-11 justify-center">
+              <span className="text-[11px] text-side-dim uppercase tracking-[0.06em]">{t('project')}</span>
+              <span className="font-mono font-semibold">{props.project ?? '—'}</span>
             </div>
           )}
+          <nav className="flex flex-col gap-1" aria-label={t('navLabel')}>
+            {nav.map((item) => (
+              <a
+                key={item.id}
+                href={item.href}
+                aria-current={active === item.id ? 'page' : undefined}
+                onClick={(e) => {
+                  e.preventDefault();
+                  if (props.onNavigate) props.onNavigate(item.href);
+                  else go(item.id as Page);
+                }}
+                className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium no-underline hover:bg-navy-hover hover:text-white ${active === item.id ? 'bg-navy-active text-white' : 'text-side'}`}
+              >
+                {item.icon}
+                {item.label}
+              </a>
+            ))}
+          </nav>
+          <div className="mt-auto flex flex-col gap-3">
+            <div role="group" aria-label={t('langLabel')} className="flex items-center justify-between gap-2 px-2">
+              <span className="text-xs text-side-dim">{t('langLabel')}</span>
+              <div className="flex gap-0.5 bg-navy-2 border border-navy-line rounded-lg p-[3px]">
+                {(['sk', 'en'] as const).map((l) => (
+                  <button
+                    key={l}
+                    type="button"
+                    aria-pressed={lang === l}
+                    onClick={() => setLang(l)}
+                    className={`border-0 rounded-md min-w-11 min-h-8 text-xs font-bold tracking-[0.04em] cursor-pointer ${lang === l ? 'bg-accent-2 text-white' : 'bg-transparent text-side'}`}
+                  >
+                    {l.toUpperCase()}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {props.footer ?? (
+              <div className="flex items-center gap-2.5 px-2 py-3 border-t border-navy-active">
+                <span className="w-2 h-2 rounded-full bg-[#12B76A] mx-3" aria-hidden="true" />
+                <span className="flex flex-col">
+                  <span className="text-white text-sm font-medium">{t('localMode')}</span>
+                  <span className="text-xs text-side-dim">{t('localModeHint')}</span>
+                </span>
+              </div>
+            )}
+          </div>
         </div>
       </aside>
-      <main className="flex-[999_1_560px] min-w-0 px-10 pt-8 pb-14 box-border">
+      <main className="flex-[999_1_560px] min-w-0 px-10 max-[839px]:px-5 pt-8 max-[839px]:pt-6 pb-14 box-border">
         <div className="max-w-[1080px] mx-auto flex flex-col gap-6">{props.children}</div>
       </main>
     </div>

@@ -9,6 +9,8 @@ import { CliError, type Io } from '../io.js';
 export const help = 'Create env.schema.yaml and .envguardrc from an existing .env';
 
 const SECRET_NAME = /(PASSWORD|PASSWD|_PASS$|SECRET|TOKEN|(^|_)KEY$|SALT|PRIVATE|CREDENTIAL)/i;
+/** A URL that carries a credential: user:password@ in the authority, or a credential-like query parameter (SEC-16). */
+const CREDENTIAL_URL = /^[a-z][a-z0-9+.:-]*:\/\/[^/?#@]*:[^/?#@]*@|[?&;](?:[a-z_]*(?:password|passwd|pwd|pass|secret|token|key|sig|signature|credential)[a-z_]*)=/i;
 const SCHEMA_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /** Best guess of a kind from the name and the current value (the value itself is not kept). */
@@ -18,7 +20,7 @@ export function guessKind(key: string, value: string): string {
   if (/^(true|false)$/i.test(value)) return 'boolean';
   if (/PORT$/i.test(key) && /^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= 65535) return 'port';
   if (/^-?\d+(\.\d+)?$/.test(value)) return 'number';
-  if (/^[a-z][a-z0-9+.-]*:\/\/\S+$/i.test(value)) return 'url';
+  if (/^[a-z][a-z0-9+.:-]*:\/\/\S+$/i.test(value)) return CREDENTIAL_URL.test(value) ? 'secret' : 'url';
   if (/^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/.test(value)) return 'email';
   if (value.length >= 24 && /^[A-Za-z0-9+/=_-]+$/.test(value) && /[A-Za-z]/.test(value) && /\d/.test(value)) return 'secret';
   return 'string';
@@ -47,6 +49,13 @@ export async function run(args: string[], io: Io): Promise<number> {
     const path = `./${basename(envPath)}`;
     writeFileSync(rcFile, `project = ${basename(io.cwd)}\nmanifest = ./env.manifest.json\n\n[profile.local]\ndriver = file\npath = ${path}\n`);
     io.stdout('Created .envguardrc with profile local.\n');
+  }
+  // SEC-24: .envguardrc.local may hold tokens – keep it out of git
+  const ignore = join(io.cwd, '.gitignore');
+  const current = existsSync(ignore) ? readFileSync(ignore, 'utf8') : '';
+  if (!current.split(/\r?\n/).some((l) => l.trim() === '.envguardrc.local' || l.trim() === '/.envguardrc.local')) {
+    writeFileSync(ignore, `${current}${current && !current.endsWith('\n') ? '\n' : ''}.envguardrc.local\n`);
+    io.stdout('Added .envguardrc.local to .gitignore.\n');
   }
   return ExitCode.Ok;
 }

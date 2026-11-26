@@ -41,7 +41,7 @@ export const projects = pgTable(
     id: id(),
     slug: text('slug').notNull(),
     name: text('name').notNull(),
-    /** Random HMAC key for snapshot fingerprints (hex). Never leaves the server. */
+    /** Random HMAC key (hex); never leaves the server – only per-environment keys derived from it do (SEC-06). */
     fingerprintKey: text('fingerprint_key').notNull(),
     /** The vault is switched on per project (docs/ANALYSIS.md → Vault: „zapínať vault per projekt“). */
     vaultEnabledAt: timestamp('vault_enabled_at', { withTimezone: true }),
@@ -128,8 +128,9 @@ export const auditEvents = pgTable(
   (t) => [
     primaryKey({ columns: [t.organizationId, t.occurredAt, t.id] }),
     index('audit_events_org_project_time').on(t.organizationId, t.projectId, t.occurredAt),
-    check('audit_events_actor_type', sql`${t.actorType} in ('user', 'token', 'system', 'anonymous')`),
-    check('audit_events_action', sql`${t.action} in (${list(AUDIT_ACTIONS)})`),
+    // Unqualified column names: PostgreSQL rejects "audit_events"."action" in a CHECK added to a table that already has partitions (QA-18).
+    check('audit_events_actor_type', sql`actor_type in ('user', 'token', 'system', 'anonymous')`),
+    check('audit_events_action', sql`action in (${list(AUDIT_ACTIONS)})`),
   ],
 );
 
@@ -145,8 +146,10 @@ export const users = pgTable(
     /** argon2id (PHC string). Never leaves the server. */
     passwordHash: text('password_hash').notNull(),
     mustChangePassword: boolean('must_change_password').notNull().default(false),
-    /** Base32 TOTP secret; set during enrollment, active once totp_enabled_at is set. Never leaves the server after enrollment. */
+    /** Legacy plaintext base32 TOTP secret: encrypted into totp_secret_sealed and cleared at server start (QA-19). Never written. */
     totpSecret: text('totp_secret'),
+    /** TOTP secret sealed with the server key (XChaCha20-Poly1305, AAD = user id); active once totp_enabled_at is set. */
+    totpSecretSealed: text('totp_secret_sealed'),
     totpEnabledAt: timestamp('totp_enabled_at', { withTimezone: true }),
     /** Last accepted TOTP time step – a code is never accepted twice. */
     totpLastStep: integer('totp_last_step'),
@@ -193,7 +196,7 @@ export const sessions = pgTable(
 
 /**
  * Last known state of an environment, reported by the CLI after sync/check (env:report).
- * Per key only a state and an HMAC fingerprint (project fingerprint_key, computed by the CLI) – never a value.
+ * Per key only a state and an HMAC fingerprint (the environment's fingerprint key, computed by the CLI) – never a value.
  */
 export const snapshots = pgTable(
   'snapshots',
@@ -206,6 +209,8 @@ export const snapshots = pgTable(
     /** [{ key, state: set|empty|missing, fingerprint? }] */
     items: jsonb('items').notNull(),
     host: text('host'),
+    /** Which key fingerprinted the items: 1 = project fingerprint_key (before SEC-06), 2 = the environment's key. */
+    fingerprintScheme: integer('fingerprint_scheme').notNull().default(2),
     reportedByTokenId: uuid('reported_by_token_id'),
     reportedByUserId: uuid('reported_by_user_id'),
     createdAt: createdAt(),
@@ -215,6 +220,7 @@ export const snapshots = pgTable(
     foreignKey({ columns: [t.organizationId, t.projectId], foreignColumns: [projects.organizationId, projects.id] }),
     index('snapshots_org_project_env_time').on(t.organizationId, t.projectId, t.env, t.createdAt),
     check('snapshots_env', sql`${t.env} ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'`),
+    check('snapshots_fingerprint_scheme', sql`${t.fingerprintScheme} in (1, 2)`),
   ],
 );
 
@@ -277,8 +283,10 @@ export const vaultValues = pgTable(
     ciphertext: text('ciphertext').notNull(),
     nonce: text('nonce').notNull(),
     keyVersion: integer('key_version').notNull(),
-    /** HMAC fingerprint with the project fingerprint_key – compared with snapshots, never reversible to the value. */
+    /** HMAC fingerprint with the environment's fingerprint key – compared with snapshots, never reversible to the value. */
     fingerprint: text('fingerprint').notNull(),
+    /** 1 = project fingerprint_key (before SEC-06; recomputed when the vault is unlocked), 2 = the environment's key. */
+    fingerprintScheme: integer('fingerprint_scheme').notNull().default(2),
     createdByUserId: uuid('created_by_user_id'),
     createdAt: createdAt(),
   },
@@ -288,6 +296,7 @@ export const vaultValues = pgTable(
     uniqueIndex('vault_values_org_project_env_path_version').on(t.organizationId, t.projectId, t.env, t.path, t.version),
     check('vault_values_path', sql`${t.path} ~ '^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$'`),
     check('vault_values_env', sql`${t.env} ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'`),
+    check('vault_values_fingerprint_scheme', sql`${t.fingerprintScheme} in (1, 2)`),
   ],
 );
 

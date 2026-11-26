@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import type { Key } from '../i18n.js';
 import { Badge, Message, PageHeader, type Tone } from '../ui.js';
+import { Select } from '../Select.js';
 import { ago, api } from './api.js';
 import type { Screen } from './TeamApp.js';
 import { ErrorText, Field, OneTime, Panel, Table, btn, input, td } from './ui.js';
@@ -69,9 +70,7 @@ export function Users({ s }: { s: Screen }) {
                 {u.id === me.user.id ? (
                   <Badge tone={ROLE_TONE[u.role] ?? 'neutral'}>{t(`role_${u.role}` as Key)}</Badge>
                 ) : (
-                  <select aria-label={t('colRole')} className={`${input} w-auto min-h-9`} value={u.role} onChange={(e) => void change(u, { role: e.target.value })}>
-                    {ROLES.map((r) => <option key={r} value={r}>{t(`role_${r}` as Key)}</option>)}
-                  </select>
+                  <Select label={t('colRole')} className={`${input} w-auto min-h-9 text-sm`} value={u.role} onChange={(x) => void change(u, { role: x })} options={ROLES.map((r) => ({ value: r, label: t(`role_${r}` as Key) }))} />
                 )}
               </td>
               <td className={td}>
@@ -122,9 +121,7 @@ function Invite({ s, onDone }: { s: Screen; onDone: (email: string, password: st
       <Field label={t('email')}><input className={input} type="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
       <Field label={t('fullName')}><input className={input} value={name} onChange={(e) => setName(e.target.value)} /></Field>
       <Field label={t('colRole')}>
-        <select className={input} value={role} onChange={(e) => setRole(e.target.value)}>
-          {ROLES.map((r) => <option key={r} value={r}>{t(`role_${r}` as Key)}</option>)}
-        </select>
+        <Select label={t('colRole')} className={input} value={role} onChange={setRole} options={ROLES.map((r) => ({ value: r, label: t(`role_${r}` as Key) }))} />
       </Field>
       <button type="submit" className={btn.primary}>{t('create')}</button>
       <div className="col-span-full"><ErrorText error={error} /></div>

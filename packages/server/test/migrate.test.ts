@@ -7,6 +7,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { describe, expect, it } from 'vitest';
 import { freshPg } from './helpers.js';
 import { MIGRATIONS_DIR, migrate, readMigrations } from '../src/db/migrate.js';
+import { ensureAuditPartitions } from '../src/db/audit-partitions.js';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'eg-mig-'));
 function copyMigrations(): string {
@@ -96,6 +97,18 @@ describe('migrate', () => {
     await migrate(pg);
     const r = await pg.query<{ strategy: string }>(`select partstrat as strategy from pg_partitioned_table where partrelid = 'audit_events'::regclass`);
     expect(r.rows).toEqual([{ strategy: 'r' }]);
+  });
+
+  it('the newest migration applies to an existing install whose audit_events already has partitions (QA-18)', async () => {
+    // The server creates partitions after migrating, so only migrations added after an install meet them.
+    const pg = await freshPg();
+    const dir = tmp();
+    const names = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort();
+    for (const name of names.slice(0, -1)) cpSync(join(MIGRATIONS_DIR, name), join(dir, name));
+    await migrate(pg, { dir });
+    await ensureAuditPartitions(pg, new Date('2026-11-15T00:00:00Z'));
+    cpSync(join(MIGRATIONS_DIR, names.at(-1)!), join(dir, names.at(-1)!));
+    expect((await migrate(pg, { dir })).applied).toEqual([names.at(-1)]);
   });
 
   it('schema.ts matches the committed migrations (drizzle-kit finds no changes)', () => {

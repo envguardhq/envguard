@@ -14,7 +14,7 @@ const pageOf = (path: string): Page => (path.startsWith('/inspector') ? 'inspect
 export function App() {
   const [lang, setLangState] = useState<Lang>(initialLang);
   const [page, setPage] = useState<Page>(() => pageOf(location.pathname));
-  const [token] = useState(takeToken);
+  const [token, setToken] = useState<string | null | undefined>(undefined);
   const [info, setInfo] = useState<Info | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [syncing, setSyncing] = useState<string | null>(null);
@@ -30,6 +30,9 @@ export function App() {
     return () => removeEventListener('popstate', onPop);
   }, []);
   useEffect(() => {
+    void takeToken().then(setToken);
+  }, []);
+  useEffect(() => {
     if (token) api.get<Info>('/api/info').then(setInfo, (e: Error) => setError(e.message));
   }, [token]);
 
@@ -43,7 +46,8 @@ export function App() {
   };
 
   let content;
-  if (!token) content = <Message title={t('errorTitle')} text={t('tokenMissing')} />;
+  if (token === undefined) content = <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} />;
+  else if (!token) content = <Message title={t('errorTitle')} text={t('tokenMissing')} />;
   else if (error) content = <Message title={t('errorTitle')} text={error} />;
   else if (!info) content = <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} />;
   else if (!info.latest) content = <Message title={t('errorTitle')} text={t('noManifest')} />;

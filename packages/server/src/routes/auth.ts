@@ -4,11 +4,11 @@ import type { Hono } from 'hono';
 import { deleteCookie, setCookie } from 'hono/cookie';
 import QRCode from 'qrcode';
 import {
-  IDLE_MS, LOCK_MS, MAX_FAILED, MAX_MS, MIN_PASSWORD, SESSION_COOKIE, burnPasswordCheck, checkTotp, createSession, hashPassword,
-  newTotpSecret, revokeSessions, setupRequired, totpUri, verifyPassword,
+  IDLE_MS, MAX_MS, MIN_PASSWORD, SESSION_COOKIE, burnPasswordCheck, checkTotp, createSession, hashPassword, isLocked, lockedError,
+  newTotpSecret, openTotp, recordFailure, removePasskeys, revokeSessions, sealTotp, setupRequired, totpUri, verifyPassword,
 } from '../auth.js';
 import { sessions, users } from '../db/schema.js';
-import { fail, type AppCtx, type Ctx, type Env } from '../http.js';
+import { UUID, fail, type AppCtx, type Ctx, type Env } from '../http.js';
 
 async function body(c: Ctx): Promise<Record<string, unknown>> {
   const data = await c.req.json().catch(() => undefined);
@@ -19,6 +19,30 @@ async function body(c: Ctx): Promise<Record<string, unknown>> {
 export function authRoutes(app: Hono<Env>, ctx: AppCtx) {
   const { db } = ctx;
   const byId = (organizationId: string, id: string) => and(eq(users.organizationId, organizationId), eq(users.id, id));
+  const totpSecret = (row: { organizationId: string; id: string; totpSecretSealed: string | null }) =>
+    row.totpSecretSealed
+      ? openTotp(ctx.serverKey, row.organizationId, row.id, row.totpSecretSealed).catch(() => {
+          throw fail(500, 'The two-factor secret cannot be decrypted – the server key (ENVGUARD_SERVER_KEY or server.key) is not the one it was sealed with; an admin can run envguard-server reset-2fa', { code: 'server_key_mismatch' });
+        })
+      : Promise.resolve(null);
+
+  /**
+   * SEC-02: a step-up check of a signed-in user (TOTP code, current password) failed. It counts toward the same lock as
+   * sign-in; when the lock triggers, every session of the user ends (the caller may hold a stolen one). `where` marks
+   * the step in the audit row (login.failed with host = where – there is no reauth.failed action without a migration).
+   */
+  const stepUpFailed = async (c: Ctx, u: { organizationId: string; id: string }, where: string) => {
+    const now = ctx.now();
+    const lockedUntil = await recordFailure(db, u, now);
+    await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'login.failed', host: where });
+    if (!lockedUntil) return;
+    await revokeSessions(db, u.organizationId, u.id, now);
+    throw lockedError(lockedUntil, now);
+  };
+  /** Locked (by sign-in or step-up failures) → no step-up checks either. */
+  const notLocked = (row: { lockedUntil: Date | null }) => {
+    if (isLocked(row, ctx.now())) throw lockedError(row.lockedUntil, ctx.now());
+  };
 
   app.post('/api/v1/auth/login', async (c) => {
     const b = await body(c);
@@ -32,25 +56,29 @@ export function authRoutes(app: Hono<Env>, ctx: AppCtx) {
       await burnPasswordCheck(password);
       throw wrong();
     }
-    if (u.lockedUntil && u.lockedUntil > now) {
-      const minutes = Math.ceil((u.lockedUntil.getTime() - now.getTime()) / 60_000);
-      throw fail(429, `Too many failed attempts – try again in ${minutes} min`, { code: 'login_locked', retryAfterMinutes: minutes });
+    const passwordOk = await verifyPassword(u.passwordHash, password);
+    // SEC-07: a locked account answers like a wrong password unless the password is right (no account probing);
+    // attempts during the lock are audited but not counted (counting would let anyone extend the lock forever)
+    if (isLocked(u, now)) {
+      if (passwordOk && !u.disabledAt) throw lockedError(u.lockedUntil, now);
+      await ctx.audit({ organizationId: u.organizationId, actorType: 'user', actorId: u.id, action: 'login.failed' });
+      throw wrong();
     }
     const failed = async () => {
-      const n = u.failedLogins + 1;
-      await db.update(users).set({ failedLogins: n >= MAX_FAILED ? 0 : n, lockedUntil: n >= MAX_FAILED ? new Date(now.getTime() + LOCK_MS) : null }).where(byId(u.organizationId, u.id));
+      await recordFailure(db, u, now);
       await ctx.audit({ organizationId: u.organizationId, actorType: 'user', actorId: u.id, action: 'login.failed' });
       return wrong();
     };
-    if (!(await verifyPassword(u.passwordHash, password)) || u.disabledAt) throw await failed();
+    if (!passwordOk || u.disabledAt) throw await failed();
     let step: number | null = null;
-    if (u.totpEnabledAt && u.totpSecret) {
+    if (u.totpEnabledAt) {
       if (!code) throw fail(401, 'Enter the code from your authenticator app', { code: 'totp_required', totpRequired: true });
-      step = checkTotp(u.totpSecret, code, now, u.totpLastStep);
+      const secret = await totpSecret(u);
+      step = secret === null ? null : checkTotp(secret, code, now, u.totpLastStep);
       if (step === null) throw await failed();
     }
     await db.update(users).set({ failedLogins: 0, lockedUntil: null, lastLoginAt: now, ...(step !== null ? { totpLastStep: step } : {}) }).where(byId(u.organizationId, u.id));
-    const value = await createSession(db, u, now, { ip: c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ?? '', userAgent: c.req.header('user-agent') ?? '' });
+    const value = await createSession(db, u, now, { ip: ctx.ip(c), userAgent: c.req.header('user-agent') ?? '' });
     setCookie(c, SESSION_COOKIE, value, { path: '/', secure: true, httpOnly: true, sameSite: 'Lax', maxAge: MAX_MS / 1000 });
     await ctx.audit({ organizationId: u.organizationId, actorType: 'user', actorId: u.id, action: 'login' });
     return c.json({ ok: true, setupRequired: setupRequired(u) });
@@ -81,7 +109,12 @@ export function authRoutes(app: Hono<Env>, ctx: AppCtx) {
     if (!u.session.setupRequired.length) ctx.requireReauth(c);
     const b = await body(c);
     const [row] = await db.select().from(users).where(byId(u.organizationId, u.id));
-    if (!row || typeof b.current !== 'string' || !(await verifyPassword(row.passwordHash, b.current))) throw fail(400, 'Current password is wrong', { code: 'password_wrong' });
+    if (!row) throw fail(404, 'User not found', { code: 'user_not_found' });
+    notLocked(row);
+    if (typeof b.current !== 'string' || !(await verifyPassword(row.passwordHash, b.current))) {
+      await stepUpFailed(c, u, 'password.change');
+      throw fail(400, 'Current password is wrong', { code: 'password_wrong' });
+    }
     if (typeof b.password !== 'string' || b.password.length < MIN_PASSWORD) throw fail(400, `The new password needs at least ${MIN_PASSWORD} characters`, { code: 'password_too_short', min: MIN_PASSWORD });
     if (b.password === b.current) throw fail(400, 'The new password must differ from the current one', { code: 'password_unchanged' });
     await db.update(users).set({ passwordHash: await hashPassword(b.password), mustChangePassword: false }).where(byId(u.organizationId, u.id));
@@ -92,13 +125,19 @@ export function authRoutes(app: Hono<Env>, ctx: AppCtx) {
   });
 
   /** Starts enrollment: a new secret, shown only now (QR + text). Not possible once TOTP is active. */
+  /** SEC-25: an account waiting for a new password (admin reset) enrolls TOTP only after the password step. */
+  const passwordFirst = (u: { session: { setupRequired: string[] } }) => {
+    if (u.session.setupRequired.includes('password')) throw fail(403, 'Change your password first', { code: 'setup_required', setupRequired: u.session.setupRequired });
+  };
+
   app.post('/api/v1/auth/totp/setup', async (c) => {
     const u = ctx.user(c);
+    passwordFirst(u);
     const [row] = await db.select().from(users).where(byId(u.organizationId, u.id));
     if (!row) throw fail(404, 'User not found', { code: 'user_not_found' });
     if (row.totpEnabledAt) throw fail(409, 'Two-factor authentication is already active (reset it first)', { code: 'totp_already_active' });
     const secret = newTotpSecret();
-    await db.update(users).set({ totpSecret: secret }).where(byId(u.organizationId, u.id));
+    await db.update(users).set({ totpSecretSealed: await sealTotp(ctx.serverKey, u.organizationId, u.id, secret) }).where(byId(u.organizationId, u.id));
     const uri = totpUri(secret, row.email);
     c.header('Cache-Control', 'no-store');
     return c.json({ secret, uri, qrSvg: await QRCode.toString(uri, { type: 'svg', margin: 1 }) });
@@ -106,11 +145,17 @@ export function authRoutes(app: Hono<Env>, ctx: AppCtx) {
 
   app.post('/api/v1/auth/totp/enable', async (c) => {
     const u = ctx.user(c);
+    passwordFirst(u);
     const b = await body(c);
     const [row] = await db.select().from(users).where(byId(u.organizationId, u.id));
-    if (!row?.totpSecret || row.totpEnabledAt) throw fail(409, 'Start the setup first', { code: 'totp_setup_not_started' });
-    const step = checkTotp(row.totpSecret, String(b.code ?? ''), ctx.now(), null);
-    if (step === null) throw fail(400, 'The code does not match – check the time on your phone and try the next code', { code: 'totp_mismatch' });
+    const secret = row && !row.totpEnabledAt ? await totpSecret(row) : null;
+    if (!row || secret === null) throw fail(409, 'Start the setup first', { code: 'totp_setup_not_started' });
+    notLocked(row);
+    const step = checkTotp(secret, String(b.code ?? ''), ctx.now(), null);
+    if (step === null) {
+      await stepUpFailed(c, u, 'totp.enroll');
+      throw fail(400, 'The code does not match – check the time on your phone and try the next code', { code: 'totp_mismatch' });
+    }
     await db.update(users).set({ totpEnabledAt: ctx.now(), totpLastStep: step }).where(byId(u.organizationId, u.id));
     await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'totp.enroll' });
     return c.json({ ok: true });
@@ -120,15 +165,18 @@ export function authRoutes(app: Hono<Env>, ctx: AppCtx) {
     const u = ctx.user(c);
     const b = await body(c);
     const [row] = await db.select().from(users).where(byId(u.organizationId, u.id));
-    if (!row?.totpSecret || !row.totpEnabledAt) throw fail(409, 'Set up two-factor authentication first', { code: 'totp_not_enabled' });
+    const secret = row?.totpEnabledAt ? await totpSecret(row) : null;
+    if (!row || secret === null) throw fail(409, 'Set up two-factor authentication first', { code: 'totp_not_enabled' });
+    notLocked(row);
     const now = ctx.now();
-    const step = checkTotp(row.totpSecret, String(b.code ?? ''), now, row.totpLastStep);
+    const step = checkTotp(secret, String(b.code ?? ''), now, row.totpLastStep);
     if (step === null) {
-      // valid without the replay check = already used (for login or an earlier confirmation)
-      if (checkTotp(row.totpSecret, String(b.code ?? ''), now, null) !== null) throw fail(400, 'This code was already used – wait for the next one', { code: 'totp_replayed' });
+      // valid without the replay check = already used (for login or an earlier confirmation) – not a guess, not counted
+      if (checkTotp(secret, String(b.code ?? ''), now, null) !== null) throw fail(400, 'This code was already used – wait for the next one', { code: 'totp_replayed' });
+      await stepUpFailed(c, u, 'reauth');
       throw fail(400, 'The code does not match', { code: 'totp_mismatch' });
     }
-    await db.update(users).set({ totpLastStep: step }).where(byId(u.organizationId, u.id));
+    await db.update(users).set({ totpLastStep: step, failedLogins: 0 }).where(byId(u.organizationId, u.id));
     await db.update(sessions).set({ reauthAt: now }).where(and(eq(sessions.organizationId, u.organizationId), eq(sessions.id, u.session.id)));
     await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'reauth' });
     return c.json({ ok: true, validUntil: new Date(now.getTime() + 5 * 60_000) });
@@ -153,7 +201,7 @@ export function authRoutes(app: Hono<Env>, ctx: AppCtx) {
     const u = ctx.user(c);
     const id = c.req.param('id');
     if (id === u.session.id) throw fail(400, 'This is the current session – sign out instead', { code: 'session_current' });
-    const done = /^[0-9a-f-]{36}$/i.test(id) ? await db.update(sessions).set({ revokedAt: ctx.now() }).where(and(own(u), eq(sessions.id, id))).returning({ id: sessions.id }) : [];
+    const done = UUID.test(id) ? await db.update(sessions).set({ revokedAt: ctx.now() }).where(and(own(u), eq(sessions.id, id))).returning({ id: sessions.id }) : [];
     if (!done.length) throw fail(404, 'Session not found or already ended', { code: 'session_not_found' });
     await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'session.revoke', targetId: id });
     return c.json({ ok: true });
@@ -173,9 +221,14 @@ export function authRoutes(app: Hono<Env>, ctx: AppCtx) {
     const [row] = await db.select().from(users).where(byId(u.organizationId, u.id));
     if (!row?.totpEnabledAt) throw fail(409, 'Two-factor authentication is not active', { code: 'totp_not_enabled' });
     ctx.requireReauth(c);
-    if (typeof b.password !== 'string' || !(await verifyPassword(row.passwordHash, b.password))) throw fail(400, 'Current password is wrong', { code: 'password_wrong' });
-    await db.update(users).set({ totpSecret: null, totpEnabledAt: null, totpLastStep: null }).where(byId(u.organizationId, u.id));
+    notLocked(row);
+    if (typeof b.password !== 'string' || !(await verifyPassword(row.passwordHash, b.password))) {
+      await stepUpFailed(c, u, 'totp.reset');
+      throw fail(400, 'Current password is wrong', { code: 'password_wrong' });
+    }
+    await db.update(users).set({ totpSecret: null, totpSecretSealed: null, totpEnabledAt: null, totpLastStep: null }).where(byId(u.organizationId, u.id));
     const now = ctx.now();
+    for (const id of await removePasskeys(db, u.organizationId, u.id)) await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'passkey.remove', targetId: id });
     await revokeSessions(db, u.organizationId, u.id, now, u.session.id);
     await db.update(sessions).set({ reauthAt: null }).where(and(eq(sessions.organizationId, u.organizationId), eq(sessions.id, u.session.id)));
     await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'totp.reset' });

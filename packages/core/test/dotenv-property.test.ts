@@ -1,13 +1,13 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { getValue, parse, serialize, set, UnsafeEditError } from '../src/index.js';
+import { encodeValue, getValue, parse, serialize, set, UnsafeEditError } from '../src/index.js';
 
 /** FC_RUNS=200000 pnpm vitest run packages/core/test/dotenv-property.test.ts for a soak run */
 const RUNS = Number(process.env.FC_RUNS ?? 2000);
 const key = fc.stringMatching(/^[A-Za-z_][A-Za-z0-9_]{0,8}$/);
 const eol = fc.constantFrom('\n', '\r\n', '');
 const anyText = fc.string({ unit: 'binary', maxLength: 40 });
-const tricky = fc.string({ unit: fc.constantFrom('a', ' ', '\t', '#', '"', "'", '\\', '=', '$', '{', '}', '\n', '\r', 'n', 'é'), maxLength: 20 });
+const tricky = fc.string({ unit: fc.constantFrom('a', ' ', '\t', '#', '"', "'", '\\', '=', '$', '`', '(', '{', '}', '\n', '\r', 'n', 'é'), maxLength: 20 });
 
 /** Lines that look like real .env content, glued with random line endings. */
 const envLine = fc.oneof(
@@ -44,6 +44,17 @@ describe('property: parser', () => {
           return;
         }
         expect(getValue(parse(serialize(doc)), k)).toBe(v);
+      }),
+      { numRuns: RUNS },
+    );
+  });
+
+  it('encodeValue never leaves an unescaped $ or backtick for a shell to expand (SEC-19)', () => {
+    fc.assert(
+      fc.property(fc.oneof(anyText, tricky), (v) => {
+        const out = encodeValue(v);
+        if (out.startsWith('"')) expect(out.slice(1, -1)).not.toMatch(/(^|[^\\])(\\\\)*[$`]/);
+        else if (!out.startsWith("'")) expect(out).not.toMatch(/[$`]/);
       }),
       { numRuns: RUNS },
     );

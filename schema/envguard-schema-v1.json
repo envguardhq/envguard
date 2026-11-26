@@ -37,11 +37,11 @@
     }
   },
   "patternProperties": {
-    "^[A-Za-z_][A-Za-z0-9_]*$": { "$ref": "#/$defs/var" }
+    "^(?!(?:__proto__|constructor|prototype)$)[A-Za-z_][A-Za-z0-9_]*$": { "$ref": "#/$defs/var" }
   },
   "additionalProperties": false,
   "$defs": {
-    "name": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+    "name": { "type": "string", "pattern": "^(?!(?:__proto__|constructor|prototype)$)[A-Za-z_][A-Za-z0-9_]*$" },
     "version": {
       "type": "string",
       "description": "Semver version. Quote short versions: 1.30 unquoted is the number 1.3.",

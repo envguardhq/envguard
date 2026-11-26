@@ -1,6 +1,7 @@
+import { createHmac } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { auditEvents, projects } from '../src/db/schema.js';
-import { setup } from './helpers.js';
+import { manifestJson, setup } from './helpers.js';
 
 const base = '/api/v1/projects/shop';
 const items = [
@@ -27,7 +28,8 @@ describe('snapshots', () => {
     expect((await t.call('POST', `${base}/envs/staging/snapshots`, t.prod, JSON.stringify({ items }))).status).toBe(403);
     expect((await t.call('GET', `${base}/envs/staging/snapshots/latest`, t.prod)).status).toBe(403);
     const latest = await t.call('GET', `${base}/envs/prod/snapshots/latest`, t.prod);
-    expect(latest.json).toMatchObject({ env: 'prod', version: '1.30.0', host: 'app1', items });
+    // SEC-06: a token never reads fingerprints back (only vault:reveal does) – states only
+    expect(latest.json).toMatchObject({ env: 'prod', version: '1.30.0', host: 'app1', items: items.map(({ key, state }) => ({ key, state })) });
     // an unbound token may report any environment; the list shows the latest per environment
     await t.call('POST', `${base}/envs/staging/snapshots`, t.any, JSON.stringify({ version: '1.30.0', items: items.slice(0, 2) }));
     t.clock.now = new Date(t.clock.now.getTime() + 60_000);
@@ -52,15 +54,24 @@ describe('snapshots', () => {
     expect((await t.call('POST', `${base}/envs/bad env/snapshots`, t.prod, JSON.stringify({ items: [] }))).status).toBe(400);
   });
 
-  it('the fingerprint key goes only to env:report, and every read is audited', async () => {
+  it('the fingerprint key goes only to env:report, one key per environment (SEC-06), and every read is audited', async () => {
     const t = await world();
-    const r = await t.call('GET', `${base}/fingerprint-key`, t.prod);
     const [row] = await t.db.select().from(projects);
-    expect(r.json.key).toBe(row?.fingerprintKey);
+    const envKey = (env: string) => createHmac('sha256', Buffer.from(row!.fingerprintKey, 'hex')).update(`envguard:v1:fingerprint:${env}`).digest('hex');
+    const r = await t.call('GET', `${base}/fingerprint-key?env=prod`, t.prod);
+    expect(r.json).toEqual({ key: envKey('prod'), env: 'prod' });
+    expect(r.json.key).not.toBe(row?.fingerprintKey); // the project key itself never leaves the server
+    // a token bound to prod never gets another environment's key; the environment is required and validated
+    expect((await t.call('GET', `${base}/fingerprint-key?env=staging`, t.prod)).json).toMatchObject({ code: 'token_wrong_env' });
+    expect((await t.call('GET', `${base}/fingerprint-key`, t.prod)).json).toMatchObject({ code: 'invalid_env' });
+    expect((await t.call('GET', `${base}/fingerprint-key?env=bad%20env`, t.any)).status).toBe(400);
+    const staging = await t.call('GET', `${base}/fingerprint-key?env=staging`, t.any);
+    expect(staging.json).toEqual({ key: envKey('staging'), env: 'staging' });
+    expect(staging.json.key).not.toBe(r.json.key);
     const { token: reader } = await t.token({ organizationId: t.org, projectId: t.p.id, scopes: ['env:read', 'manifest:read'] });
-    expect((await t.call('GET', `${base}/fingerprint-key`, reader)).status).toBe(403);
+    expect((await t.call('GET', `${base}/fingerprint-key?env=prod`, reader)).status).toBe(403);
     const audit = (await t.db.select().from(auditEvents)).filter((e) => e.action === 'fingerprint_key.read');
-    expect(audit).toMatchObject([{ env: 'prod', projectId: t.p.id, actorType: 'token' }]);
+    expect(audit).toMatchObject([{ env: 'prod', projectId: t.p.id, actorType: 'token' }, { env: 'staging', projectId: t.p.id, actorType: 'token' }]);
   });
 
   it('a sync summary becomes audit rows (names only); anything else in it is refused', async () => {
@@ -81,6 +92,7 @@ describe('snapshots', () => {
 
   it('reveal records: names only, a token bound to prod may record only prod', async () => {
     const t = await world();
+    await t.call('POST', `${base}/envs/prod/snapshots`, t.prod, JSON.stringify({ items: [{ key: 'PAYMENT_API_KEY', state: 'set', fingerprint: 'a1b2c3d4' }] }));
     const post = (token: string, body: unknown) => t.call('POST', `${base}/reveals`, token, JSON.stringify(body));
     expect((await post(t.any, { envs: ['local', 'prod'], keys: ['PAYMENT_API_KEY'], host: 'laptop' })).status).toBe(201);
     expect((await post(t.prod, { envs: ['local', 'prod'], keys: ['PAYMENT_API_KEY'] })).status).toBe(403);
@@ -89,4 +101,16 @@ describe('snapshots', () => {
     const rows = (await t.db.select().from(auditEvents)).filter((e) => e.action === 'env.reveal');
     expect(rows.map((e) => [e.env, e.key, e.host])).toEqual([['local', 'PAYMENT_API_KEY', 'laptop'], ['prod', 'PAYMENT_API_KEY', 'laptop']]);
   });
+
+  it('reveal records: at most 200 distinct names per request, duplicates once; local-only names allowed (SEC-10)', async () => {
+    const t = await world();
+    const post = (body: unknown) => t.call('POST', `${base}/reveals`, t.any, JSON.stringify(body));
+    // no manifest published and no snapshot yet: `diff --reveal` of local variables must still be recorded
+    expect((await post({ envs: ['local'], keys: ['ONLY_LOCAL', 'ONLY_LOCAL'] })).json).toMatchObject({ recorded: 1 });
+    expect((await post({ envs: ['prod'], keys: Array.from({ length: 201 }, (_, i) => `K${i}`) })).status).toBe(400);
+    expect((await post({ envs: ['prod', 'local'], keys: Array.from({ length: 200 }, (_, i) => `K${i}`) })).json).toMatchObject({ recorded: 400 });
+    const rows = (await t.db.select().from(auditEvents)).filter((e) => e.action === 'env.reveal');
+    expect(rows).toHaveLength(401);
+  });
+
 });

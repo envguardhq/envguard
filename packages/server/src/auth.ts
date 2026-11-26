@@ -5,10 +5,12 @@
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { hash as argonHash, verify as argonVerify } from '@node-rs/argon2';
-import { and, eq, isNull, ne } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { Secret, TOTP } from 'otpauth';
 import type { Db } from './db/client.js';
-import { sessions, users, type Role, type Scope } from './db/schema.js';
+import { passkeys, sessions, users, type Role, type Scope } from './db/schema.js';
+import { fail } from './http.js';
+import { open, ready, seal } from './vault/crypto.js';
 
 export const SESSION_COOKIE = '__Host-eg_session';
 export const IDLE_MS = 60 * 60 * 1000;
@@ -37,6 +39,8 @@ export interface Principal {
   env: string | null;
   session?: { id: string; csrf: string; reauthAt: Date | null; setupRequired: string[] };
   user?: { email: string; name: string; role: Role };
+  /** A personal token (egp_): the active user it acts for (Send is gated by this user's role, not by token scopes). */
+  tokenUser?: { id: string; role: Role };
 }
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -71,7 +75,7 @@ export function checkTotp(secret: string, code: string, now: Date, lastStep: num
 }
 
 // --- sessions --------------------------------------------------------------------------------------------------
-export async function createSession(db: Db, user: { organizationId: string; id: string }, now: Date, meta: { ip?: string; userAgent?: string }) {
+export async function createSession(db: Db, user: { organizationId: string; id: string }, now: Date, meta: { ip?: string | null; userAgent?: string }) {
   const value = randomBytes(32).toString('base64url');
   const csrf = randomBytes(24).toString('base64url');
   await db.insert(sessions).values({
@@ -118,10 +122,67 @@ export async function sessionPrincipal(db: Db, value: string | undefined, now: D
   };
 }
 
+/**
+ * One failed sign-in or step-up (SEC-02/03): a single atomic UPDATE, so concurrent attempts each count. The 5th locks
+ * the account for LOCK_MS and restarts the counter; a lock is never cleared here (a late parallel attempt must not undo
+ * it). Returns the lock end when the account is locked now, else null. Callers skip this while the account is already locked.
+ */
+export async function recordFailure(db: Db, user: { organizationId: string; id: string }, now: Date): Promise<Date | null> {
+  const next = sql`${users.failedLogins} + 1`;
+  const [row] = await db
+    .update(users)
+    .set({
+      failedLogins: sql`case when ${next} >= ${MAX_FAILED} then 0 else ${next} end`,
+      lockedUntil: sql`case when ${next} >= ${MAX_FAILED} then ${new Date(now.getTime() + LOCK_MS).toISOString()}::timestamptz else ${users.lockedUntil} end`,
+    })
+    .where(and(eq(users.organizationId, user.organizationId), eq(users.id, user.id)))
+    .returning({ lockedUntil: users.lockedUntil });
+  return row?.lockedUntil && row.lockedUntil > now ? row.lockedUntil : null;
+}
+
+export const isLocked = (u: { lockedUntil: Date | null }, now: Date) => !!u.lockedUntil && u.lockedUntil > now;
+export function lockedError(lockedUntil: Date | null, now: Date) {
+  const minutes = Math.max(1, Math.ceil(((lockedUntil?.getTime() ?? now.getTime()) - now.getTime()) / 60_000));
+  return fail(429, `Too many failed attempts – try again in ${minutes} min`, { code: 'login_locked', retryAfterMinutes: minutes });
+}
+
+/** Deletes all passkeys of a user (SEC-25: a password/2FA reset must also remove a passkey an attacker added). Returns their ids. */
+export async function removePasskeys(db: Db, organizationId: string, userId: string): Promise<string[]> {
+  const rows = await db.delete(passkeys).where(and(eq(passkeys.organizationId, organizationId), eq(passkeys.userId, userId))).returning({ id: passkeys.id });
+  return rows.map((r) => r.id);
+}
+
 /** Ends all sessions of a user, except `keep` (the session that made the change). */
 export async function revokeSessions(db: Db, organizationId: string, userId: string, now: Date, keep?: string) {
   await db
     .update(sessions)
     .set({ revokedAt: now })
     .where(and(eq(sessions.organizationId, organizationId), eq(sessions.userId, userId), isNull(sessions.revokedAt), ...(keep ? [ne(sessions.id, keep)] : [])));
+}
+
+/** TOTP secrets at rest (QA-19): XChaCha20-Poly1305 with the server key, bound to the user row ("<nonce>.<ciphertext>"). */
+const totpAad = (organizationId: string, userId: string) => `envguard:v1:totp:${organizationId}:${userId}`;
+
+export async function sealTotp(key: Uint8Array, organizationId: string, userId: string, secret: string): Promise<string> {
+  await ready;
+  const s = seal(key, secret, totpAad(organizationId, userId));
+  return `${s.nonce}.${s.ciphertext}`;
+}
+
+/** Throws when the server key or the row does not match. */
+export async function openTotp(key: Uint8Array, organizationId: string, userId: string, sealed: string): Promise<string> {
+  await ready;
+  const [nonce = '', ciphertext = ''] = sealed.split('.');
+  return new TextDecoder().decode(open(key, { nonce, ciphertext }, totpAad(organizationId, userId)));
+}
+
+/** Server start: encrypts plaintext TOTP secrets left from before QA-19 and clears them. Returns how many. */
+export async function sealPlainTotpSecrets(db: Db, key: Uint8Array): Promise<number> {
+  return db.transaction(async (tx) => {
+    const rows = await tx.select({ organizationId: users.organizationId, id: users.id, secret: users.totpSecret }).from(users).where(isNotNull(users.totpSecret)).for('update');
+    for (const r of rows) {
+      await tx.update(users).set({ totpSecretSealed: await sealTotp(key, r.organizationId, r.id, r.secret as string), totpSecret: null }).where(and(eq(users.organizationId, r.organizationId), eq(users.id, r.id)));
+    }
+    return rows.length;
+  });
 }

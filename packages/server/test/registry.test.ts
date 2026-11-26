@@ -33,7 +33,8 @@ describe('auth and isolation', () => {
     const orgB = await t.org('B');
     const pB = await t.createProject('shop-backend', orgB);
     await t.createProject('only-in-b', orgB);
-    const { token: tokB } = await t.token({ organizationId: orgB, type: 'pat', scopes: [...ALL] });
+    // a deploy token: a PAT needs an active creator (SEC-01) and this test is about the organization boundary
+    const { token: tokB } = await t.token({ organizationId: orgB, projectId: pB.id, scopes: [...ALL] });
     const list = await t.call('GET', `${base}/manifests`, tokB);
     expect(list.status).toBe(200);
     expect(list.json.versions).toEqual([]); // B's own empty project, not A's

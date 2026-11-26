@@ -70,7 +70,7 @@ const url = await new Promise((resolve, reject) => {
   let out = '';
   server.stdout.on('data', (b) => {
     out += b;
-    const m = /(http:\/\/127\.0\.0\.1:\d+\/#token=[\w-]+)/.exec(out);
+    const m = /(http:\/\/127\.0\.0\.1:\d+\/#code=[\w-]+)/.exec(out);
     if (m) resolve(m[1]);
   });
   server.stderr.on('data', (b) => process.stderr.write(b));
@@ -117,6 +117,15 @@ try {
   // sync from the UI on the demo prod profile (a plain file – nothing leaves this machine)
   await page.click('text=Spustiť sync na prod');
   await page.waitForSelector('[role="dialog"] form');
+  // custom select inside the dialog: Esc closes only the list, a click picks the option
+  const mailer = page.getByRole('button', { name: /^MAILER:/ });
+  await mailer.click();
+  await page.getByRole('listbox').waitFor();
+  await page.keyboard.press('Escape');
+  if ((await page.getByRole('listbox').count()) !== 0 || !(await page.locator('[role="dialog"] form').isVisible())) throw new Error('Escape in a select must close only the list, not the sync dialog');
+  await mailer.click();
+  await page.getByRole('option', { name: 'ses' }).click();
+  if ((await mailer.textContent())?.trim() !== 'ses') throw new Error('MAILER select did not take "ses"');
   await page.fill('[role="dialog"] label:has-text("SENTRY_DSN") input', 'https://public@sentry.example.com/42');
   await page.fill('[role="dialog"] label:has-text("Na potvrdenie") input', 'prod');
   await shot('SyncDialog', '[role="dialog"] form', false); // fixed overlay: viewport only
@@ -126,7 +135,7 @@ try {
   await page.waitForSelector('text=Prod je aktuálny pre v1.30.0', { timeout: 10_000 });
   await shot('InspectorAfterSync', '[data-ready="inspector"]');
   const prod = readFileSync(join(demo, 'prod.env'), 'utf8');
-  if (!prod.startsWith('# envguard: version=1.30.0') || !prod.includes('SMTP_HOST=smtp.example.com') || !prod.includes('# LEGACY_CACHE=')) {
+  if (!prod.startsWith('# envguard: version=1.30.0') || !prod.includes('SMTP_HOST=smtp.example.com') || !prod.includes('# LEGACY_CACHE=') || !/^MAILER=ses$/m.test(prod)) {
     throw new Error('prod.env was not synced as expected');
   }
   if (!readdirSync(demo).some((f) => f.startsWith('prod.env.bak.'))) throw new Error('no backup of prod.env');

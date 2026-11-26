@@ -4,6 +4,7 @@ import { api, ApiFailure } from './api.js';
 import type { Key } from './i18n.js';
 import { v } from './model.js';
 import type { SyncPlanView, SyncResult } from './types.js';
+import { Select } from './Select.js';
 import { Loader } from './ui.js';
 
 type T = (k: Key, p?: Record<string, string | number>) => string;
@@ -41,7 +42,7 @@ export function SyncDialog({ profile, t, onClose, onDone }: { profile: string; t
     return () => removeEventListener('keydown', onKey);
   }, [busy, onClose]);
   useEffect(() => {
-    dialog.current?.querySelector<HTMLElement>('input, select, button')?.focus();
+    dialog.current?.querySelector<HTMLElement>('input, button')?.focus();
   }, [plan, result]);
 
   const multiline = Object.values(answers).some((a) => /[\r\n]/.test(a));
@@ -131,11 +132,17 @@ export function SyncDialog({ profile, t, onClose, onDone }: { profile: string; t
                 <h3 className={h3}>{t('syncRemovedTitle')}</h3>
                 <div className="flex flex-wrap items-center gap-3 text-sm">
                   <span className="font-mono font-semibold">{plan.removals.map((r) => r.key).join(', ')}</span>
-                  <select value={removed} onChange={(e) => setRemoved(e.target.value as SyncPlanView['removedAction'])} className="min-h-9 px-2 border border-[#D0D5DD] rounded-lg bg-white text-sm" aria-label={t('syncRemovedTitle')}>
-                    <option value="comment">{t('syncRemoveComment')}</option>
-                    <option value="remove">{t('syncRemoveDelete')}</option>
-                    <option value="keep">{t('syncRemoveKeep')}</option>
-                  </select>
+                  <Select
+                    label={t('syncRemovedTitle')}
+                    value={removed}
+                    onChange={(x) => setRemoved(x as SyncPlanView['removedAction'])}
+                    options={[
+                      { value: 'comment', label: t('syncRemoveComment') },
+                      { value: 'remove', label: t('syncRemoveDelete') },
+                      { value: 'keep', label: t('syncRemoveKeep') },
+                    ]}
+                    className="min-h-9 px-2.5 border border-[#D0D5DD] rounded-lg bg-white text-sm"
+                  />
                 </div>
               </div>
             )}
@@ -150,11 +157,14 @@ export function SyncDialog({ profile, t, onClose, onDone }: { profile: string; t
                       {a.reason === 'invalid' && <span className="text-removed"> · {t('syncWasInvalid')}</span>}
                     </span>
                     {a.options ? (
-                      <select value={answers[a.key] ?? ''} onChange={(e) => setAnswers({ ...answers, [a.key]: e.target.value })} className={input}>
-                        {a.options.map((o) => (
-                          <option key={o} value={o}>{o}{o === a.default ? ` (${t('dflt')})` : ''}</option>
-                        ))}
-                      </select>
+                      <Select
+                        label={a.key}
+                        value={answers[a.key] ?? ''}
+                        onChange={(x) => setAnswers({ ...answers, [a.key]: x })}
+                        options={a.options.map((o) => ({ value: o, hint: o === a.default ? t('dflt') : undefined }))}
+                        mono
+                        className={input}
+                      />
                     ) : (
                       <input
                         type={a.sensitive ? 'password' : 'text'}

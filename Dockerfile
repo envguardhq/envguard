@@ -3,7 +3,7 @@
 #   build:   pnpm install + build core and web + bundle the server into one file (esbuild)
 #   runtime: plain Alpine + its `nodejs` package (same Node 24 LTS as node:24-alpine, but built against the system
 #            OpenSSL/ICU with English ICU data only: ~46 MB instead of ~128 MB). No npm, corepack, yarn or node_modules
-#            except the one native package (@node-rs/argon2). The vault root key and Send files live in the /data volume.
+#            except the one native package (@node-rs/argon2). The vault root key, the server key and Send files live in the /data volume.
 ARG NODE_IMAGE=node:24-alpine
 ARG ALPINE_IMAGE=alpine:3.24
 

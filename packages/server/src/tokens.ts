@@ -5,8 +5,9 @@
  */
 import { createHash, randomBytes } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
+import { ROLE_PERMISSIONS } from './auth.js';
 import type { Db } from './db/client.js';
-import { tokens, type Scope } from './db/schema.js';
+import { tokens, users, type Role, type Scope } from './db/schema.js';
 
 export type TokenType = 'pat' | 'deploy';
 const PREFIX: Record<TokenType, string> = { pat: 'egp_', deploy: 'egd_' };
@@ -21,6 +22,8 @@ export interface AuthToken {
   scopes: Scope[];
   projectId: string | null;
   env: string | null;
+  /** pat only: the user it acts for. */
+  user: { id: string; role: Role } | null;
 }
 
 export async function createToken(
@@ -47,14 +50,32 @@ export async function createToken(
   return { id: (row as { id: string }).id, token };
 }
 
-/** `Authorization: Bearer egd_…` → the token, or null (malformed, unknown, revoked, expired). */
+/**
+ * `Authorization: Bearer egd_…` → the token, or null (malformed, unknown, revoked, expired).
+ * A personal token (egp_) acts for its creator (SEC-01): null when that user is disabled or unknown, and its scopes are
+ * cut to what the user's current role allows. Deploy tokens are not bound to a person.
+ */
 export async function authenticate(db: Db, header: string | undefined, now: Date): Promise<AuthToken | null> {
   const token = /^Bearer (\S+)$/.exec(header ?? '')?.[1];
   const m = token ? FORMAT.exec(token) : null;
   if (!token || !m) return null;
-  const [row] = await db.select().from(tokens).where(eq(tokens.tokenHash, hashToken(token))).limit(1);
-  if (!row || row.revokedAt || (row.expiresAt && row.expiresAt <= now)) return null;
-  if (row.type !== (m[1] === 'p' ? 'pat' : 'deploy')) return null;
-  await db.update(tokens).set({ lastUsedAt: now }).where(and(eq(tokens.organizationId, row.organizationId), eq(tokens.id, row.id)));
-  return { id: row.id, organizationId: row.organizationId, type: row.type as TokenType, scopes: row.scopes as Scope[], projectId: row.projectId, env: row.env };
+  const [row] = await db
+    .select({ t: tokens, userId: users.id, role: users.role, disabledAt: users.disabledAt })
+    .from(tokens)
+    .leftJoin(users, and(eq(users.organizationId, tokens.organizationId), eq(users.id, tokens.createdByUserId)))
+    .where(eq(tokens.tokenHash, hashToken(token)))
+    .limit(1);
+  const t = row?.t;
+  if (!row || !t || t.revokedAt || (t.expiresAt && t.expiresAt <= now)) return null;
+  if (t.type !== (m[1] === 'p' ? 'pat' : 'deploy')) return null;
+  let scopes = t.scopes as Scope[];
+  let user: AuthToken['user'] = null;
+  if (t.type === 'pat') {
+    if (!row.userId || row.disabledAt) return null;
+    const allowed = ROLE_PERMISSIONS[row.role as Role] ?? [];
+    scopes = scopes.filter((s) => allowed.includes(s));
+    user = { id: row.userId, role: row.role as Role };
+  }
+  await db.update(tokens).set({ lastUsedAt: now }).where(and(eq(tokens.organizationId, t.organizationId), eq(tokens.id, t.id)));
+  return { id: t.id, organizationId: t.organizationId, type: t.type as TokenType, scopes, projectId: t.projectId, env: t.env, user };
 }

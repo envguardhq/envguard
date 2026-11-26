@@ -3,7 +3,7 @@
  * locally with `sh -s` (and `/bin/dash` when present). Nothing ever connects anywhere.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, statSync, chmodSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync, chmodSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { FileDriver } from '../src/drivers/file.js';
@@ -93,7 +93,7 @@ describe.each(shells)('ssh driver script under %s', (shell) => {
     expect(readFileSync(join(dir, '.env'), 'utf8')).toBe('A=2\n');
     expect(existsSync(join(dir, '.env.lock'))).toBe(true);
     const busy = new SshDriver({ host: 'h', path: join(dir, '.env'), now, runner: localRunner(shell, [], stubBin('flock', 'exit 1')) });
-    await expect(busy.write('A=3\n', { ifEtag: (await busy.read()).etag, backup: false })).rejects.toSatisfy((e) => e instanceof CliError && e.code === 6 && /rmdir/.test(e.message));
+    await expect(busy.write('A=3\n', { ifEtag: (await busy.read()).etag, backup: false })).rejects.toSatisfy((e) => e instanceof CliError && e.code === 6 && /rm -r /.test(e.message));
     expect(readFileSync(join(dir, '.env'), 'utf8')).toBe('A=2\n');
     expect(existsSync(join(dir, '.env.lock.d'))).toBe(false);
   });
@@ -157,6 +157,71 @@ describe.each(shells)('ssh driver script under %s', (shell) => {
     expect(readFileSync(join(dir, 'shared.env'), 'utf8')).toBe('A=1\n');
   });
 
+  it('never writes through a link planted at the temp name (SEC-17)', async () => {
+    for (const target of ['file', 'dangling', '/dev/null'] as const) {
+      const dir = tmpTree({ '.env': 'A=1\n', 'attacker.txt': 'attacker' });
+      chmodSync(join(dir, 'attacker.txt'), 0o666);
+      const inner = localRunner(shell);
+      const names: string[] = [];
+      const d = new SshDriver({
+        host: 'h', path: join(dir, '.env'), now,
+        runner: async (args, stdin) => {
+          // the client picks the temp name; plant a link there just before the script runs
+          const t = /^t="\$f\.envguard-tmp\.([0-9a-f]+)"$/m.exec(stdin)?.[1];
+          if (t) {
+            names.push(t);
+            const to = target === 'file' ? join(dir, 'attacker.txt') : target === 'dangling' ? join(dir, 'planted.txt') : '/dev/null';
+            symlinkSync(to, join(dir, `.env.envguard-tmp.${t}`));
+          }
+          return inner(args, stdin);
+        },
+      });
+      await expect(d.write(`S=${SECRET}\n`, { ifEtag: (await d.read()).etag, backup: false }), target).rejects.toSatisfy((e) => e instanceof CliError && e.code === 6);
+      expect(readFileSync(join(dir, 'attacker.txt'), 'utf8')).toBe('attacker');
+      expect(existsSync(join(dir, 'planted.txt'))).toBe(false);
+      expect(lstatSync(join(dir, '.env')).isSymbolicLink()).toBe(false);
+      expect(readFileSync(join(dir, '.env'), 'utf8')).toBe('A=1\n');
+      expect(names[0]).toMatch(/^[0-9a-f]{24}$/);
+    }
+    // the suffix is random per run, not the remote PID
+    const dir = tmpTree({ '.env': 'A=1\n' });
+    const calls: { args: string[]; stdin: string }[] = [];
+    const d = make(join(dir, '.env'), calls);
+    await d.write('A=2\n', { ifEtag: (await d.read()).etag, backup: true });
+    await d.restore((await d.listBackups())[0] as string);
+    const temps = calls.map((c) => /^t=(.*)$/m.exec(c.stdin)?.[1]).filter(Boolean);
+    expect(temps).toHaveLength(2);
+    expect(new Set(temps).size).toBe(2);
+    expect(temps.join()).not.toContain('$$');
+  });
+
+  it('never writes the old file through a link planted at the backup name (SEC-17)', async () => {
+    for (const target of ['file', 'dangling'] as const) {
+      const dir = tmpTree({ '.env': `S=${SECRET}\n`, 'attacker.txt': 'attacker' });
+      // the backup name is predictable from the clock: .env.bak.<stamp>
+      const at = new Date('2026-11-26T02:00:00Z');
+      symlinkSync(target === 'file' ? join(dir, 'attacker.txt') : join(dir, 'planted.txt'), join(dir, '.env.bak.20261126T020000Z'));
+      symlinkSync(join(dir, 'attacker.txt'), join(dir, '.env.bak.20261126T020000Z-1'));
+      const d = new SshDriver({ host: 'h', path: join(dir, '.env'), runner: localRunner(shell), now: () => at });
+      const { backupPath } = await d.write('S=new\n', { ifEtag: (await d.read()).etag, backup: true });
+      expect(backupPath).toBe(join(dir, '.env.bak.20261126T020000Z-2'));
+      expect(lstatSync(backupPath as string).isSymbolicLink()).toBe(false);
+      expect(readFileSync(backupPath as string, 'utf8')).toBe(`S=${SECRET}\n`);
+      expect(readFileSync(join(dir, 'attacker.txt'), 'utf8')).toBe('attacker');
+      expect(existsSync(join(dir, 'planted.txt'))).toBe(false);
+      expect(readFileSync(join(dir, '.env'), 'utf8')).toBe('S=new\n');
+    }
+  });
+
+  it('syncs the temp file before mv when the server has sync (stub)', async () => {
+    const dir = tmpTree({ '.env': 'A=1\n' });
+    const log = join(tmpTree(), 'sync.log');
+    const d = new SshDriver({ host: 'h', path: join(dir, '.env'), now, runner: localRunner(shell, [], stubBin('sync', `echo "$@" >> ${log}`)) });
+    await d.write('A=2\n', { ifEtag: (await d.read()).etag, backup: false });
+    expect(readFileSync(log, 'utf8')).toMatch(new RegExp(`^${join(dir, '.env')}\\.envguard-tmp\\.[0-9a-f]{24}\n$`));
+    expect(readFileSync(join(dir, '.env'), 'utf8')).toBe('A=2\n');
+  });
+
   it('shares the lock with the file driver in both directions', async () => {
     const dir = tmpTree({ '.env': 'A=1\n' });
     const file = new FileDriver(join(dir, '.env'), { now, lockTimeoutMs: 150 });
@@ -215,6 +280,13 @@ describe('ssh driver safety', () => {
   it('rejects hosts that look like ssh options and odd sudo users', () => {
     expect(() => new SshDriver({ host: '-oProxyCommand=touch /tmp/x', path: '/srv/.env', now })).toThrow(/Invalid ssh host/);
     expect(() => new SshDriver({ host: 'a b', path: '/srv/.env', now })).toThrow(/Invalid ssh host/);
+    // SEC-21: shell metacharacters could reach a local ProxyCommand via %h on older OpenSSH
+    for (const host of ['h`id`', 'h$(id)', 'h;id', 'h|id', "h'x", 'h"x', 'h&x', 'h\\x', 'h\nx', '']) {
+      expect(() => new SshDriver({ host, path: '/srv/.env', now }), host).toThrow(expect.objectContaining({ code: 2, message: expect.stringMatching(/Invalid ssh host/) }));
+    }
+    for (const host of ['deploy@app1.example.com', 'app_1', 'u@[2001:db8::1]', '10.0.0.5', 'fe80::1%eth0', 'alias-name']) {
+      expect(() => new SshDriver({ host, path: '/srv/.env', now }), host).not.toThrow();
+    }
     expect(() => new SshDriver({ host: 'h', path: 'relative/.env', now })).toThrow(/must be absolute/);
     expect(() => new SshDriver({ host: 'h', path: '/srv/.env', sudo: 'x; rm -rf /', now })).toThrow(/Invalid sudo user/);
   });

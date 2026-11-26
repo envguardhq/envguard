@@ -90,7 +90,14 @@ export function loadConfig(io: Io, flags: ConfigFlags = {}): LoadedConfig {
   if (projectFile) {
     readRc(projectFile, values, { forbidTokens: true });
     const local = `${projectFile}.local`;
-    if (existsSync(local)) readRc(local, values, { forbidTokens: false });
+    if (existsSync(local)) {
+      readRc(local, values, { forbidTokens: false });
+      // SEC-24: the local rc may hold tokens (it is git-ignored) – then it must be as private as ~/.envguardrc
+      if (io.platform !== 'win32' && [...values].some(([k, v]) => v.origin === local && isTokenKey(k))) {
+        const mode = statSync(local).mode & 0o777;
+        if (mode & 0o077) warnings.push(`.envguardrc.local holds a token and is accessible by others (mode ${mode.toString(8).padStart(4, '0')}); run: chmod 600 .envguardrc.local`);
+      }
+    }
   }
   for (const [name, key] of Object.entries(ENV_KEYS)) {
     const v = io.env[name];

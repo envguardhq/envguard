@@ -10,7 +10,7 @@ import { parse } from '../args.js';
 import { context } from '../context.js';
 import { ExitCode } from '../exit-codes.js';
 import { CliError, type Io } from '../io.js';
-import { registryOf } from '../registry.js';
+import { fetchFailure, NO_REDIRECT, registryOf } from '../registry.js';
 import { encryptSend, isPrivateKey, lockKey, MIN_PASSWORD } from '../send-crypto.js';
 
 export const help = 'Share a file (e.g. one with secrets) via a one-time link';
@@ -76,9 +76,10 @@ export async function run(args: string[], io: Io): Promise<number> {
       headers: { Authorization: `Bearer ${reg.token}`, 'Content-Type': 'application/octet-stream' },
       body: blob as Uint8Array<ArrayBuffer>,
       signal: AbortSignal.timeout(60_000),
+      ...NO_REDIRECT,
     });
   } catch (e) {
-    throw new CliError(ExitCode.TargetUnreachable, `Server ${reg.url} is not reachable (${(e as Error).name === 'TimeoutError' ? 'timeout' : ((e as { cause?: { code?: string } }).cause?.code ?? (e as Error).message)})`);
+    throw new CliError(ExitCode.TargetUnreachable, `Server ${reg.url} is not reachable (${fetchFailure(e)})`);
   }
   const body = (await res.json().catch(() => ({}))) as { id?: string; error?: string };
   const msg = body.error ?? `HTTP ${res.status}`;

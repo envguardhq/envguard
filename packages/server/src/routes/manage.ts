@@ -1,10 +1,10 @@
 /** Team web API: audit log, projects, users, tokens, system. Values of secrets never pass through here. */
-import { and, desc, eq, gte, inArray, lt, sql, type SQL } from 'drizzle-orm';
+import { and, count, desc, eq, gte, inArray, lt, sql, type SQL } from 'drizzle-orm';
 import type { Hono } from 'hono';
-import { ROLE_PERMISSIONS, hashPassword, revokeSessions, temporaryPassword } from '../auth.js';
+import { ROLE_PERMISSIONS, hashPassword, removePasskeys, revokeSessions, temporaryPassword } from '../auth.js';
 import { createProject, findProject } from '../admin.js';
-import { AUDIT_ACTIONS, ROLES, SCOPES, auditEvents, manifests, projects, tokens, users, type Role, type Scope } from '../db/schema.js';
-import { fail, isUniqueViolation, type AppCtx, type Ctx, type Env } from '../http.js';
+import { AUDIT_ACTIONS, ROLES, SCOPES, auditEvents, manifests, passkeys, projects, snapshots, tokens, users, vaultValues, type Role, type Scope } from '../db/schema.js';
+import { UUID, fail, isUniqueViolation, type AppCtx, type Ctx, type Env } from '../http.js';
 import { createToken, type TokenType } from '../tokens.js';
 import { compareVersions } from '@envguard/core';
 import { VERSION } from '../version.js';
@@ -99,7 +99,8 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
       .from(tokens)
       .leftJoin(projects, and(eq(projects.organizationId, tokens.organizationId), eq(projects.id, tokens.projectId)))
       .where(and(eq(tokens.organizationId, pr.organizationId), eq(tokens.id, pr.id)));
-    return c.json({ kind: 'token', ...row });
+    // the effective scopes: a personal token is cut to its creator's current role (SEC-01)
+    return c.json({ kind: 'token', ...row, scopes: (row?.scopes ?? []).filter((s) => pr.permissions.has(s)) });
   });
 
   // --- projects --------------------------------------------------------------------------------------------------
@@ -120,6 +121,22 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
         return { ...p, versions: vs.length, latestVersion: vs.at(-1)?.version ?? null, lastPublishedAt: vs.at(-1)?.publishedAt ?? null };
       }),
     });
+  });
+
+  /**
+   * UX-11: every environment name the project knows – snapshots ∪ vault values ∪ tokens – so the Vault and Tokens forms
+   * flag the same names as new. Web only, for roles that see one of those pages (vault:read or tokens:manage).
+   */
+  app.get('/api/v1/projects/:p/environments', async (c) => {
+    const p = await ctx.project(c, c.get('principal').permissions.has('tokens:manage') ? 'tokens:manage' : 'vault:read');
+    ctx.user(c);
+    const of = <T extends typeof snapshots | typeof vaultValues | typeof tokens>(t: T) => and(eq(t.organizationId, p.organizationId), eq(t.projectId, p.id));
+    const rows = [
+      ...(await db.selectDistinct({ env: snapshots.env }).from(snapshots).where(of(snapshots))),
+      ...(await db.selectDistinct({ env: vaultValues.env }).from(vaultValues).where(of(vaultValues))),
+      ...(await db.selectDistinct({ env: tokens.env }).from(tokens).where(of(tokens))),
+    ];
+    return c.json({ project: p.slug, envs: [...new Set(rows.map((r) => r.env).filter((e): e is string => !!e))].sort() });
   });
 
   app.post('/api/v1/projects', async (c) => {
@@ -150,7 +167,10 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
   app.get('/api/v1/users', async (c) => {
     const u = ctx.user(c, 'users:manage');
     const rows = await db.select().from(users).where(eq(users.organizationId, u.organizationId)).orderBy(users.email);
-    return c.json({ users: rows.map(userView), roles: ROLES.map((r) => ({ role: r, permissions: ROLE_PERMISSIONS[r] })) });
+    // SEC-25: how many passkeys each user has (a reset of password or 2FA removes them)
+    const keys = await db.select({ userId: passkeys.userId, n: count() }).from(passkeys).where(eq(passkeys.organizationId, u.organizationId)).groupBy(passkeys.userId);
+    const keysOf = new Map(keys.map((k) => [k.userId, k.n]));
+    return c.json({ users: rows.map((r) => ({ ...userView(r), passkeys: keysOf.get(r.id) ?? 0 })), roles: ROLES.map((r) => ({ role: r, permissions: ROLE_PERMISSIONS[r] })) });
   });
 
   app.post('/api/v1/users', async (c) => {
@@ -183,7 +203,7 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     ctx.requireReauth(c);
     const b = await body(c);
     const id = c.req.param('id');
-    const [target] = await db.select().from(users).where(and(eq(users.organizationId, u.organizationId), eq(users.id, id)));
+    const [target] = UUID.test(id) ? await db.select().from(users).where(and(eq(users.organizationId, u.organizationId), eq(users.id, id))) : [];
     if (!target) throw fail(404, 'User not found', { code: 'user_not_found' });
     const set: Partial<typeof users.$inferInsert> = {};
     if (b.role !== undefined) {
@@ -202,11 +222,26 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
       set.passwordHash = await hashPassword(password);
       set.mustChangePassword = true;
     }
-    if (b.resetTotp === true) Object.assign(set, { totpSecret: null, totpEnabledAt: null, totpLastStep: null });
+    if (b.resetTotp === true) Object.assign(set, { totpSecret: null, totpSecretSealed: null, totpEnabledAt: null, totpLastStep: null });
     if (!Object.keys(set).length) throw fail(400, 'Nothing to change (role, disabled, resetPassword, resetTotp)', { code: 'nothing_to_change' });
     const [row] = await db.update(users).set(set).where(and(eq(users.organizationId, u.organizationId), eq(users.id, id))).returning();
     if (set.disabledAt || password || b.resetTotp === true) await revokeSessions(db, u.organizationId, id, ctx.now());
-    await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'user.update', targetId: id });
+    // SEC-25: a passkey is a full sign-in – a reset that leaves it would not lock out whoever added one
+    if (password || b.resetTotp === true) {
+      for (const pk of await removePasskeys(db, u.organizationId, id)) await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'passkey.remove', targetId: pk });
+    }
+    // what changed, as codes (key = comma-separated, from/to = roles); never the password or its hash
+    const roleChanged = set.role !== undefined && set.role !== target.role;
+    const changed = [
+      roleChanged && 'role',
+      b.disabled !== undefined && b.disabled !== !!target.disabledAt && (b.disabled ? 'disabled' : 'enabled'),
+      password && 'resetPassword',
+      b.resetTotp === true && 'resetTotp',
+    ].filter((x): x is string => !!x);
+    await ctx.audit({
+      organizationId: u.organizationId, ...ctx.actor(c), action: 'user.update', targetId: id,
+      key: changed.join(',') || null, fromVersion: roleChanged ? target.role : null, toVersion: roleChanged ? (set.role ?? null) : null,
+    });
     return c.json({ user: userView(row as typeof users.$inferSelect), ...(password ? { temporaryPassword: password } : {}) });
   });
 
@@ -274,11 +309,13 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
   app.delete('/api/v1/tokens/:id', async (c) => {
     const u = ctx.user(c, 'tokens:manage');
     const id = c.req.param('id');
-    const [row] = await db
-      .update(tokens)
-      .set({ revokedAt: ctx.now() })
-      .where(and(eq(tokens.organizationId, u.organizationId), eq(tokens.id, id), sql`${tokens.revokedAt} is null`))
-      .returning({ id: tokens.id, projectId: tokens.projectId });
+    const [row] = UUID.test(id)
+      ? await db
+          .update(tokens)
+          .set({ revokedAt: ctx.now() })
+          .where(and(eq(tokens.organizationId, u.organizationId), eq(tokens.id, id), sql`${tokens.revokedAt} is null`))
+          .returning({ id: tokens.id, projectId: tokens.projectId })
+      : [];
     if (!row) throw fail(404, 'Token not found or already revoked', { code: 'token_not_found' });
     await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'token.revoke', targetId: id, projectId: row.projectId });
     return c.json({ revoked: true });

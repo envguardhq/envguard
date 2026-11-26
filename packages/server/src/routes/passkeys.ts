@@ -11,9 +11,9 @@ import {
   generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse,
   type AuthenticationResponseJSON, type RegistrationResponseJSON,
 } from '@simplewebauthn/server';
-import { LOCK_MS, MAX_FAILED, MAX_MS, SESSION_COOKIE, createSession, setupRequired } from '../auth.js';
+import { MAX_MS, SESSION_COOKIE, createSession, isLocked, lockedError, recordFailure, setupRequired } from '../auth.js';
 import { passkeys, sessions, users } from '../db/schema.js';
-import { fail, type AppCtx, type Ctx, type Env } from '../http.js';
+import { UUID, fail, type AppCtx, type Ctx, type Env } from '../http.js';
 
 interface Challenge {
   challenge: string;
@@ -23,6 +23,8 @@ interface Challenge {
   expires: number;
 }
 const TTL_MS = 5 * 60_000;
+/** SEC-04: sign-in options are public – the store of pending challenges must not grow without bound (~1.5 KB each). */
+export const MAX_CHALLENGES = 10_000;
 
 export function passkeyRoutes(app: Hono<Env>, ctx: AppCtx, publicUrl?: string) {
   const { db } = ctx;
@@ -31,6 +33,7 @@ export function passkeyRoutes(app: Hono<Env>, ctx: AppCtx, publicUrl?: string) {
   const remember = (c: Omit<Challenge, 'expires'>) => {
     const now = ctx.now().getTime();
     for (const [k, v] of challenges) if (v.expires < now) challenges.delete(k);
+    if (challenges.size >= MAX_CHALLENGES) throw fail(429, 'Too many pending passkey requests – try again in a few minutes', { code: 'rate_limited' });
     const id = randomBytes(18).toString('base64url');
     challenges.set(id, { ...c, expires: now + TTL_MS });
     return id;
@@ -118,10 +121,10 @@ export function passkeyRoutes(app: Hono<Env>, ctx: AppCtx, publicUrl?: string) {
   app.delete('/api/v1/auth/passkeys/:id', async (c) => {
     const u = ctx.user(c);
     ctx.requireReauth(c);
-    const [row] = await db
-      .delete(passkeys)
-      .where(and(eq(passkeys.organizationId, u.organizationId), eq(passkeys.userId, u.id), eq(passkeys.id, c.req.param('id'))))
-      .returning({ id: passkeys.id });
+    const id = c.req.param('id');
+    const [row] = UUID.test(id)
+      ? await db.delete(passkeys).where(and(eq(passkeys.organizationId, u.organizationId), eq(passkeys.userId, u.id), eq(passkeys.id, id))).returning({ id: passkeys.id })
+      : [];
     if (!row) throw fail(404, 'Passkey not found', { code: 'passkey_not_found' });
     await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'passkey.remove', targetId: row.id });
     return c.json({ removed: true });
@@ -146,18 +149,15 @@ export function passkeyRoutes(app: Hono<Env>, ctx: AppCtx, publicUrl?: string) {
     if (!ch.userId || !ch.organizationId) throw wrong();
     const [u] = await db.select().from(users).where(and(eq(users.organizationId, ch.organizationId), eq(users.id, ch.userId)));
     if (!u || u.disabledAt) throw wrong();
-    if (u.lockedUntil && u.lockedUntil > now) {
-      const minutes = Math.ceil((u.lockedUntil.getTime() - now.getTime()) / 60_000);
-      throw fail(429, `Too many failed attempts – try again in ${minutes} min`, { code: 'login_locked', retryAfterMinutes: minutes });
-    }
+    // ponytail: passkey sign-in keeps 429 for a locked account and lists the user's credentials in the options (SEC-07, accepted)
+    if (isLocked(u, now)) throw lockedError(u.lockedUntil, now);
     if (!(await assert(c, ch, b.response as AuthenticationResponseJSON, u.organizationId, u.id))) {
-      const n = u.failedLogins + 1;
-      await db.update(users).set({ failedLogins: n >= MAX_FAILED ? 0 : n, lockedUntil: n >= MAX_FAILED ? new Date(now.getTime() + LOCK_MS) : null }).where(and(eq(users.organizationId, u.organizationId), eq(users.id, u.id)));
+      await recordFailure(db, u, now);
       await ctx.audit({ organizationId: u.organizationId, actorType: 'user', actorId: u.id, action: 'login.failed' });
       throw wrong();
     }
     await db.update(users).set({ failedLogins: 0, lockedUntil: null, lastLoginAt: now }).where(and(eq(users.organizationId, u.organizationId), eq(users.id, u.id)));
-    const value = await createSession(db, u, now, { userAgent: c.req.header('user-agent') ?? '' });
+    const value = await createSession(db, u, now, { ip: ctx.ip(c), userAgent: c.req.header('user-agent') ?? '' });
     setCookie(c, SESSION_COOKIE, value, { path: '/', secure: true, httpOnly: true, sameSite: 'Lax', maxAge: MAX_MS / 1000 });
     await ctx.audit({ organizationId: u.organizationId, actorType: 'user', actorId: u.id, action: 'login', host: 'passkey' });
     return c.json({ ok: true, setupRequired: setupRequired(u) });

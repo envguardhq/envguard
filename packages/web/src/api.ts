@@ -1,18 +1,26 @@
 /**
- * Talks to the envguard ui server. The one-time token arrives in the URL hash (#token=…);
- * it is kept in sessionStorage, removed from the address bar and sent as X-Envguard-Token.
+ * Talks to the envguard ui server. The URL hash carries a one-time code (#code=…, SEC-20); it is removed from the
+ * address bar and exchanged once (POST /api/session) for the token, which is kept in sessionStorage and sent as
+ * X-Envguard-Token. A reload keeps working through sessionStorage; a used or expired code needs a new envguard ui.
  */
 import { codeText, initialLang } from './i18n.js';
 
 const KEY = 'envguard.token';
 
-export function takeToken(): string | null {
-  const m = /(?:^#|&)token=([A-Za-z0-9_-]+)/.exec(location.hash);
-  if (m?.[1]) {
-    sessionStorage.setItem(KEY, m[1]);
-    history.replaceState(null, '', location.pathname + location.search);
-  }
-  return sessionStorage.getItem(KEY);
+// one exchange per page load (React StrictMode calls effects twice – the code works only once)
+let pending: Promise<string | null> | undefined;
+export function takeToken(): Promise<string | null> {
+  pending ??= (async () => {
+    const m = /(?:^#|&)code=([A-Za-z0-9_-]+)/.exec(location.hash);
+    if (m?.[1]) {
+      history.replaceState(null, '', location.pathname + location.search);
+      const res = await fetch('/api/session', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: m[1] }) }).catch(() => undefined);
+      const data = (res?.ok ? await res.json().catch(() => ({})) : {}) as { token?: unknown };
+      if (typeof data.token === 'string') sessionStorage.setItem(KEY, data.token);
+    }
+    return sessionStorage.getItem(KEY);
+  })();
+  return pending;
 }
 
 export class ApiFailure extends Error {

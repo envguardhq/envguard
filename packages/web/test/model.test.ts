@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checklist, checklistName, chooseProject, compareStatus, inspectorView, joinList, newOptions, pickEnvs, releaseView, snapshotRows, syncSummary, targetProfile, versionChoices, withQuery, type SnapshotItem } from '../src/model.js';
+import { checklist, checklistName, chooseProject, compareStatus, inspectorView, joinList, newOptions, pickEnvs, releaseView, searchFocusOnOpen, snapshotRows, syncSummary, targetProfile, versionChoices, withQuery, type SnapshotItem } from '../src/model.js';
 import type { CompareResponse, DiffRow, ReleaseDiffResponse } from '../src/types.js';
 
 const rows: DiffRow[] = [
@@ -101,11 +101,23 @@ describe('team inspector', () => {
     expect(pickEnvs(['prod'])).toEqual(['prod', 'prod']);
     expect(pickEnvs(['prod', 'staging'])).toEqual(['staging', 'prod']);
     expect(pickEnvs([])).toEqual(['', '']);
-    expect(snapshotRows(items, undefined, () => true).map((r) => [r.key, r.same, r.sameSecret])).toEqual([['APP_KEY', false, false], ['DEBUG', false, false]]);
+    expect(snapshotRows(items, undefined, () => true).map((r) => [r.key, r.comparable, r.same])).toEqual([['APP_KEY', false, false], ['DEBUG', false, false]]);
   });
-  it('compares two environments', () => {
-    const rows = snapshotRows(items, [{ key: 'APP_KEY', state: 'set', fingerprint: 'aa' }], (k) => k === 'APP_KEY');
-    expect(rows.map((r) => [r.key, r.same, r.sameSecret])).toEqual([['APP_KEY', true, true], ['DEBUG', false, false]]);
+  it('compares two environments: states compare, fingerprints never (one key per environment, SEC-06)', () => {
+    const other: SnapshotItem[] = [
+      { key: 'APP_KEY', state: 'set', fingerprint: 'aa' },
+      { key: 'APP_URL', state: 'set', fingerprint: 'bb' },
+      { key: 'DEBUG', state: 'empty' },
+    ];
+    const rows = snapshotRows([...items, { key: 'APP_URL', state: 'set', fingerprint: 'cc' }], other, (k) => k === 'APP_KEY');
+    // set on both sides: not comparable, secret or not – neither "same secret" nor "≠"
+    expect(rows.map((r) => [r.key, r.comparable, r.same])).toEqual([
+      ['APP_KEY', false, false],
+      ['APP_URL', false, false],
+      ['DEBUG', true, true],
+    ]);
+    const missing = snapshotRows(items, [{ key: 'APP_KEY', state: 'missing' }], () => true);
+    expect(missing.map((r) => [r.key, r.comparable, r.same])).toEqual([['APP_KEY', true, false], ['DEBUG', true, false]]);
   });
 });
 
@@ -123,5 +135,13 @@ describe('URL state', () => {
     expect(chooseProject(ps, ['gone', undefined])).toBe('shop'); // else the first with data
     expect(chooseProject([{ slug: 'a', hasData: false }], [])).toBe('a');
     expect(chooseProject([], ['a'])).toBe(null);
+  });
+});
+
+describe('searchFocusOnOpen (UX-17)', () => {
+  it('focuses the search only on a fine pointer', () => {
+    expect(searchFocusOnOpen(true, false)).toBe(true);
+    expect(searchFocusOnOpen(true, true)).toBe(false); // touch: no on-screen keyboard until the search is tapped
+    expect(searchFocusOnOpen(false, false)).toBe(false);
   });
 });

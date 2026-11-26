@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   annotateDiff, checkEnv, DiffBackwardsError, resolveSpec, compareEnvs, compareVersions, createFingerprinter, diffManifests, parse as parseEnv, parseManifest, readHeader,
-  isSensitive, traceMigrations, validateValue, type Manifest,
+  isSensitive, traceMigrations, validateValue, validateValueCode, type Manifest,
 } from '@envguard/core';
 import { profileNames } from '../config.js';
 import { configPath, type Context } from '../context.js';
@@ -190,8 +190,9 @@ export function createApi(ctx: Context, opts: UiOptions = {}): UiApi {
     const missing = plan.ask.filter((a) => answers[a.key] === undefined).map((a) => a.key);
     if (missing.length) throw new ApiError(400, `Needs input: ${missing.join(', ')}`);
     for (const a of plan.ask) {
-      const problem = validateValue(a.spec, answers[a.key] as string);
-      if (problem) throw new ApiError(400, `Invalid value for ${a.key}: ${problem}`);
+      const problem = validateValueCode(a.spec, answers[a.key] as string);
+      // code + problem ({ code, params }, never the value) let the web translate it (QA-08)
+      if (problem) throw new ApiError(400, `Invalid value for ${a.key}: ${validateValue(a.spec, answers[a.key] as string)}`, { code: 'answer_invalid', key: a.key, problem });
     }
     const updates = Array.isArray(b.updateDefaults) ? b.updateDefaults : [];
     const offered = new Map(plan.updateDefaults.map((u) => [u.key, u.to]));

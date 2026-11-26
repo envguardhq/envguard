@@ -173,7 +173,8 @@ describe('interpolation is kept verbatim', () => {
     ["K='${BASE}'\n", '${BASE}'],
     ['K=$BASE\n', '$BASE'],
     ['K="${A:-fallback} and $B"\n', '${A:-fallback} and $B'],
-    ['K="\\${NOT}"\n', '\\${NOT}'],
+    ['K="\\${NOT}"\n', '${NOT}'], // `\$` is an escape (as in sh/compose), which encodeValue writes – SEC-19
+    ["K='\\${NOT}'\n", '\\${NOT}'],
   ])('%j → %j', (text, value) => {
     const doc = parse('BASE=https://shop.sk\n' + text);
     expect(getValue(doc, 'K')).toBe(value);

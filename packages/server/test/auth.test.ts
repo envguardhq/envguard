@@ -1,8 +1,10 @@
+import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { auditEvents, sessions, users } from '../src/db/schema.js';
 import { setup } from './helpers.js';
 import { admin, browser, code } from './session.js';
-import { hashPassword } from '../src/auth.js';
+import { hashPassword, openTotp, sealPlainTotpSecrets, sealTotp } from '../src/auth.js';
+import { newKey } from '../src/vault/crypto.js';
 
 describe('login and first-login setup', () => {
   it('temporary password → must change password and enroll TOTP before anything else', async () => {
@@ -75,6 +77,79 @@ describe('login and first-login setup', () => {
     expect((await viewerB.req('GET', '/api/v1/auth/me')).status).toBe(401);
     t.clock.now = new Date(t.clock.now.getTime() + 30_000);
     expect((await browser(t).login(v.email, v.password, code(v.secret, t.clock.now))).status).toBe(401);
+  });
+
+  it('user.update records what changed as codes – never the temporary password (UX-15)', async () => {
+    const t = await setup();
+    const org = await t.org('A');
+    const a = await admin(t, org);
+    const v = await admin(t, org, { email: 'viewer@example.com', role: 'viewer' });
+    const adminB = browser(t);
+    await adminB.login(a.email, a.password, code(a.secret, t.clock.now));
+    t.clock.now = new Date(t.clock.now.getTime() + 30_000);
+    await adminB.req('POST', '/api/v1/auth/reauth', { code: code(a.secret, t.clock.now) });
+    const viewer = (await adminB.req('GET', '/api/v1/users')).json.users.find((u: { email: string }) => u.email === v.email);
+    const changed = await adminB.req('PATCH', `/api/v1/users/${viewer.id}`, { role: 'operator', resetPassword: true, resetTotp: true });
+    const temporary = changed.json.temporaryPassword as string;
+    expect(temporary).toBeTruthy();
+    t.clock.now = new Date(t.clock.now.getTime() + 1000); // uuidv7 is not ordered within one ms
+    await adminB.req('PATCH', `/api/v1/users/${viewer.id}`, { role: 'operator', disabled: true }); // same role = not a change
+    t.clock.now = new Date(t.clock.now.getTime() + 1000);
+    await adminB.req('PATCH', `/api/v1/users/${viewer.id}`, { disabled: false });
+    const rows = (await t.db.select().from(auditEvents)).filter((e) => e.action === 'user.update').sort((x, y) => x.occurredAt.getTime() - y.occurredAt.getTime());
+    expect(rows.map((e) => [e.targetId, e.key, e.fromVersion, e.toVersion])).toEqual([
+      [viewer.id, 'role,resetPassword,resetTotp', 'viewer', 'operator'],
+      [viewer.id, 'disabled', null, null],
+      [viewer.id, 'enabled', null, null],
+    ]);
+    const [stored] = await t.db.select({ hash: users.passwordHash }).from(users).where(eq(users.id, viewer.id));
+    expect(JSON.stringify(rows)).not.toContain(temporary);
+    expect(JSON.stringify(rows)).not.toContain(stored?.hash);
+  });
+});
+
+describe('TOTP secret at rest (QA-19)', () => {
+  const dump = async (t: Awaited<ReturnType<typeof setup>>) => JSON.stringify((await t.pg.query('select * from users')).rows);
+
+  it('after enrollment the base32 secret is nowhere in the users table; only the server key opens it', async () => {
+    const t = await setup();
+    const org = await t.org('A');
+    await t.db.insert(users).values({ organizationId: org, email: 'new@example.com', name: 'New', role: 'maintainer', passwordHash: await hashPassword('a much longer password') });
+    const b = browser(t);
+    await b.login('new@example.com', 'a much longer password');
+    const { secret } = (await b.req('POST', '/api/v1/auth/totp/setup')).json;
+    expect(await dump(t)).not.toContain(secret);
+    expect((await b.req('POST', '/api/v1/auth/totp/enable', { code: code(secret, t.clock.now) })).status).toBe(200);
+    expect(await dump(t)).not.toContain(secret);
+    const [row] = await t.db.select().from(users).where(eq(users.email, 'new@example.com'));
+    expect(row?.totpSecret).toBeNull();
+    expect(row?.totpSecretSealed).toMatch(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+    expect(await openTotp(t.serverKey, org, row!.id, row!.totpSecretSealed!)).toBe(secret);
+    await expect(openTotp(newKey(), org, row!.id, row!.totpSecretSealed!)).rejects.toThrow();
+    await expect(openTotp(t.serverKey, org, '00000000-0000-7000-8000-000000000000', row!.totpSecretSealed!)).rejects.toThrow(); // bound to the row
+  });
+
+  it('a plaintext secret from before is sealed at start and cleared; login keeps working', async () => {
+    const t = await setup();
+    const org = await t.org('A');
+    const secret = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
+    await t.db.insert(users).values({ organizationId: org, email: 'old@example.com', name: 'Old', role: 'admin', passwordHash: await hashPassword('correct horse battery'), totpSecret: secret, totpEnabledAt: new Date('2026-11-01T00:00:00Z') });
+    expect(await sealPlainTotpSecrets(t.db, t.serverKey)).toBe(1);
+    expect(await dump(t)).not.toContain(secret);
+    expect(await sealPlainTotpSecrets(t.db, t.serverKey)).toBe(0);
+    expect((await browser(t).login('old@example.com', 'correct horse battery', code(secret, t.clock.now))).status).toBe(200);
+  });
+
+  it('TOTP enabled but the secret cannot be opened (other server key) → login refused, never skipped', async () => {
+    const t = await setup();
+    const org = await t.org('A');
+    const a = await admin(t, org);
+    const enc = await sealTotp(newKey(), org, (await t.db.select().from(users))[0]!.id, a.secret);
+    await t.db.update(users).set({ totpSecretSealed: enc });
+    const wrongKey = await browser(t).login(a.email, a.password, code(a.secret, t.clock.now));
+    expect([wrongKey.status, wrongKey.json.code]).toEqual([500, 'server_key_mismatch']);
+    await t.db.update(users).set({ totpSecretSealed: null });
+    expect((await browser(t).login(a.email, a.password, code(a.secret, t.clock.now))).status).toBe(401);
   });
 });
 

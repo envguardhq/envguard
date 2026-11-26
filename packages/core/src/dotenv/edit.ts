@@ -14,7 +14,8 @@ const SAFE_UNQUOTED = /^[A-Za-z0-9_\-.\/:@%+,=~]*$/;
 export function encodeValue(value: string): string {
   if (SAFE_UNQUOTED.test(value)) return value;
   if (!/['\r\n]/.test(value)) return `'${value}'`;
-  return `"${value.replace(/[\\"\r\n]/g, (c) => ({ '\\': '\\\\', '"': '\\"', '\r': '\\r', '\n': '\\n' })[c] as string)}"`;
+  // `$` and backtick are escaped too, so `. file`, docker compose and dotenv-expand do not expand or run them (SEC-19)
+  return `"${value.replace(/[\\"$`\r\n]/g, (c) => (c === '\r' ? '\\r' : c === '\n' ? '\\n' : `\\${c}`))}"`;
 }
 
 function eolOf(doc: EnvDocument): string {
@@ -175,7 +176,7 @@ export function appendBlock(doc: EnvDocument, block: { version: string; date: st
   if (block.entries.length === 0) return doc;
   const eol = eolOf(doc);
   let text = doc.nodes.length > 0 && doc.nodes[doc.nodes.length - 1]?.type !== 'blank' ? eol : '';
-  text += `# --- added by envguard ${block.version} (${block.date}) ---${eol}`;
+  text += `# --- added by envguard ${oneLine(block.version)} (${oneLine(block.date)}) ---${eol}`;
   for (const e of block.entries) {
     assertKey(e.key);
     if (e.comment) text += `# ${oneLine(e.comment)}${eol}`;

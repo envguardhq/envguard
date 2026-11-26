@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  applySync, checkEnv, compareEnvs, createFingerprinter, parse, planSync, serialize, set, validateValue, warnings, type VarSpec,
+  applySync, checkEnv, compareEnvs, createFingerprinter, parse, planSync, serialize, set, validateValue, validateValueCode, warnings, type VarSpec,
 } from '../src/index.js';
 import { manifest, SENTINEL } from './helpers.js';
 
@@ -56,6 +56,7 @@ describe('secret values never leak', () => {
     const specs: VarSpec[] = [{ kind: 'secret', min: 100 }, { kind: 'port' }, { kind: 'url' }, { kind: 'select', options: ['a'] }, { kind: 'string', pattern: '^x' }];
     for (const spec of specs) {
       expect(validateValue(spec, SENTINEL) ?? '').not.toContain(SENTINEL);
+      expect(JSON.stringify(validateValueCode(spec, SENTINEL))).not.toContain(SENTINEL);
     }
     const answers = { APP_KEY: SENTINEL, DB_PASSWORD: SENTINEL, SMTP_PORT: SENTINEL, MAILER: SENTINEL };
     expect(errorOf(() => applySync(doc, plan, answers, { version: '1.1.0', date: 'd', synced: 's' }))).not.toContain(SENTINEL);

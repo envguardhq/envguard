@@ -2,7 +2,9 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { Key } from '../i18n.js';
 import { Message, PageHeader, Loader } from '../ui.js';
+import { Select } from '../Select.js';
 import { api } from './api.js';
+import { auditDetail } from './auditDetail.js';
 import type { Screen, T } from './TeamApp.js';
 import { Panel, Table, input, td } from './ui.js';
 
@@ -80,7 +82,7 @@ export function Audit({ s }: { s: Screen }) {
   const shown = useMemo(() => {
     const g = GROUPS.find((x) => x.id === group) ?? GROUPS[0];
     const needle = q.trim().toLowerCase();
-    return (events ?? []).filter((e) => g?.match(e.action) && (!needle || [e.actorLabel, e.targetLabel, e.project, e.env, e.key, e.action, actionLabel(e.action, t), e.toVersion].some((x) => x?.toLowerCase().includes(needle))));
+    return (events ?? []).filter((e) => g?.match(e.action) && (!needle || [e.actorLabel, e.targetLabel, e.project, e.env, e.key, e.action, actionLabel(e.action, t), auditDetail(e, t)].some((x) => x?.toLowerCase().includes(needle))));
   }, [events, group, q, t]);
   const failed = shown.filter((e) => e.action === 'login.failed'); // only what the filter shows
   const filtered = group !== 'all' || q.trim() !== '';
@@ -99,9 +101,7 @@ export function Audit({ s }: { s: Screen }) {
         ))}
         <label className="flex items-center gap-2 text-sm text-ink-2 ml-auto">
           {t('period')}
-          <select className={`${input} w-auto`} value={days} onChange={(e) => setDays(Number(e.target.value))}>
-            {[1, 7, 30, 90].map((d) => <option key={d} value={d}>{t('lastDays', { n: d })}</option>)}
-          </select>
+          <Select label={t('period')} className={`${input} w-auto min-h-10 text-sm`} value={String(days)} onChange={(x) => setDays(Number(x))} options={[1, 7, 30, 90].map((d) => ({ value: String(d), label: t('lastDays', { n: d }) }))} />
         </label>
       </div>
       {failed.length > 0 && (
@@ -127,7 +127,7 @@ export function Audit({ s }: { s: Screen }) {
                 </td>
                 <td className={`${td} font-mono text-[13px]`}>{[e.project, e.env].filter(Boolean).join(' / ') || e.targetLabel || '—'}</td>
                 <td className={`${td} text-[13px] text-ink-2`}>
-                  {[e.key, e.fromVersion && e.toVersion ? `v${e.fromVersion} → v${e.toVersion}` : e.toVersion ? `v${e.toVersion}` : null, e.host].filter(Boolean).join(' · ') || '—'}
+                  {auditDetail(e, t)}
                 </td>
               </tr>
             ))}

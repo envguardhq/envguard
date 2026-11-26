@@ -164,13 +164,21 @@ export function pickEnvs(names: string[]): [left: string, right: string] {
   return [names.find((n) => n !== right) ?? right, right];
 }
 
-/** Rows of the comparison; without `b` (one environment) nothing is compared, so there is never a "same secret". */
+/**
+ * Rows of the comparison of two environments; without `b` (one environment) nothing is compared.
+ * SEC-06: each environment has its own fingerprint key, so a value set on both sides is never comparable – equal
+ * fingerprints would not mean the same value, different ones not a different value. Only states compare.
+ */
 export function snapshotRows(a: SnapshotItem[] | undefined, b: SnapshotItem[] | undefined, sensitive: (key: string) => boolean) {
   const keys = [...new Set([...(a ?? []), ...(b ?? [])].map((i) => i.key))].sort();
   return keys.map((key) => {
     const l = a?.find((i) => i.key === key);
     const r = b?.find((i) => i.key === key);
-    const same = b !== undefined && (l?.state ?? 'missing') === (r?.state ?? 'missing') && l?.fingerprint === r?.fingerprint;
-    return { key, l, r, sensitive: sensitive(key), same, sameSecret: same && sensitive(key) && l?.state === 'set' };
+    const comparable = b !== undefined && !(l?.state === 'set' && r?.state === 'set');
+    const same = comparable && (l?.state ?? 'missing') === (r?.state ?? 'missing');
+    return { key, l, r, sensitive: sensitive(key), comparable, same };
   });
 }
+
+/** Select: focus the search box when the list opens – not on a coarse (touch) pointer, where it pops up the keyboard. */
+export const searchFocusOnOpen = (searchable: boolean, coarsePointer: boolean) => searchable && !coarsePointer;

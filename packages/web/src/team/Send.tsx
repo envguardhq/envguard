@@ -378,7 +378,8 @@ export function SendRecipient() {
       }
       history.replaceState(null, '', location.pathname); // the key is spent – drop it from the address bar
       const isText = !payload.name && payload.type.startsWith('text/');
-      const url = isText ? null : URL.createObjectURL(new Blob([payload.data as Uint8Array<ArrayBuffer>], { type: payload.type || 'application/octet-stream' }));
+      // SEC-12: never a type the sender picked – a blob: URL lives in this origin
+      const url = isText ? null : URL.createObjectURL(new Blob([payload.data as Uint8Array<ArrayBuffer>], { type: 'application/octet-stream' }));
       setView({ kind: 'done', payload, url });
       if (url) {
         const a = document.createElement('a');

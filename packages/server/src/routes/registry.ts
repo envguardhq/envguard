@@ -6,30 +6,9 @@ import { compareVersions, diffManifests, isVersion, manifestHash, parseManifest,
 import { manifests } from '../db/schema.js';
 import { fail, isUniqueViolation, type AppCtx, type Env } from '../http.js';
 
-const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
-
-/** parseManifest checks presence only; a published version is immutable, so its shape is checked here. Unknown fields stay allowed. */
-function shapeProblem(m: Manifest): string | null {
-  if (typeof m.project !== 'string') return 'project must be a string';
-  if (!isObject(m.vars)) return 'vars must be an object';
-  for (const [key, spec] of Object.entries(m.vars)) {
-    if (!isObject(spec) || typeof spec.kind !== 'string') return `vars.${key} must be an object with a kind`;
-  }
-  if (!Array.isArray(m.migrations)) return 'migrations must be an array';
-  for (const [i, x] of (m.migrations as unknown[]).entries()) {
-    if (!isObject(x) || typeof x.since !== 'string' || !isVersion(x.since)) return `migrations[${i}] needs since: <version>`;
-    if ('rename' in x && (typeof x.rename !== 'string' || typeof x.to !== 'string')) return `migrations[${i}]: rename and to must be strings`;
-    if ('remove' in x && typeof x.remove !== 'string') return `migrations[${i}]: remove must be a string`;
-  }
-  return null;
-}
-
 /** Everything a published manifest must pass: format, shape, version and its own sha256. */
 export async function checkManifest(text: string): Promise<Manifest> {
-  const m = parseManifest(text);
-  const problem = shapeProblem(m);
-  if (problem) throw new Error(`Invalid manifest: ${problem}`);
-  if (typeof m.version !== 'string' || !isVersion(m.version)) throw new Error('Manifest version is not a valid version');
+  const m = parseManifest(text); // format, shape and version (core, shared with the CLI)
   if ((await manifestHash(m)) !== m.sha256) throw new Error('Manifest sha256 does not match its content (re-run envguard export)');
   return m;
 }

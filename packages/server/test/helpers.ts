@@ -2,11 +2,12 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FileKeyProvider } from '../src/vault/keys.js';
+import { newKey, ready } from '../src/vault/crypto.js';
 import { PGlite } from '@electric-sql/pglite';
 import { beforeAll } from 'vitest';
 import { drizzle } from 'drizzle-orm/pglite';
 import { compileManifest, loadSchema, manifestHash } from '@envguard/core';
-import { createApp } from '../src/app.js';
+import { createApp, type AppOptions } from '../src/app.js';
 import { createProject } from '../src/admin.js';
 import { FileBlobStore } from '../src/blobstore.js';
 import type { Db } from '../src/db/client.js';
@@ -41,14 +42,16 @@ export async function freshPg(opts: { migrated?: boolean } = {}): Promise<PGlite
   return (await (opts.migrated ? migrated : empty).clone()) as PGlite; // clone() is typed as the interface, returns a PGlite
 }
 
-export async function setup(start = new Date('2026-11-26T07:00:00Z'), keyFile = join(mkdtempSync(join(tmpdir(), 'eg-key-')), 'root.key')) {
+export async function setup(start = new Date('2026-11-26T07:00:00Z'), keyFile = join(mkdtempSync(join(tmpdir(), 'eg-key-')), 'root.key'), appOptions: Partial<AppOptions> = {}) {
   const pg = await freshPg({ migrated: true });
   const db = drizzle(pg, { schema }) as unknown as Db;
   const clock = { now: start };
   const logs: string[] = [];
   const keyProvider = new FileKeyProvider(keyFile);
   const sendBlobs = new FileBlobStore(mkdtempSync(join(tmpdir(), 'envguard-data-')), 'send');
-  const app = createApp({ db, sql: pg, now: () => clock.now, log: (l) => logs.push(l), keyProvider, sendBlobs });
+  await ready;
+  const serverKey = newKey();
+  const app = createApp({ db, sql: pg, now: () => clock.now, log: (l) => logs.push(l), keyProvider, sendBlobs, serverKey, ...appOptions });
   const responses: string[] = [];
 
   async function call(method: string, path: string, token?: string, body?: string, headers: Record<string, string> = {}) {
@@ -62,7 +65,7 @@ export async function setup(start = new Date('2026-11-26T07:00:00Z'), keyFile = 
     return { status: res.status, text, json: text ? (JSON.parse(text) as any) : undefined };
   }
 
-  async function token(input: { type?: TokenType; scopes: Scope[]; projectId?: string; organizationId: string; env?: string; expiresAt?: Date }) {
+  async function token(input: { type?: TokenType; scopes: Scope[]; projectId?: string; organizationId: string; env?: string; expiresAt?: Date; createdByUserId?: string }) {
     return createToken(db, {
       type: input.type ?? 'deploy',
       name: 'test',
@@ -76,5 +79,5 @@ export async function setup(start = new Date('2026-11-26T07:00:00Z'), keyFile = 
     return (row as { id: string }).id;
   }
 
-  return { pg, db, app, clock, logs, responses, sendBlobs, call, token, org, keyFile, keyProvider, createProject: (slug: string, organizationId: string) => createProject(db, { slug, organizationId }) };
+  return { pg, db, app, clock, logs, responses, sendBlobs, serverKey, call, token, org, keyFile, keyProvider, createProject: (slug: string, organizationId: string) => createProject(db, { slug, organizationId }) };
 }

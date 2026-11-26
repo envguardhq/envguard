@@ -6,7 +6,7 @@
  */
 import { and, desc, eq } from 'drizzle-orm';
 import type { Hono } from 'hono';
-import { compareVersions, parseManifest, resolveSpec, validateValue, type VarSpec } from '@envguard/core';
+import { compareVersions, parseManifest, resolveSpec, validateValue, validateValueCode, type VarSpec } from '@envguard/core';
 import { manifests, projects, snapshots, users, vaultValues } from '../db/schema.js';
 import { fail, type AppCtx, type Ctx, type Env } from '../http.js';
 import type { Vault } from '../vault/vault.js';
@@ -17,10 +17,21 @@ async function body(c: Ctx): Promise<Record<string, unknown>> {
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw fail(400, 'Body must be a JSON object', { code: 'body_invalid' });
   return data as Record<string, unknown>;
 }
+/** SEC-09: a value version is a positive int4 – anything else is a 400, never a database error. */
+const versionOf = (v: unknown): number => {
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < 1 || v > 2147483647) throw fail(400, 'version must be a positive integer', { code: 'invalid_version' });
+  return v;
+};
 const str = (v: unknown, name: string) => {
   if (typeof v !== 'string' || !v) throw fail(400, `${name} is required`, { code: 'field_required', field: name });
   return v;
 };
+
+/**
+ * SEC-06: whoever has env:report gets the environment's fingerprint key, so a fingerprint plus that key lets them test
+ * guesses of weak secrets offline. Fingerprints are therefore shown only to principals who may reveal the value anyway.
+ */
+export const seesFingerprints = (p: { principal: { permissions: ReadonlySet<string> } }) => p.principal.permissions.has('vault:reveal');
 
 export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
   const { db } = ctx;
@@ -40,17 +51,20 @@ export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
     if (!newest) return;
     const bad = Object.entries(parseManifest(JSON.stringify(newest.manifest)).vars)
       .filter(([, spec]) => spec.source === `vault:${path}`)
-      .map(([key, spec]) => [key, validateValue(resolveSpec(spec as VarSpec, env), value)] as const)
-      .filter((x): x is readonly [string, string] => x[1] !== null);
+      .map(([key, spec]) => [key, resolveSpec(spec as VarSpec, env)] as const)
+      .filter(([, spec]) => validateValueCode(spec, value) !== null);
     if (bad.length) {
+      // reasons: English (API); problems: { code, params } for the web's reason_<code> texts (QA-08)
       throw fail(422, `The value is not valid for ${bad.map(([k]) => k).join(', ')} – send force: true to save it anyway`, {
-        code: 'vault_value_invalid', variables: bad.map(([k]) => k), reasons: bad.map(([, r]) => r), manifestVersion: newest.version,
+        code: 'vault_value_invalid', variables: bad.map(([k]) => k), reasons: bad.map(([, s]) => validateValue(s, value)), problems: bad.map(([, s]) => validateValueCode(s, value)), manifestVersion: newest.version,
       });
     }
   };
 
   app.get('/api/v1/vault', async (c) => {
     const u = ctx.user(c);
+    // SEC-13: the vault's state, backup method and projects are not for every role
+    if (!u.permissions.has('vault:read') && !u.permissions.has('system:manage')) throw fail(403, 'Your role does not allow vault:read', { code: 'forbidden_permission', permission: 'vault:read' });
     const s = await vault.state(u.organizationId);
     const ps = await db.select({ slug: projects.slug, enabledAt: projects.vaultEnabledAt }).from(projects).where(eq(projects.organizationId, u.organizationId)).orderBy(projects.slug);
     return c.json({
@@ -104,8 +118,9 @@ export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
   app.get('/api/v1/projects/:p/vault', async (c) => {
     const p = await ctx.project(c, 'vault:read');
     ctx.user(c);
+    await vault.upgradeFingerprints(p.organizationId, p.id);
     const rows = await db
-      .select({ env: vaultValues.env, path: vaultValues.path, version: vaultValues.version, fingerprint: vaultValues.fingerprint, createdAt: vaultValues.createdAt, by: users.email })
+      .select({ env: vaultValues.env, path: vaultValues.path, version: vaultValues.version, fingerprint: vaultValues.fingerprint, scheme: vaultValues.fingerprintScheme, createdAt: vaultValues.createdAt, by: users.email })
       .from(vaultValues)
       .leftJoin(users, and(eq(users.organizationId, vaultValues.organizationId), eq(users.id, vaultValues.createdByUserId)))
       .where(and(eq(vaultValues.organizationId, p.organizationId), eq(vaultValues.projectId, p.id)))
@@ -122,7 +137,7 @@ export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
       }
     }
     const snaps = await db
-      .selectDistinctOn([snapshots.env], { env: snapshots.env, items: snapshots.items, createdAt: snapshots.createdAt })
+      .selectDistinctOn([snapshots.env], { env: snapshots.env, items: snapshots.items, scheme: snapshots.fingerprintScheme, createdAt: snapshots.createdAt })
       .from(snapshots)
       .where(and(eq(snapshots.organizationId, p.organizationId), eq(snapshots.projectId, p.id)))
       .orderBy(snapshots.env, desc(snapshots.createdAt));
@@ -132,12 +147,13 @@ export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
       enabled: proj?.enabledAt != null,
       manifestVersion: newest?.version ?? null,
       unused: [...usedBy.keys()].filter((path) => !latest.some((r) => r.path === path)).map((path) => ({ path, usedBy: usedBy.get(path) })),
-      items: latest.map((r) => {
+      items: latest.map(({ scheme, ...r }) => {
         const keys = usedBy.get(r.path) ?? [];
         const snap = snaps.find((s) => s.env === r.env);
         const seen = keys.map((k) => (snap?.items as SnapshotItem[] | undefined)?.find((i) => i.key === k)?.fingerprint).filter(Boolean);
-        const deployed = !snap || !keys.length ? 'unknown' : seen.length && seen.every((f) => f === r.fingerprint) ? 'current' : 'stale';
-        return { ...r, usedBy: keys, deployed };
+        // fingerprints of different schemes (SEC-06: project key vs environment key) are never compared
+        const deployed = !snap || !keys.length || snap.scheme !== scheme ? 'unknown' : seen.length && seen.every((f) => f === r.fingerprint) ? 'current' : 'stale';
+        return { ...r, fingerprint: seesFingerprints(p) ? r.fingerprint : null, usedBy: keys, deployed };
       }),
     });
   });
@@ -161,13 +177,14 @@ export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
     ctx.user(c);
     const env = str(c.req.query('env'), 'env');
     const path = str(c.req.query('path'), 'path');
+    await vault.upgradeFingerprints(p.organizationId, p.id);
     const rows = await db
       .select({ version: vaultValues.version, fingerprint: vaultValues.fingerprint, keyVersion: vaultValues.keyVersion, createdAt: vaultValues.createdAt, by: users.email })
       .from(vaultValues)
       .leftJoin(users, and(eq(users.organizationId, vaultValues.organizationId), eq(users.id, vaultValues.createdByUserId)))
       .where(and(eq(vaultValues.organizationId, p.organizationId), eq(vaultValues.projectId, p.id), eq(vaultValues.env, env), eq(vaultValues.path, path)))
       .orderBy(desc(vaultValues.version));
-    return c.json({ env, path, versions: rows });
+    return c.json({ env, path, versions: seesFingerprints(p) ? rows : rows.map((r) => ({ ...r, fingerprint: null })) });
   });
 
   app.post('/api/v1/projects/:p/vault/rollback', async (c) => {
@@ -177,7 +194,7 @@ export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
     const b = await body(c);
     const env = str(b.env, 'env');
     const path = str(b.path, 'path');
-    const target = Number(b.version);
+    const target = versionOf(b.version);
     const old = await vault.read(p.organizationId, p.id, env, path, target);
     if (!old) throw fail(404, `Version ${b.version} not found`, { code: 'version_not_found' });
     await checkValue(p, env, path, old.value, b.force === true);
@@ -194,9 +211,9 @@ export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
     const b = await body(c);
     const env = str(b.env, 'env');
     const path = str(b.path, 'path');
-    const r = await vault.read(p.organizationId, p.id, env, path, b.version === undefined ? undefined : Number(b.version));
+    const r = await vault.read(p.organizationId, p.id, env, path, b.version === undefined ? undefined : versionOf(b.version));
     if (!r) throw fail(404, 'No such value', { code: 'value_not_found' });
-    await ctx.audit({ organizationId: p.organizationId, ...ctx.actor(c), action: 'vault.reveal', projectId: p.id, env, key: path });
+    await ctx.audit({ organizationId: p.organizationId, ...ctx.actor(c), action: 'vault.reveal', projectId: p.id, env, key: path, toVersion: String(r.version) });
     return c.json({ value: r.value, version: r.version });
   });
 
@@ -218,7 +235,7 @@ export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
     for (const path of paths) {
       const r = await vault.read(p.organizationId, p.id, env, path);
       values[path] = r?.value ?? null;
-      if (r) await ctx.audit({ organizationId: p.organizationId, ...ctx.actor(c), action: 'vault.read', projectId: p.id, env, key: path });
+      if (r) await ctx.audit({ organizationId: p.organizationId, ...ctx.actor(c), action: 'vault.read', projectId: p.id, env, key: path, toVersion: String(r.version) });
     }
     return c.json({ env, values });
   });

@@ -83,6 +83,20 @@ describe('loadConfig', () => {
     expect(loadConfig(io(root, { cwd: join(root, 'app'), platform: 'win32' })).warnings).toEqual([]);
   });
 
+  it('warns when a token-bearing .envguardrc.local is readable by others (SEC-24)', () => {
+    const root = project();
+    writeFileSync(join(root, 'app/.envguardrc.local'), '//h/:_authToken = egp_LOCAL\n');
+    chmodSync(join(root, 'app/.envguardrc.local'), 0o644);
+    expect(loadConfig(io(root, { cwd: join(root, 'app') })).warnings).toEqual([
+      '.envguardrc.local holds a token and is accessible by others (mode 0644); run: chmod 600 .envguardrc.local',
+    ]);
+    chmodSync(join(root, 'app/.envguardrc.local'), 0o600);
+    expect(loadConfig(io(root, { cwd: join(root, 'app') })).warnings).toEqual([]);
+    writeFileSync(join(root, 'app/.envguardrc.local'), 'profile.local.path = ./x.env\n'); // no token → mode does not matter
+    chmodSync(join(root, 'app/.envguardrc.local'), 0o644);
+    expect(loadConfig(io(root, { cwd: join(root, 'app') })).warnings).toEqual([]);
+  });
+
   it('reports a malformed rc with file and line (exit 2)', async () => {
     const root = tmpTree({ '.git/HEAD': '', '.envguardrc': 'project = x\noops\n' });
     const r = await run(['config', 'list'], { cwd: root });

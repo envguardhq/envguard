@@ -5,51 +5,29 @@
  * The recipient endpoints under /api/v1/s/ are public: loading /meta never consumes the link (Slack/Teams previews),
  * only POST /open does – atomically, in one UPDATE.
  * Who may send: a signed-in user with `send`, or a personal token (egp_) acting for the user who created it, as long as
- * that user is active and the role allows `send` (token scopes do not gate Send – it is not project data).
+ * that user is active (checked in authenticate) and the role allows `send` (token scopes do not gate Send – it is not
+ * project data). At most MAX_ACTIVE_SENDS links per user are active at a time (SEC-04: disk).
  * Extra password: Argon2id in the sender's browser/CLI wraps the key in the link (#p=); the server only stores the flag
  * and requires it for private keys.
  */
-import { and, desc, eq, gt, isNull, lt, lte, sql } from 'drizzle-orm';
+import { and, count, desc, eq, gt, isNull, lt, lte, sql } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import { getConnInfo } from '@hono/node-server/conninfo';
 import { ROLE_PERMISSIONS } from '../auth.js';
 import type { BlobStore } from '../blobstore.js';
 import type { Db } from '../db/client.js';
-import { sends, tokens, users, type Role } from '../db/schema.js';
-import { fail, type AppCtx, type Ctx, type Env } from '../http.js';
+import { sends } from '../db/schema.js';
+import { UUID, fail, type AppCtx, type Ctx, type Env } from '../http.js';
 import { uuidv7 } from '../ids.js';
+import { rateLimiter } from '../ratelimit.js';
 
 /** Content up to 10 MB plus the envelope (nonce, tag, encrypted name and type). */
 export const MAX_SEND_BYTES = 10 * 1024 * 1024 + 64 * 1024;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const HOUR = 3_600_000;
 /** Unopened sends stay listed this long after they expire, then the row goes too. */
 const KEEP_EXPIRED_MS = 30 * 86_400_000;
-
-/** ponytail: in-memory, per process, keyed by the socket address – behind a reverse proxy all clients share one bucket; trust X-Forwarded-For from a configured proxy (or move to PostgreSQL) when that matters. */
-const RATE = { max: 30, windowMs: 60_000 };
-function rateLimiter(now: () => Date) {
-  const hits = new Map<string, { n: number; until: number }>();
-  return (ip: string) => {
-    const t = now().getTime();
-    if (hits.size > 10_000) for (const [k, v] of hits) if (v.until <= t) hits.delete(k);
-    const h = hits.get(ip);
-    if (!h || h.until <= t) {
-      hits.set(ip, { n: 1, until: t + RATE.windowMs });
-      return true;
-    }
-    h.n += 1;
-    return h.n <= RATE.max;
-  };
-}
-const ipOf = (c: Ctx) => {
-  try {
-    return getConnInfo(c).remote.address ?? 'unknown';
-  } catch {
-    return 'unknown'; // app.request in tests has no socket
-  }
-};
+/** Not expired, not revoked, views left. ponytail: checked before the insert, so parallel uploads can pass it by a few. */
+export const MAX_ACTIVE_SENDS = 20;
 
 const intParam = (c: Ctx, name: string, fallback: number) => {
   const raw = c.req.query(name) ?? c.req.header(`x-send-${name}`);
@@ -82,20 +60,20 @@ export function sendRoutes(app: Hono<Env>, ctx: AppCtx, blobs: BlobStore) {
       const u = ctx.user(c, 'send');
       return { organizationId: u.organizationId, userId: u.id };
     }
-    const [row] = await db
-      .select({ type: tokens.type, userId: users.id, role: users.role, disabledAt: users.disabledAt })
-      .from(tokens)
-      .innerJoin(users, and(eq(users.organizationId, tokens.organizationId), eq(users.id, tokens.createdByUserId)))
-      .where(and(eq(tokens.organizationId, p.organizationId), eq(tokens.id, p.id)));
-    if (!row || row.type !== 'pat' || row.disabledAt || !ROLE_PERMISSIONS[row.role as Role]?.includes('send')) {
+    if (!p.tokenUser || !ROLE_PERMISSIONS[p.tokenUser.role]?.includes('send')) {
       throw fail(403, 'Send needs a personal token (egp_) of an active user whose role allows send', { code: 'personal_token_required' });
     }
-    return { organizationId: p.organizationId, userId: row.userId };
+    return { organizationId: p.organizationId, userId: p.tokenUser.id };
   };
 
   const MAX_MB = Math.floor(MAX_SEND_BYTES / 1024 / 1024);
-  app.post('/api/v1/send', bodyLimit({ maxSize: MAX_SEND_BYTES, onError: () => { throw fail(413, `Send is limited to ${MAX_MB} MB`, { code: 'send_too_large' }); } }), async (c) => {
+  app.post('/api/v1/send', bodyLimit({ maxSize: MAX_SEND_BYTES, onError: () => { throw fail(413, `Send is limited to ${MAX_MB} MB`, { code: 'send_too_large', maxMb: MAX_MB }); } }), async (c) => {
     const s = await sender(c);
+    const [active] = await db
+      .select({ n: count() })
+      .from(sends)
+      .where(and(eq(sends.organizationId, s.organizationId), eq(sends.createdByUserId, s.userId), gt(sends.expiresAt, ctx.now()), isNull(sends.revokedAt), gt(sends.viewsLeft, 0)));
+    if ((active?.n ?? 0) >= MAX_ACTIVE_SENDS) throw fail(429, `At most ${MAX_ACTIVE_SENDS} active links per user – revoke one or wait until one is opened or expires`, { code: 'send_quota_exceeded', max: MAX_ACTIVE_SENDS });
     if ((c.req.header('content-type') ?? '').split(';')[0]?.trim() !== 'application/octet-stream') throw fail(415, 'Body must be the ciphertext as application/octet-stream', { code: 'content_type_invalid' });
     const privateKey = flagParam(c, 'privateKey');
     const password = flagParam(c, 'password');
@@ -163,7 +141,7 @@ export function sendRoutes(app: Hono<Env>, ctx: AppCtx, blobs: BlobStore) {
   // --- public: the recipient ---------------------------------------------------------------------------------------
   const allow = rateLimiter(ctx.now);
   app.use('/api/v1/s/*', async (c, next) => {
-    if (!allow(ipOf(c))) throw fail(429, 'Too many requests – try again in a minute', { code: 'rate_limited' });
+    if (!allow(ctx.ip(c) ?? 'unknown')) throw fail(429, 'Too many requests – try again in a minute', { code: 'rate_limited' });
     await next();
   });
 

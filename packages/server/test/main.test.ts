@@ -1,5 +1,5 @@
 import { drizzle } from 'drizzle-orm/pglite';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -145,6 +145,34 @@ describe('envguard-server', () => {
     expect(h.out.join('') + h.err.join('')).not.toContain(s.bundle as string);
     const audit = (await h.pg.query<{ action: string }>(`select action from audit_events where action = 'vault.recover'`)).rows;
     expect(audit).toHaveLength(2);
+  });
+
+  it('serve seals plaintext TOTP secrets with a new server.key (0400); reset-2fa clears TOTP and sessions (QA-19)', async () => {
+    const h = await harness();
+    await h.run('migrate');
+    await h.run('create-admin', '--email', 'boss@example.com');
+    await h.pg.query(`update users set totp_secret = 'JBSWY3DPEHPK3PXP', totp_enabled_at = now()`);
+    expect(await h.run('serve')).toBe(0);
+    expect(h.err.join('')).toMatch(/Encrypted 1 TOTP secret\(s\) with the server key/);
+    const keyFile = join(h.io.env.ENVGUARD_DATA_DIR as string, 'server.key');
+    expect(statSync(keyFile).mode & 0o777).toBe(0o400);
+    const key = readFileSync(keyFile, 'utf8');
+    const [u] = (await h.pg.query<{ totp_secret: string | null; totp_secret_sealed: string | null }>('select totp_secret, totp_secret_sealed from users')).rows;
+    expect(u?.totp_secret).toBeNull();
+    expect(u?.totp_secret_sealed).toBeTruthy();
+    expect(await h.run('serve')).toBe(0); // the key file is reused, never replaced
+    expect(readFileSync(keyFile, 'utf8')).toBe(key);
+    expect(h.err.join('')).not.toMatch(/Encrypted/);
+
+    expect(await h.run('reset-2fa', '--email', 'Boss@Example.com')).toBe(0);
+    const [r] = (await h.pg.query<{ totp_secret_sealed: string | null; totp_enabled_at: Date | null }>('select totp_secret_sealed, totp_enabled_at from users')).rows;
+    expect(r).toEqual({ totp_secret_sealed: null, totp_enabled_at: null });
+    expect((await h.pg.query(`select 1 from audit_events where action = 'totp.reset' and actor_type = 'system'`)).rows).toHaveLength(1);
+    const keyB64 = key.trim();
+    expect(h.out.join('') + h.err.join('')).not.toContain(keyB64);
+    expect(h.out.join('') + h.err.join('')).not.toContain(Buffer.from(keyB64, 'base64').toString('hex'));
+    expect(await h.run('reset-2fa', '--email', 'nobody@example.com')).toBe(2);
+    expect(await h.run('reset-2fa')).toBe(2);
   });
 
   it('usage errors exit 2', async () => {

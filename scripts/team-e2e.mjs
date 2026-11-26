@@ -143,7 +143,12 @@ try {
   // tokens: needs a fresh 2FA code
   await page.getByRole('link', { name: 'Tokeny' }).click();
   await page.getByRole('heading', { name: 'Tokeny pre deploy a CLI' }).waitFor();
-  await page.getByLabel('Prostredie').fill('staging');
+  // custom select (no native <select>/<datalist>): open, type a new environment, Enter takes it
+  await page.getByRole('button', { name: /^Prostredie:/ }).click();
+  await page.getByRole('option', { name: 'žiadne', exact: true }).waitFor(); // tokens may stay unbound
+  await page.getByRole('combobox', { name: 'Prostredie' }).fill('staging');
+  await page.keyboard.press('Enter');
+  if ((await page.getByRole('button', { name: /^Prostredie:/ }).textContent())?.trim() !== 'staging') throw new Error('environment select did not take "staging"');
   await page.getByRole('button', { name: /Vytvoriť token/ }).click();
   await page.getByRole('dialog', { name: 'Potvrď kódom 2FA' }).waitFor();
   await page.getByRole('dialog').getByRole('textbox').fill(code(totpSecret, 1));

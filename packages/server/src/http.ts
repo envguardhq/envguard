@@ -8,7 +8,7 @@ import type { auditEvents } from './db/schema.js';
 export type Env = { Variables: { principal: Principal } };
 export type Ctx = Context<Env>;
 
-type Status = 400 | 401 | 403 | 404 | 409 | 410 | 413 | 415 | 422 | 423 | 429;
+type Status = 400 | 401 | 403 | 404 | 409 | 410 | 413 | 415 | 422 | 423 | 429 | 500;
 /** The `code` of an error that sets none – every error answer has one; the web translates by code, `error` is the English fallback. */
 export const STATUS_CODES: Record<number, string> = {
   400: 'invalid_request', 401: 'unauthenticated', 403: 'forbidden', 404: 'not_found', 409: 'conflict', 410: 'gone',
@@ -22,6 +22,7 @@ export class ApiError extends HTTPException {
     this.extra = extra;
   }
 }
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const fail = (status: Status, message: string, extra?: Record<string, unknown>) => new ApiError(status, message, extra);
 
 export const isUniqueViolation = (e: unknown): boolean => {
@@ -36,6 +37,8 @@ export interface AppCtx {
   sql: SqlClient;
   now: () => Date;
   log: (line: string) => void;
+  /** Encrypts TOTP secrets (serverKeyFrom in vault/keys.ts). */
+  serverKey: Uint8Array;
   /** Creates the audit partition for `at` if this process has not yet. Call it before a transaction that writes audit. */
   prepareAudit(at: Date): Promise<void>;
   /** Writes one audit row (in `tx` when given – then call prepareAudit before the transaction). Never pass a value. */
@@ -46,6 +49,8 @@ export interface AppCtx {
   user(c: Ctx, permission?: string): Principal & { kind: 'user'; session: NonNullable<Principal['session']>; user: NonNullable<Principal['user']> };
   /** The user re-authenticated (TOTP) within the last minutes, or 403 { reauthRequired: true }. */
   requireReauth(c: Ctx): void;
+  /** The client's IP (socket, or X-Forwarded-For behind a trusted proxy – ENVGUARD_TRUST_PROXY); null when unknown. */
+  ip(c: Ctx): string | null;
   /** Audit actor fields for the current principal. */
   actor(c: Ctx): { actorType: 'user' | 'token'; actorId: string };
 }

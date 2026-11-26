@@ -2,7 +2,7 @@
 #   docker compose up -d --wait                     PostgreSQL only (for pnpm local:serve on the host)
 #   docker compose --profile app up -d --build      PostgreSQL + envguard-server with the web on http://localhost:8080
 # Everything listens on 127.0.0.1 only; the database password is for this throwaway local database.
-# The vault root key lives in the `envguard-data` volume – separate from `pgdata`, so a database backup never contains it.
+# The vault root key and the server key (server.key, TOTP secrets) live in the `envguard-data` volume – separate from `pgdata`, so a database backup never contains them.
 name: envguard-local
 services:
   postgres:

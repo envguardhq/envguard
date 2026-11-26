@@ -5,6 +5,7 @@
  */
 import { chmodSync, existsSync, linkSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { newKey } from './crypto.js';
 
 export interface KeyProvider {
   readonly kind: 'file' | 'env';
@@ -24,7 +25,7 @@ export class FileKeyProvider implements KeyProvider {
     if (!existsSync(this.path)) return null;
     const text = readFileSync(this.path, 'utf8').trim();
     const key = Buffer.from(text, 'base64');
-    if (key.length !== 32) throw new Error(`Root key file ${this.path} is damaged (expected 32 bytes)`);
+    if (key.length !== 32) throw new Error(`Key file ${this.path} is damaged (expected 32 bytes)`);
     return new Uint8Array(key);
   }
   create(key: Uint8Array): void {
@@ -48,14 +49,14 @@ export class FileKeyProvider implements KeyProvider {
 
 export class EnvKeyProvider implements KeyProvider {
   readonly kind = 'env';
-  constructor(private readonly value: string) {}
+  constructor(private readonly value: string, private readonly name = 'ENVGUARD_ROOT_KEY') {}
   read(): Uint8Array | null {
     const key = Buffer.from(this.value.trim(), 'base64');
-    if (key.length !== 32) throw new Error('ENVGUARD_ROOT_KEY must be 32 bytes in base64');
+    if (key.length !== 32) throw new Error(`${this.name} must be 32 bytes in base64`);
     return new Uint8Array(key);
   }
   describe() {
-    return 'environment variable ENVGUARD_ROOT_KEY';
+    return `environment variable ${this.name}`;
   }
 }
 
@@ -64,4 +65,23 @@ export function keyProviderFrom(env: Record<string, string | undefined>, cwd: st
   if (env.ENVGUARD_ROOT_KEY) return new EnvKeyProvider(env.ENVGUARD_ROOT_KEY);
   const dir = env.ENVGUARD_DATA_DIR ?? `${cwd}/data`;
   return new FileKeyProvider(env.ENVGUARD_ROOT_KEY_FILE ?? `${dir}/root.key`);
+}
+
+/**
+ * Server key (QA-19): encrypts the TOTP secrets of local accounts. Unlike the vault root key it exists from the first
+ * start: ENVGUARD_SERVER_KEY (base64, read-only) wins; otherwise ENVGUARD_SERVER_KEY_FILE or <ENVGUARD_DATA_DIR>/server.key,
+ * created (0400) when missing. Lost key = nobody passes TOTP; `envguard-server reset-2fa --email E` is the way out.
+ */
+export function serverKeyFrom(env: Record<string, string | undefined>, cwd: string): { key: Uint8Array; describe: string } {
+  if (env.ENVGUARD_SERVER_KEY) {
+    const p = new EnvKeyProvider(env.ENVGUARD_SERVER_KEY, 'ENVGUARD_SERVER_KEY');
+    return { key: p.read() as Uint8Array, describe: p.describe() };
+  }
+  const p = new FileKeyProvider(env.ENVGUARD_SERVER_KEY_FILE ?? `${env.ENVGUARD_DATA_DIR ?? `${cwd}/data`}/server.key`);
+  let key = p.read();
+  if (!key) {
+    p.create(newKey());
+    key = p.read() as Uint8Array;
+  }
+  return { key, describe: p.describe() };
 }

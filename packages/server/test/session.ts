@@ -1,6 +1,6 @@
 /** A signed-in browser for API tests: session cookie + CSRF, and users with TOTP. */
 import { Secret, TOTP } from 'otpauth';
-import { hashPassword } from '../src/auth.js';
+import { hashPassword, sealPlainTotpSecrets } from '../src/auth.js';
 import { users } from '../src/db/schema.js';
 import type { setup } from './helpers.js';
 
@@ -43,7 +43,7 @@ export function browser(t: { app: { request: (input: string, init?: RequestInit)
   };
 }
 
-export async function admin(t: Awaited<ReturnType<typeof setup>>, org: string, opts: { totp?: boolean; role?: string; email?: string } = {}) {
+export async function admin(t: Pick<Awaited<ReturnType<typeof setup>>, 'db' | 'serverKey'>, org: string, opts: { totp?: boolean; role?: string; email?: string } = {}) {
   const secret = new Secret({ size: 20 }).base32;
   const email = opts.email ?? 'admin@example.com';
   await t.db.insert(users).values({
@@ -54,6 +54,7 @@ export async function admin(t: Awaited<ReturnType<typeof setup>>, org: string, o
     passwordHash: await hashPassword('correct horse battery'),
     ...(opts.totp === false ? {} : { totpSecret: secret, totpEnabledAt: new Date('2026-11-01T00:00:00Z') }),
   });
+  await sealPlainTotpSecrets(t.db, t.serverKey); // as at server start: legacy plaintext → sealed (QA-19)
   return { email, password: 'correct horse battery', secret };
 }
 

@@ -28,6 +28,7 @@ import { keyProviderFrom, type KeyProvider } from './vault/keys.js';
 import { Vault, VaultError } from './vault/vault.js';
 import type { BlobStore } from './blobstore.js';
 import { authenticate } from './tokens.js';
+import { clientIp, rateLimiter } from './ratelimit.js';
 
 export interface AppOptions {
   db: Db;
@@ -41,11 +42,25 @@ export interface AppOptions {
   publicUrl?: string;
   /** Where the vault root key lives (file 0400 or ENVGUARD_ROOT_KEY). */
   keyProvider?: KeyProvider;
+  /** Encrypts TOTP secrets at rest (serverKeyFrom). */
+  serverKey: Uint8Array;
   /** Send ciphertexts (FileBlobStore under ENVGUARD_DATA_DIR/send in `serve`). */
   sendBlobs: BlobStore;
+  /** ENVGUARD_TRUST_PROXY: take the client IP from X-Forwarded-For (only behind a proxy that sets it). Default: the socket address. */
+  trustProxy?: boolean;
 }
 
 const PUBLIC = new Set(['/api/v1/auth/login', '/api/v1/auth/passkey/login/options', '/api/v1/auth/passkey/login/verify']);
+/** Log lines carry client input (ids in driver errors…): control characters would let it forge lines (SEC-09). */
+/** SEC-08: `Origin: null` (sandboxed iframe, file://) or garbage is simply not this origin. URL.parse needs Node 22.1. */
+const hostOf = (origin: string) => {
+  try {
+    return new URL(origin).host;
+  } catch {
+    return null;
+  }
+};
+const oneLine = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ');
 /** Send recipient: no account, the link is the credential (routes/send.ts, rate-limited per IP). */
 const PUBLIC_SEND = /^\/api\/v1\/s\/[^/]+\/(meta|open)$/;
 // 'wasm-unsafe-eval': libsodium (Send encryption in the browser) is WebAssembly; it allows compiling WASM, not JS eval
@@ -79,6 +94,7 @@ export function createApp(opts: AppOptions) {
     sql: opts.sql,
     now,
     log,
+    serverKey: opts.serverKey,
     prepareAudit,
     async audit(event, tx) {
       const occurredAt = event.occurredAt ?? now();
@@ -103,6 +119,7 @@ export function createApp(opts: AppOptions) {
       const s = c.get('principal').session;
       if (!s?.reauthAt || now().getTime() - s.reauthAt.getTime() > REAUTH_MS) throw fail(403, 'Confirm with a code from your authenticator app', { code: 'reauth_required', reauthRequired: true });
     },
+    ip: (c) => clientIp(c, opts.trustProxy ?? false),
     actor(c) {
       const p = c.get('principal');
       return { actorType: p.kind, actorId: p.id };
@@ -111,12 +128,12 @@ export function createApp(opts: AppOptions) {
 
   app.onError((e, c) => {
     if (e instanceof ApiError) return c.json({ error: e.message, code: STATUS_CODES[e.status], ...e.extra }, e.status);
-    if (e instanceof VaultError) return c.json({ error: e.message, code: e.code ?? STATUS_CODES[e.status] }, e.status);
+    if (e instanceof VaultError) return c.json({ error: e.message, code: e.code ?? STATUS_CODES[e.status], ...e.extra }, e.status);
     if (e instanceof HTTPException) return c.json({ error: e.message, code: STATUS_CODES[e.status] ?? 'error' }, e.status);
     // Drizzle wraps driver errors with the SQL and its parameters (token hashes…) – log only the innermost driver error
     let root: Error = e;
     while (root.cause instanceof Error) root = root.cause;
-    log(`envguard-server: internal error: ${root.name}: ${root.message}`);
+    log(oneLine(`envguard-server: internal error: ${root.name}: ${root.message}`));
     return c.json({ error: 'Internal error', code: 'internal' }, 500);
   });
 
@@ -126,18 +143,25 @@ export function createApp(opts: AppOptions) {
     await next();
   });
 
+  // SEC-04: every sign-in attempt costs an argon2 hash or a stored challenge – limited per client IP (shared bucket)
+  const signIn = rateLimiter(now);
+  app.use('/api/v1/*', async (c, next) => {
+    if (PUBLIC.has(c.req.path) && !signIn(ctx.ip(c) ?? 'unknown')) throw fail(429, 'Too many sign-in attempts – try again in a minute', { code: 'rate_limited' });
+    await next();
+  });
+
   app.use('/api/v1/*', async (c, next) => {
     if (PUBLIC.has(c.req.path) || PUBLIC_SEND.test(c.req.path)) return next();
     let principal: Principal | null = null;
     const bearer = c.req.header('authorization');
     if (bearer !== undefined) {
       const t = await authenticate(db, bearer, now());
-      if (t) principal = { kind: 'token', organizationId: t.organizationId, id: t.id, permissions: new Set(t.scopes), projectId: t.projectId, env: t.env };
+      if (t) principal = { kind: 'token', organizationId: t.organizationId, id: t.id, permissions: new Set(t.scopes), projectId: t.projectId, env: t.env, ...(t.user ? { tokenUser: t.user } : {}) };
     } else {
       principal = await sessionPrincipal(db, getCookie(c, SESSION_COOKIE), now());
       if (principal && !['GET', 'HEAD'].includes(c.req.method)) {
         const origin = c.req.header('origin');
-        if (origin !== undefined && new URL(origin).host !== c.req.header('host')) throw fail(403, 'Cross-origin request refused', { code: 'cross_origin' });
+        if (origin !== undefined && hostOf(origin) !== c.req.header('host')) throw fail(403, 'Cross-origin request refused', { code: 'cross_origin' });
         if (!safeEqual(c.req.header('x-csrf-token') ?? '', principal.session?.csrf ?? '')) throw fail(403, 'Missing or wrong CSRF token – reload the page', { code: 'csrf_invalid' });
       }
       if (principal?.session?.setupRequired.length && !c.req.path.startsWith('/api/v1/auth/')) {

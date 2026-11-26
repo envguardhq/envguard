@@ -1,12 +1,14 @@
 /**
  * Environment Inspector, team mode: two environments compared from their latest snapshots
- * (state + HMAC fingerprint with the project key – never a value). The server cannot reach target servers,
+ * (state + HMAC fingerprint with the environment's own key – never a value; fingerprints of two environments are
+ * therefore not comparable, SEC-06). The server cannot reach target servers,
  * so instead of a sync button it shows the command to run.
  */
 import { useEffect, useMemo, useState } from 'react';
 import { isSensitive, parseManifest, type Manifest } from '@envguard/core';
 import { pickEnvs, snapshotRows, syncCommand, type SnapshotItem } from '../model.js';
 import { Badge, Message, PageHeader, Loader } from '../ui.js';
+import { Select } from '../Select.js';
 import { ago, api } from './api.js';
 import type { Screen } from './TeamApp.js';
 import { useProject } from './useProject.js';
@@ -77,21 +79,22 @@ export function TeamInspector({ s }: { s: Screen }) {
   if (projects && !projects.length) return <Message title={t('noProjects')} text={t('noProjectsText')} />;
   if (!envs) return <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} />;
   const cell = (x?: { state: string; fingerprint?: string }) =>
-    !x || x.state === 'missing' ? <Badge tone="removed">{t('inspMissing')}</Badge> : x.state === 'empty' ? <Badge tone="changed">{t('inspEmpty')}</Badge> : <code className="font-mono text-[13px]">SET · {x.fingerprint}</code>;
+    !x || x.state === 'missing' ? <Badge tone="removed">{t('inspMissing')}</Badge> : x.state === 'empty' ? <Badge tone="changed">{t('inspEmpty')}</Badge> : <code className="font-mono text-[13px]">{x.fingerprint ? `SET · ${x.fingerprint}` : 'SET'}</code>; // fingerprints only for vault:reveal (SEC-06)
   // picking the other side's env swaps the sides, so both never show the same env
   const pick = (value: string, other: string, set: (v: string) => void, setOther: (v: string) => void, label: string) => (
     <label className="flex flex-col gap-1.5 text-xs font-semibold text-ink-2">
       {label}
-      <select
-        className={`${input} w-auto font-mono`}
+      <Select
+        label={label}
+        className={`${input} w-auto min-w-32 font-semibold`}
+        mono
         value={value}
-        onChange={(e) => {
-          if (e.target.value === other) setOther(value);
-          set(e.target.value);
+        onChange={(x) => {
+          if (x === other) setOther(value);
+          set(x);
         }}
-      >
-        {envs.map((e) => <option key={e.env} value={e.env}>{e.env}</option>)}
-      </select>
+        options={envs.map((e) => e.env)}
+      />
     </label>
   );
   const shown = onlyDiff && !single ? rows.filter((r) => !r.same) : rows;
@@ -107,9 +110,7 @@ export function TeamInspector({ s }: { s: Screen }) {
           {projects && projects.length > 1 && (
             <label className="flex flex-col gap-1.5 text-xs font-semibold text-ink-2">
               {t('project')}
-              <select className={`${input} w-auto font-mono`} value={project ?? ''} onChange={(e) => setProject(e.target.value)}>
-                {projects.map((p) => <option key={p.slug}>{p.slug}</option>)}
-              </select>
+              <Select label={t('project')} className={`${input} w-auto min-w-40 font-semibold`} mono value={project ?? ''} onChange={setProject} options={projects.map((p) => p.slug)} />
             </label>
           )}
           {envs.length > 1 && pick(left, right, setLeft, setRight, t('inspLeft'))}
@@ -146,7 +147,7 @@ export function TeamInspector({ s }: { s: Screen }) {
                   {!single && <td className={td}>{cell(r.r)}</td>}
                   {!single && (
                     <td className={td}>
-                      {r.sameSecret ? <Badge tone="removed">{t('inspSameSecret')}</Badge> : r.same ? <Badge tone="added">=</Badge> : <Badge tone="changed">≠</Badge>}
+                      {!r.comparable ? <Badge tone="neutral">{t('inspNotComparable')}</Badge> : r.same ? <Badge tone="added">=</Badge> : <Badge tone="changed">≠</Badge>}
                     </td>
                   )}
                 </tr>

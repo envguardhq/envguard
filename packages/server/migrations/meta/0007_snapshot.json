@@ -1,5 +1,5 @@
 {
-  "id": "c30392bb-182a-4c38-9b04-333dd538fe6a",
+  "id": "e88db980-d62c-4c22-8ac0-74f692a96484",
   "prevId": "77628540-ed69-4bd8-a44a-ac901b3759b9",
   "version": "7",
   "dialect": "postgresql",
@@ -132,11 +132,11 @@
       "checkConstraints": {
         "audit_events_actor_type": {
           "name": "audit_events_actor_type",
-          "value": "\"audit_events\".\"actor_type\" in ('user', 'token', 'system', 'anonymous')"
+          "value": "actor_type in ('user', 'token', 'system', 'anonymous')"
         },
         "audit_events_action": {
           "name": "audit_events_action",
-          "value": "\"audit_events\".\"action\" in ('publish', 'sync', 'generate', 'rename', 'remove', 'token.create', 'token.revoke', 'login', 'login.failed', 'logout', 'reauth', 'totp.enroll', 'totp.reset', 'password.change', 'passkey.add', 'passkey.remove', 'session.revoke', 'user.create', 'user.update', 'project.create', 'snapshot', 'fingerprint_key.read', 'env.reveal', 'vault.setup', 'vault.recover', 'vault.recovery_test', 'vault.write', 'vault.reveal', 'vault.read', 'vault.rollback', 'send.create', 'send.open', 'send.revoke')"
+          "value": "action in ('publish', 'sync', 'generate', 'rename', 'remove', 'token.create', 'token.revoke', 'login', 'login.failed', 'logout', 'reauth', 'totp.enroll', 'totp.reset', 'password.change', 'passkey.add', 'passkey.remove', 'session.revoke', 'user.create', 'user.update', 'project.create', 'snapshot', 'fingerprint_key.read', 'env.reveal', 'vault.setup', 'vault.recover', 'vault.recovery_test', 'vault.write', 'vault.reveal', 'vault.read', 'vault.rollback', 'send.create', 'send.open', 'send.revoke')"
         }
       },
       "isRLSEnabled": false
@@ -1202,6 +1202,12 @@
         },
         "totp_secret": {
           "name": "totp_secret",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "totp_secret_sealed": {
+          "name": "totp_secret_sealed",
           "type": "text",
           "primaryKey": false,
           "notNull": false

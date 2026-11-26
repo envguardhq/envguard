@@ -27,7 +27,7 @@ describe('guessKind', () => {
     ['RATIO', '0.5', 'number'],
     ['DEBUG', 'false', 'boolean'],
     ['APP_URL', 'https://x.sk', 'url'],
-    ['DATABASE_URL', 'postgres://u:p@db/x', 'url'],
+    ['DATABASE_URL', 'postgres://u:p@db/x', 'secret'], // SEC-16: a password in the URL
     ['MAIL_FROM', 'a@b.sk', 'email'],
     ['DB_PASSWORD', 'x', 'secret'],
     ['API_TOKEN', 'abc', 'secret'],
@@ -58,6 +58,21 @@ describe('envguard init', () => {
     expect(r.stderr).toContain('skipped my.dotted.key');
     expect(readFileSync(join(dir, '.envguardrc'), 'utf8')).toMatch(/^project = .+\n[\s\S]*\[profile\.local\]\ndriver = file\npath = \.\/\.env\n/);
     expect(r.stdout + r.stderr).not.toContain(SENTINEL);
+  });
+
+  it('URLs with a password or a credential parameter are guessed as secret (SEC-16)', () => {
+    for (const v of ['postgres://app:pw@db/prod', 'postgresql://db/app?user=app&password=x', 'https://h/x?sig=abc', 'redis://:pw@cache:6379', 'jdbc:mysql://u:pw@h/db']) expect(guessKind('SOME_URL', v), v).toBe('secret');
+    for (const v of ['https://shop.example.sk', 'postgres://db:5432/app', 'https://user@host/x']) expect(guessKind('SOME_URL', v), v).toBe('url');
+  });
+
+  it('adds .envguardrc.local to .gitignore once (SEC-24)', async () => {
+    const root = tmpTree({ '.env': 'A=1\n', '.gitignore': 'node_modules\n' });
+    expect((await run(['init'], { cwd: root })).code).toBe(0);
+    expect((await run(['init', '--force'], { cwd: root })).code).toBe(0);
+    expect(readFileSync(join(root, '.gitignore'), 'utf8')).toBe('node_modules\n.envguardrc.local\n');
+    const fresh = tmpTree({ '.env': 'A=1\n' });
+    await run(['init'], { cwd: fresh });
+    expect(readFileSync(join(fresh, '.gitignore'), 'utf8')).toBe('.envguardrc.local\n');
   });
 
   it('does not overwrite existing files without --force', async () => {

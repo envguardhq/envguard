@@ -2,7 +2,7 @@
  * Local file driver. Write procedure (docs/ANALYSIS.md → Postup zápisu):
  * lock → etag check → backup `.env.bak.<ts>` (cp -p semantics) → temp file + fsync + rename → keep 5 backups.
  * - A symlinked .env (release directories) is resolved: temp file, backups and lock live next to the real file.
- * - The lock is a directory `<file>.lock.d` (mkdir is atomic everywhere); the ssh driver uses the same one.
+ * - The lock is a directory `<file>.lock.d` (mkdir is atomic everywhere) with an owner file; the ssh driver uses the same one.
  * - File system failures (permissions, full disk) exit with 6 and never leave a temp file behind.
  */
 import { createHash, randomBytes } from 'node:crypto';
@@ -180,21 +180,51 @@ export class FileDriver implements EnvStoreDriver {
     };
   }
 
+  /**
+   * The lock directory holds `owner.<random token>`. A stale lock (older than STALE_LOCK_MS) is taken over by
+   * renaming the owner file seen as stale to our own: rename is atomic, so of several runs only one wins, and a lock
+   * that changed hands meanwhile has another owner file, so it is never taken. The rename also refreshes the
+   * directory mtime. Release removes the lock only while our owner file is still in it.
+   * A lock without an owner file (made by the ssh driver, or a run that died right after mkdir) is claimed with
+   * mkdir `claim` inside it, checked to still be the same directory (inode).
+   */
   private async acquire(): Promise<() => Promise<void>> {
     const { lockDir } = await this.real();
+    const token = randomBytes(16).toString('hex');
+    const mine = join(lockDir, `owner.${token}`);
+    const release = async () => {
+      // ponytail: check-then-rm leaves a microsecond window if our own lock went stale and was taken over just now
+      if (await fs.stat(mine).then(() => true, () => false)) await fs.rm(lockDir, { recursive: true, force: true });
+    };
     const deadline = Date.now() + (this.opts.lockTimeoutMs ?? 10_000);
     for (;;) {
-      try {
-        await fs.mkdir(lockDir);
-        return async () => void (await fs.rm(lockDir, { recursive: true, force: true }));
-      } catch (e) {
-        if (codeOf(e) !== 'EEXIST') throw unreachable('lock', this.path, e);
+      const made = await fs.mkdir(lockDir).then(
+        () => true,
+        (e) => (codeOf(e) === 'EEXIST' ? false : Promise.reject(unreachable('lock', this.path, e))),
+      );
+      if (made) {
+        await fs.writeFile(mine, '', { flag: 'wx', mode: 0o600 }).catch(async (e) => {
+          await fs.rm(lockDir, { recursive: true, force: true });
+          throw unreachable('lock', this.path, e);
+        });
+        return release;
       }
-      const age = await fs.stat(lockDir).then((s) => Date.now() - s.mtimeMs, () => 0);
-      if (age > STALE_LOCK_MS) {
-        // take over atomically: only one run can rename the stale lock away
-        const aside = `${lockDir}.stale-${randomBytes(4).toString('hex')}`;
-        if (await fs.rename(lockDir, aside).then(() => true, () => false)) await fs.rm(aside, { recursive: true, force: true });
+      // the owner first, then the age: an owner file seen here is at least as old as the mtime read next
+      const owner = await fs.readdir(lockDir).then(
+        (names) => names.find((n) => n.startsWith('owner.')) ?? null,
+        (e) => (codeOf(e) === 'ENOENT' ? undefined : Promise.reject(unreachable('lock', this.path, e))),
+      );
+      const st = owner === undefined ? undefined : await fs.stat(lockDir).catch(() => undefined);
+      if (!st) continue; // released meanwhile
+      if (Date.now() - st.mtimeMs > STALE_LOCK_MS) {
+        if (owner) {
+          if (await fs.rename(join(lockDir, owner), mine).then(() => true, () => false)) return release;
+        } else if (await fs.mkdir(join(lockDir, 'claim')).then(() => true, () => false)) {
+          // ponytail: ssh locks have no owner file; inode reuse after rm + mkdir could fool this check (ext4)
+          const same = await fs.stat(lockDir).then((now) => now.ino === st.ino && now.dev === st.dev, () => false);
+          if (same && (await fs.writeFile(mine, '', { flag: 'wx', mode: 0o600 }).then(() => true, () => false))) return release;
+          if (!same) await fs.rmdir(join(lockDir, 'claim')).catch(() => {});
+        }
         continue;
       }
       if (Date.now() > deadline) {

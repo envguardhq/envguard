@@ -4,9 +4,12 @@ import { annotateDiff, parseManifest, type Manifest } from '@envguard/core';
 import { ReleaseDiff } from '../ReleaseDiff.js';
 import type { Info, ReleaseDiffResponse } from '../types.js';
 import { Message, Loader } from '../ui.js';
+import { Select } from '../Select.js';
 import { api } from './api.js';
 import type { Screen } from './TeamApp.js';
 import { replaceQuery, useProject } from './useProject.js';
+
+const PROFILES = [{ name: 'prod', env: 'prod', confirm: true }];
 
 interface ProjectList {
   projects: { slug: string; name: string; latestVersion: string | null }[];
@@ -24,14 +27,17 @@ export function TeamDiff({ s }: { s: Screen }) {
   }, []);
   useEffect(() => {
     if (!project) return;
-    setInfo(null);
+    let live = true; // the answer for a project picked before must not overwrite the current one
     api.get<{ versions: { version: string }[] }>(`/api/v1/projects/${encodeURIComponent(project)}/manifests`).then(
       (r) => {
         const versions = r.versions.map((v) => v.version);
-        setInfo({ cliVersion: '', project, versions, latest: versions.at(-1) ?? null, profiles: [{ name: 'prod', env: 'prod', confirm: true }] });
+        if (live) setInfo({ cliVersion: '', project, versions, latest: versions.at(-1) ?? null, profiles: PROFILES });
       },
-      (e: Error) => setError(e.message),
+      (e: Error) => live && setError(e.message),
     );
+    return () => {
+      live = false;
+    };
   }, [project]);
 
   const cache = useState(() => new Map<string, Promise<Manifest>>())[0];
@@ -50,19 +56,26 @@ export function TeamDiff({ s }: { s: Screen }) {
 
   if (error) return <Message title={t('errorTitle')} text={error} />;
   if (projects && !projects.length) return <Message title={t('noProjects')} text={t('noProjectsText')} />;
-  // info of the previous project must not mount the diff of the new one
-  if (!info || info.project !== project) return <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} />;
+  if (!project) return <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} />;
+  // while the versions of a newly picked project load, ReleaseDiff shows its header (this project select keeps the
+  // focus, UX-14) and a loader – never the versions of the previous project
+  const fresh = info?.project === project;
   return (
-    <ReleaseDiff key={project} info={info} t={t} profile="prod" load={load}>
+    <ReleaseDiff info={fresh && info ? info : { cliVersion: '', project, versions: [], latest: null, profiles: PROFILES }} loading={!fresh} t={t} profile="prod" load={load}>
       {projects && projects.length > 1 && (
         <label className="flex flex-col gap-1.5 text-xs font-semibold text-ink-2">
           {t('project')}
-          <select value={project ?? ''} onChange={(e) => {
+          <Select
+            label={t('project')}
+            value={project ?? ''}
+            onChange={(x) => {
               replaceQuery({ from: null, to: null }); // versions of the previous project
-              setProject(e.target.value);
-            }} className="font-mono min-h-11 pl-3.5 pr-9 rounded-[10px] bg-white text-[15px] font-semibold text-ink border border-[#D0D5DD]">
-            {projects.map((p) => <option key={p.slug} value={p.slug}>{p.slug}</option>)}
-          </select>
+              setProject(x);
+            }}
+            options={projects.map((p) => p.slug)}
+            mono
+            className="min-w-40 min-h-11 px-3.5 rounded-[10px] bg-white text-[15px] font-semibold text-ink border border-[#D0D5DD]"
+          />
         </label>
       )}
     </ReleaseDiff>

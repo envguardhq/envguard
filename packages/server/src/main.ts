@@ -3,11 +3,13 @@
  *   migrate [--dry-run]                       apply pending migrations (or list them)
  *   create-project <slug> [--name N]          first steps before users exist
  *   create-admin --email E [--name N]          the first admin (temporary password, printed once)
- *   create-token --project <slug> --scopes a,b [--type deploy|pat] [--env E] [--name N] [--expires-days 90]
+ *   create-token --project <slug> --scopes a,b [--type deploy|pat --user E] [--env E] [--name N] [--expires-days 90]
  *   seed-demo [--manifest f.json]…            empty database only: admin, project, manifests, tokens (printed once)
  *   recover < recovery-key.txt              writes a verified vault root key (never overwrites another)
+ *   reset-2fa --email E                     clears the user's TOTP, passkeys and sessions (lost phone, lost server key); new enrollment at the next login
  *   serve [--port 8080] [--host 127.0.0.1] [--web dir]   migrate, prepare audit partitions, serve the API and the web
- * Configuration: DATABASE_URL; ENVGUARD_DATA_DIR for files (Send ciphertexts in <dir>/send, default ./data). Exit codes: 0 OK, 1 error, 2 usage.
+ * Configuration: DATABASE_URL; ENVGUARD_DATA_DIR for files (Send ciphertexts in <dir>/send, server.key, default ./data); ENVGUARD_SERVER_KEY;
+ * ENVGUARD_TRUST_PROXY=1 behind a reverse proxy that sets X-Forwarded-For (client IP for sessions and rate limits). Exit codes: 0 OK, 1 error, 2 usage.
  */
 import { readFileSync } from 'node:fs';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
@@ -17,11 +19,12 @@ import { FileBlobStore } from './blobstore.js';
 import { dropAuditPartitionsBefore, ensureAuditPartitions } from './db/audit-partitions.js';
 import type { Db } from './db/client.js';
 import { MigrationError, migrate, type SqlClient } from './db/migrate.js';
-import { eq } from 'drizzle-orm';
-import { hashPassword, temporaryPassword } from './auth.js';
+import { and, eq } from 'drizzle-orm';
+import { hashPassword, removePasskeys, revokeSessions, sealPlainTotpSecrets, temporaryPassword } from './auth.js';
 import { auditEvents, manifests, projects, SCOPES, users, type Scope } from './db/schema.js';
 import { checkManifest } from './routes/registry.js';
-import { keyProviderFrom } from './vault/keys.js';
+import { keyProviderFrom, serverKeyFrom } from './vault/keys.js';
+import { ready } from './vault/crypto.js';
 import { Vault, VaultError } from './vault/vault.js';
 import { cleanupSends } from './routes/send.js';
 import { createToken, type TokenType } from './tokens.js';
@@ -127,6 +130,27 @@ export async function main(argv: string[], io: ServerIo): Promise<number> {
       return 0;
     }
 
+    if (command === 'reset-2fa') {
+      const { values } = parse({ email: { type: 'string' } });
+      const email = (values.email ?? '').trim().toLowerCase();
+      if (!email) throw new UsageError('Usage: envguard-server reset-2fa --email user@example.com');
+      const conn = await io.connect(url);
+      try {
+        const [u] = await conn.db.select({ id: users.id, organizationId: users.organizationId }).from(users).where(eq(users.email, email));
+        if (!u) throw new UsageError(`No user ${email}`);
+        await conn.db.update(users).set({ totpSecret: null, totpSecretSealed: null, totpEnabledAt: null, totpLastStep: null }).where(eq(users.id, u.id));
+        await revokeSessions(conn.db, u.organizationId, u.id, io.now());
+        const removed = await removePasskeys(conn.db, u.organizationId, u.id);
+        await ensureAuditPartitions(conn.sql, io.now());
+        await conn.db.insert(auditEvents).values({ organizationId: u.organizationId, occurredAt: io.now(), actorType: 'system', action: 'totp.reset', targetId: u.id });
+        for (const id of removed) await conn.db.insert(auditEvents).values({ organizationId: u.organizationId, occurredAt: io.now(), actorType: 'system', action: 'passkey.remove', targetId: id });
+        io.stderr(`Two-factor authentication of ${email} was reset${removed.length ? `, ${removed.length} passkey(s) removed` : ''} and all sessions signed out. A new TOTP is set up at the next login.\n`);
+      } finally {
+        await conn.close();
+      }
+      return 0;
+    }
+
     if (command === 'seed-demo') {
       const { values } = parse({ email: { type: 'string' }, manifest: { type: 'string', multiple: true }, project: { type: 'string' } });
       const email = (values.email ?? 'admin@envguard.local').toLowerCase();
@@ -220,10 +244,13 @@ export async function main(argv: string[], io: ServerIo): Promise<number> {
         type: { type: 'string' },
         env: { type: 'string' },
         name: { type: 'string' },
+        user: { type: 'string' },
         'expires-days': { type: 'string' },
       });
       const type = (values.type ?? 'deploy') as TokenType;
       if (type !== 'deploy' && type !== 'pat') throw new UsageError('--type must be deploy or pat');
+      // a personal token acts for a user (SEC-01: it works only while that user is active, within the user's role)
+      if (type === 'pat' && !values.user) throw new UsageError('A personal token (--type pat) needs --user <email> – the user it acts for');
       const scopes = (values.scopes ?? '').split(',').map((s) => s.trim()).filter(Boolean);
       const unknown = scopes.filter((s) => !(SCOPES as readonly string[]).includes(s));
       if (!scopes.length || unknown.length) throw new UsageError(`--scopes: comma-separated, from ${SCOPES.join(', ')}${unknown.length ? ` (unknown: ${unknown.join(', ')})` : ''}`);
@@ -236,6 +263,8 @@ export async function main(argv: string[], io: ServerIo): Promise<number> {
         const organizationId = await defaultOrganization(conn.db);
         const project = values.project ? await findProject(conn.db, organizationId, values.project) : undefined;
         if (values.project && !project) throw new UsageError(`Project ${values.project} not found (envguard-server create-project ${values.project})`);
+        const [owner] = type === 'pat' ? await conn.db.select({ id: users.id }).from(users).where(and(eq(users.organizationId, organizationId), eq(users.email, (values.user ?? '').trim().toLowerCase()))) : [];
+        if (type === 'pat' && !owner) throw new UsageError(`No user ${values.user}`);
         const now = io.now();
         const expiresAt = new Date(now.getTime() + days * 86_400_000);
         const t = await createToken(conn.db, {
@@ -246,6 +275,7 @@ export async function main(argv: string[], io: ServerIo): Promise<number> {
           expiresAt,
           ...(project ? { projectId: project.id } : {}),
           ...(values.env ? { env: values.env } : {}),
+          ...(owner ? { createdByUserId: owner.id } : {}),
         });
         await ensureAuditPartitions(conn.sql, now);
         await conn.db.insert(auditEvents).values({ organizationId, occurredAt: now, actorType: 'system', actorId: null, action: 'token.create', targetId: t.id, projectId: project?.id ?? null, env: values.env ?? null });
@@ -272,6 +302,10 @@ export async function main(argv: string[], io: ServerIo): Promise<number> {
         } finally {
           client.release();
         }
+        await ready;
+        const serverKey = serverKeyFrom(io.env, io.cwd);
+        const sealed = await sealPlainTotpSecrets(conn.db, serverKey.key);
+        if (sealed) io.stderr(`Encrypted ${sealed} TOTP secret(s) with the server key\n`);
         const sendBlobs = new FileBlobStore(io.env.ENVGUARD_DATA_DIR, 'send');
         const maintain = async () => {
           const now = io.now();
@@ -285,8 +319,9 @@ export async function main(argv: string[], io: ServerIo): Promise<number> {
         timer.unref();
         const webDir = values.web ?? io.env.ENVGUARD_WEB_DIR ?? io.defaultWebDir;
         const keyProvider = keyProviderFrom(io.env, io.cwd);
-        const app = createApp({ db: conn.db, sql: conn.sql, now: io.now, log: (l) => io.stderr(`${l}\n`), keyProvider, sendBlobs, ...(webDir ? { webDir } : {}), ...(io.env.ENVGUARD_PUBLIC_URL ? { publicUrl: io.env.ENVGUARD_PUBLIC_URL } : {}) });
+        const app = createApp({ db: conn.db, sql: conn.sql, now: io.now, log: (l) => io.stderr(`${l}\n`), keyProvider, sendBlobs, serverKey: serverKey.key, ...(webDir ? { webDir } : {}), ...(io.env.ENVGUARD_PUBLIC_URL ? { publicUrl: io.env.ENVGUARD_PUBLIC_URL } : {}), trustProxy: /^(1|true|yes)$/i.test(io.env.ENVGUARD_TRUST_PROXY ?? '') });
         io.stderr(`Vault root key: ${keyProvider.describe()}\n`);
+        io.stderr(`Server key: ${serverKey.describe}\n`);
         await io.listen(app, port, host, (u) => io.stdout(`envguard-server listening on ${u}\n`));
         clearInterval(timer);
       } finally {
