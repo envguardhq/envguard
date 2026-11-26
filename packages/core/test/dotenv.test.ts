@@ -233,3 +233,27 @@ describe('line endings and BOM', () => {
     expect(entry('A=1\r\n\r\nB=2\r\n', 'B')).toMatchObject({ line: 3 });
   });
 });
+
+describe('invalid lines', () => {
+  const text = 'A=1\nnot a pair\nB="open\nC=3\n';
+
+  it('keeps invalid lines untouched', () => {
+    const doc = parse(text);
+    expect(doc.nodes.filter((n) => n.type === 'invalid').map((n) => n.raw)).toEqual(['not a pair\n', 'B="open\n']);
+    expect(serialize(doc)).toBe(text);
+  });
+
+  it('reports them with their line number and without their content', () => {
+    const w = warnings(parse(text)).filter((x) => x.code === 'invalid-line');
+    expect(w).toEqual([
+      { code: 'invalid-line', line: 2, message: 'Line 2 is not a valid KEY=value entry; it will be kept unchanged' },
+      { code: 'invalid-line', line: 3, message: 'Line 3 is not a valid KEY=value entry; it will be kept unchanged' },
+    ]);
+    expect(JSON.stringify(w)).not.toContain('open');
+  });
+
+  it('orders warnings by line', () => {
+    const w = warnings(parse('A=1\nbad\nA=2\n'));
+    expect(w.map((x) => [x.code, x.line])).toEqual([['invalid-line', 2], ['duplicate-key', 3]]);
+  });
+});

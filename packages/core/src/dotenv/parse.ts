@@ -187,6 +187,14 @@ export function warnings(doc: EnvDocument): EnvWarning[] {
   const firstLine = new Map<string, number>();
   const out: EnvWarning[] = [];
   for (const node of doc.nodes) {
+    if (node.type === 'invalid') {
+      out.push({
+        code: 'invalid-line',
+        line: node.line,
+        message: `Line ${node.line} is not a valid KEY=value entry; it will be kept unchanged`,
+      });
+      continue;
+    }
     if (node.type !== 'entry') continue;
     const first = firstLine.get(node.key);
     if (first === undefined) {
