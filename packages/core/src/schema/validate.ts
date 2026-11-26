@@ -57,3 +57,9 @@ export function validateValue(spec: VarSpec, value: string): string | null {
   if (spec.pattern !== undefined && !new RegExp(spec.pattern, 'u').test(value)) return 'Does not match the required pattern';
   return null;
 }
+
+/** The spec as it applies to one environment: `env.<name>` overrides merged in, `env` removed. */
+export function resolveSpec(spec: VarSpec, env?: string): VarSpec {
+  const { env: overrides, ...base } = spec;
+  return { ...base, ...(env !== undefined ? overrides?.[env] : undefined) };
+}

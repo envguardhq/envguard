@@ -156,6 +156,16 @@ function checkVar(name: string, keyNode: Node, node: Node | null, source: string
     const problem = validateValue({ ...(spec as unknown as VarSpec), required: true }, String(spec.default));
     if (problem) ok = error(fields.get('default')?.value, `${name}.default`, `Invalid default: ${problem}`);
   }
+  const envNode = fields.get('env')?.value;
+  if (ok && isMap(envNode)) {
+    for (const envPair of envNode.items as Pair<Node, Node>[]) {
+      const envName = String(isScalar(envPair.key) ? envPair.key.value : '');
+      const def = isMap(envPair.value) ? (envPair.value.items as Pair<Node, Node>[]).find((f) => isScalar(f.key) && f.key.value === 'default') : undefined;
+      if (!def?.value) continue;
+      const problem = validateValue({ ...(spec as unknown as VarSpec), required: true }, String(def.value.toJSON()));
+      if (problem) ok = error(def.value, `${name}.env.${envName}.default`, `Invalid default: ${problem}`);
+    }
+  }
   return ok ? (spec as unknown as VarSpec) : undefined;
 }
 
