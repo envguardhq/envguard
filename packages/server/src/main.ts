@@ -120,7 +120,7 @@ export async function main(argv: string[], io: ServerIo): Promise<number> {
           ...(values.env ? { env: values.env } : {}),
         });
         await ensureAuditPartitions(conn.sql, now);
-        await conn.db.insert(auditEvents).values({ organizationId, occurredAt: now, actorType: 'system', actorId: t.id, action: 'token.create', projectId: project?.id ?? null, env: values.env ?? null });
+        await conn.db.insert(auditEvents).values({ organizationId, occurredAt: now, actorType: 'system', actorId: null, action: 'token.create', targetId: t.id, projectId: project?.id ?? null, env: values.env ?? null });
         // the token goes to stdout alone (easy to capture); everything else to stderr
         io.stderr(`Token ${t.id} (${type}, ${scopes.join(' ')}) expires ${expiresAt.toISOString().slice(0, 10)}. It is shown only now – store it as ENVGUARD_TOKEN.\n`);
         io.stdout(`${t.token}\n`);

@@ -103,6 +103,8 @@ export const auditEvents = pgTable(
     actorType: text('actor_type').notNull(),
     actorId: uuid('actor_id'),
     action: text('action').notNull(),
+    /** What the action was about when it is not a project/version, e.g. the token for token.create. */
+    targetId: uuid('target_id'),
     projectId: uuid('project_id'),
     env: text('env'),
     key: text('key'),

@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { manifestHash, parseManifest } from '@envguard/core';
+import { hashToken } from '../src/tokens.js';
 import { auditEvents, projects } from '../src/db/schema.js';
 import { MANIFEST_1_2, manifestJson, setup } from './helpers.js';
 
@@ -78,6 +80,47 @@ describe('manifest registry', () => {
     expect((await post(MANIFEST_1_2, { 'content-type': 'text/plain' })).status).toBe(415);
   });
 
+  it('rejects a manifest with a valid sha256 but a broken shape (versions are immutable, so it would stay broken)', async () => {
+    const t = await world();
+    const bad = async (patch: Record<string, unknown>) => {
+      const { sha256: _s, ...m } = JSON.parse(await manifestJson('1.3.0'));
+      const body = { ...m, ...patch };
+      return t.call('POST', `${base}/manifests`, t.tok, JSON.stringify({ ...body, sha256: await manifestHash(body) }));
+    };
+    for (const patch of [
+      { vars: [] },
+      { vars: { X: 5 } },
+      { vars: { X: { label: 'no kind' } } },
+      { vars: { X: { kind: 7 } } },
+      { migrations: {} },
+      { migrations: [5] },
+      { migrations: [{ since: 'soon', rename: 'A', to: 'B' }] },
+      { migrations: [{ since: '1.2.0', rename: 'A' }] },
+      { migrations: [{ since: '1.2.0', remove: 5 }] },
+      { project: 5 },
+    ]) {
+      const r = await bad(patch);
+      expect([r.status, JSON.stringify(patch)]).toEqual([400, JSON.stringify(patch)]);
+    }
+    // unknown fields (also inside a var or a migration) are still accepted – decision 3
+    const ok = await bad({ vars: { X: { kind: 'string', future: true } }, migrations: [{ since: '1.3.0', remove: 'OLD', note: 'x' }, { since: '1.3.0', split: 'A' }], extra: 1 });
+    expect(ok.status).toBe(201);
+    await t.call('POST', `${base}/manifests`, t.tok, MANIFEST_1_2);
+    const d = await t.call('GET', `${base}/diff?from=1.2.0&to=1.3.0`, t.tok); // the migrations are applied, the unknown kind is ignored
+    expect(d.status).toBe(200);
+  });
+
+  it('a published manifest comes back with the same hash (jsonb round trip)', async () => {
+    const t = await world();
+    for (const body of [MANIFEST_1_2, await manifestJson('1.30.0', 'shop-backend', { futureField: { z: [1, 'ä', null] } })]) {
+      const sent = parseManifest(body);
+      await t.call('POST', `${base}/manifests`, t.tok, body);
+      const got = await t.call('GET', `${base}/manifests/${sent.version}`, t.tok);
+      expect(await manifestHash(parseManifest(got.text))).toBe(sent.sha256);
+      expect(parseManifest(got.text).sha256).toBe(sent.sha256);
+    }
+  });
+
   it('lists versions in semver order and returns a manifest as published (unknown fields kept)', async () => {
     const t = await world();
     for (const v of ['1.10.0', '1.2.0', '1.9.0']) expect((await t.call('POST', `${base}/manifests`, t.tok, await manifestJson(v, 'shop-backend', { futureField: { a: 1 } }))).status).toBe(201);
@@ -134,18 +177,19 @@ describe('nothing secret leaves the server', () => {
     await t.call('GET', `${base}/nope`, t.tok);
     await t.call('GET', `${base}/manifests`, `${t.tok}x`);
     const [p] = await t.db.select().from(projects);
-    const { hashToken } = await import('../src/tokens.js');
     const all = t.responses.join('\n');
     for (const secret of [t.tok, t.tok.slice(4), hashToken(t.tok), p?.fingerprintKey as string]) expect(all).not.toContain(secret);
     expect(t.logs).toEqual([]);
   });
 
-  it('an internal error answers a generic 500 and logs only the error', async () => {
+  it('an internal error answers a generic 500 and the log has no query parameters (token hash)', async () => {
     const t = await world();
-    await t.pg.query('drop table manifests cascade');
+    await t.pg.query('drop table tokens cascade'); // the token lookup fails with the hash as a query parameter
     const r = await t.call('GET', `${base}/manifests`, t.tok);
     expect(r.status).toBe(500);
     expect(r.json).toEqual({ error: 'Internal error' });
-    expect(t.logs.join('\n')).not.toContain(t.tok);
+    expect(t.logs.length).toBe(1);
+    expect(t.logs[0]).toMatch(/tokens/); // the driver's message is kept – it names the problem
+    for (const secret of [t.tok, t.tok.slice(4), hashToken(t.tok)]) expect(t.logs.join('\n')).not.toContain(secret);
   });
 });

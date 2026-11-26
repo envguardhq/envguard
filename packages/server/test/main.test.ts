@@ -4,6 +4,8 @@ import { freshPg } from './helpers.js';
 import type { Db } from '../src/db/client.js';
 import * as schema from '../src/db/schema.js';
 import { main, type ServerIo } from '../src/main.js';
+import { ensureAuditPartitions } from '../src/db/audit-partitions.js';
+import { migrate } from '../src/db/migrate.js';
 import { authenticate } from '../src/tokens.js';
 
 async function harness() {
@@ -12,20 +14,24 @@ async function harness() {
   const out: string[] = [];
   const err: string[] = [];
   const now = new Date('2026-11-26T07:00:00Z');
+  const listened: { port: number; host: string }[] = [];
   const io: ServerIo = {
     env: { DATABASE_URL: 'postgres://test' },
     stdout: (t) => out.push(t),
     stderr: (t) => err.push(t),
     now: () => now,
     connect: async () => ({ db, sql: pg, dedicated: async () => Object.assign(pg, { release() {} }), close: async () => {} }),
-    listen: async () => {},
+    listen: async (_app, port, host, onReady) => {
+      listened.push({ port, host });
+      onReady(`http://${host}:${port}`);
+    },
   };
   const run = async (...argv: string[]) => {
     out.length = 0;
     err.length = 0;
     return main(argv, io);
   };
-  return { pg, db, io, out, err, run, now };
+  return { pg, db, io, out, err, run, now, listened };
 }
 
 describe('envguard-server', () => {
@@ -53,9 +59,31 @@ describe('envguard-server', () => {
     expect(h.err.join('')).toMatch(/expires 2027-02-24.*shown only now/);
     const auth = await authenticate(h.db, `Bearer ${token}`, h.now);
     expect(auth).toMatchObject({ type: 'deploy', scopes: ['manifest:read', 'env:report'], env: 'prod' });
-    const audit = await h.pg.query<{ action: string; actor_type: string }>('select action, actor_type from audit_events');
-    expect(audit.rows).toEqual([{ action: 'token.create', actor_type: 'system' }]);
+    const audit = await h.pg.query('select action, actor_type, actor_id, target_id from audit_events');
+    const [tokenRow] = (await h.pg.query<{ id: string }>('select id from tokens')).rows;
+    expect(audit.rows).toEqual([{ action: 'token.create', actor_type: 'system', actor_id: null, target_id: tokenRow?.id }]);
     expect(JSON.stringify((await h.pg.query('select * from audit_events')).rows)).not.toContain(token);
+  });
+
+  it('serve migrates an empty database, prepares audit partitions and listens on 127.0.0.1 by default', async () => {
+    const h = await harness();
+    expect(await h.run('serve', '--port', '0')).toBe(0);
+    expect(h.err.join('')).toMatch(/Applied migrations: 0000_init\.sql/);
+    expect(h.listened).toEqual([{ port: 0, host: '127.0.0.1' }]);
+    expect(h.out.join('')).toMatch(/listening on http:\/\/127\.0\.0\.1:0/);
+    const parts = await h.pg.query<{ n: string }>(`select c.relname as n from pg_inherits i join pg_class c on c.oid = i.inhrelid where i.inhparent = 'audit_events'::regclass order by 1`);
+    expect(parts.rows.map((r) => r.n)).toEqual(['audit_events_y2026m11', 'audit_events_y2026m12', 'audit_events_y2027m01']);
+  });
+
+  it('serve drops audit months that ended more than 90 days ago and keeps the rest', async () => {
+    const h = await harness();
+    await migrate(h.pg);
+    await ensureAuditPartitions(h.pg, new Date('2026-06-15T00:00:00Z')); // June, July, August
+    expect(await h.run('serve', '--host', '0.0.0.0')).toBe(0);
+    expect(h.err.join('')).toMatch(/dropped audit_events_y2026m06, audit_events_y2026m07/); // ended 1 Jul / 1 Aug: > 90 days before 26 Nov
+    const parts = await h.pg.query<{ n: string }>(`select c.relname as n from pg_inherits i join pg_class c on c.oid = i.inhrelid where i.inhparent = 'audit_events'::regclass order by 1`);
+    expect(parts.rows.map((r) => r.n)).toEqual(['audit_events_y2026m08', 'audit_events_y2026m11', 'audit_events_y2026m12', 'audit_events_y2027m01']);
+    expect(h.listened).toEqual([{ port: 8080, host: '0.0.0.0' }]);
   });
 
   it('usage errors exit 2', async () => {

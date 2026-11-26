@@ -5,6 +5,7 @@ CREATE TABLE "audit_events" (
 	"actor_type" text NOT NULL,
 	"actor_id" uuid,
 	"action" text NOT NULL,
+	"target_id" uuid,
 	"project_id" uuid,
 	"env" text,
 	"key" text,
