@@ -30,7 +30,7 @@ export interface LoadResult {
 export const KINDS = ['secret', 'select', 'string', 'url', 'email', 'number', 'port', 'boolean'] as const;
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const GENERATE = /^((hex|base64|base64url|alnum):[1-9][0-9]*|uuid)$/;
-const KNOWN_FIELDS = new Set([
+export const KNOWN_FIELDS = new Set([
   'kind', 'required', 'default', 'options', 'pattern', 'min', 'max', 'generate',
   'label', 'hint', 'placeholder', 'env', 'source', 'since', 'deprecated',
 ]);

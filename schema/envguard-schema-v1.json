@@ -1,24 +1,36 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://envguard.dev/schema/envguard-schema-v1.json",
   "title": "EnvGuard env.schema.yaml v1",
-  "description": "Draft – keep in sync with docs/ANALYSIS.md and packages/core/src/schema/types.ts.",
+  "description": "Editor support for env.schema.yaml. Keep in sync with packages/core/src/schema (test: packages/core/test/json-schema.test.ts) and docs/ANALYSIS.md.",
   "type": "object",
   "properties": {
-    "$schema": { "type": "string" },
+    "$schema": { "type": "string", "description": "Path or URL of this JSON Schema (editor support only)." },
     "$migrations": {
+      "description": "Cumulative migration steps, applied in semver order of `since`.",
       "type": "array",
       "items": {
         "oneOf": [
           {
             "type": "object",
+            "description": "Rename a variable; the value is carried over.",
             "required": ["since", "rename", "to"],
-            "properties": { "since": { "type": "string" }, "rename": { "type": "string" }, "to": { "type": "string" } },
+            "properties": {
+              "since": { "$ref": "#/$defs/version" },
+              "rename": { "$ref": "#/$defs/name" },
+              "to": { "$ref": "#/$defs/name" }
+            },
             "additionalProperties": false
           },
           {
             "type": "object",
+            "description": "Remove a variable (sync offers to comment it out).",
             "required": ["since", "remove"],
-            "properties": { "since": { "type": "string" }, "remove": { "type": "string" }, "reason": { "type": "string" } },
+            "properties": {
+              "since": { "$ref": "#/$defs/version" },
+              "remove": { "$ref": "#/$defs/name" },
+              "reason": { "type": "string" }
+            },
             "additionalProperties": false
           }
         ]
@@ -30,35 +42,53 @@
   },
   "additionalProperties": false,
   "$defs": {
+    "name": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+    "version": {
+      "type": "string",
+      "description": "Semver version. Quote short versions: 1.30 unquoted is the number 1.3.",
+      "pattern": "^v?(\\d+)(?:\\.(\\d+))?(?:\\.(\\d+))?(?:-([0-9A-Za-z.-]+))?(?:\\+[0-9A-Za-z.-]+)?$"
+    },
     "scalar": { "type": ["string", "number", "boolean"] },
     "var": {
       "type": "object",
       "required": ["kind"],
       "properties": {
-        "kind": { "enum": ["secret", "select", "string", "url", "email", "number", "port", "boolean"] },
+        "kind": {
+          "enum": ["secret", "select", "string", "url", "email", "number", "port", "boolean"],
+          "description": "Value type. secret values are never printed."
+        },
         "required": { "type": "boolean", "default": true },
         "default": { "$ref": "#/$defs/scalar" },
-        "options": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
-        "pattern": { "type": "string", "format": "regex" },
-        "min": { "type": "number" },
-        "max": { "type": "number" },
-        "generate": { "type": "string", "pattern": "^((hex|base64|base64url|alnum):[0-9]+|uuid)$" },
+        "options": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Allowed values (select only)." },
+        "pattern": { "type": "string", "format": "regex", "description": "Regular expression (Unicode flag)." },
+        "min": { "type": "number", "description": "number/port: minimum value; string/secret: minimum length." },
+        "max": { "type": "number", "description": "number/port: maximum value; string/secret: maximum length." },
+        "generate": {
+          "type": "string",
+          "pattern": "^((hex|base64|base64url|alnum):[1-9][0-9]*|uuid)$",
+          "description": "hex:N / base64:N / base64url:N = N random bytes; alnum:N = N characters; uuid = UUIDv4. secret only."
+        },
         "label": { "type": "string" },
         "hint": { "type": "string" },
         "placeholder": { "type": "string" },
         "env": {
           "type": "object",
+          "description": "Overrides per environment name (profile name or --env).",
           "additionalProperties": {
             "type": "object",
             "properties": { "required": { "type": "boolean" }, "default": { "$ref": "#/$defs/scalar" } },
             "additionalProperties": false
           }
         },
-        "source": { "type": "string", "pattern": "^vault:.+" },
-        "since": { "type": "string" },
-        "deprecated": { "type": "string" }
+        "source": { "type": "string", "pattern": "^vault:.+", "description": "vault:<path> – value from the EnvGuard vault (F3v)." },
+        "since": { "$ref": "#/$defs/version" },
+        "deprecated": { "type": "string", "description": "Version or note; sync offers to comment the variable out." }
       },
-      "additionalProperties": true
+      "additionalProperties": true,
+      "allOf": [
+        { "if": { "properties": { "kind": { "const": "select" } } }, "then": { "required": ["options"] } },
+        { "if": { "required": ["generate"] }, "then": { "properties": { "kind": { "const": "secret" } } } }
+      ]
     }
   }
 }
