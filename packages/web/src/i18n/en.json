@@ -512,5 +512,20 @@
   "sendLinkNotePw": "The link is shown only now. Send the password over another channel than the link; the server knows neither.",
   "sendPwAsk": "Password from the sender",
   "sendPwAskHint": "Checked in your browser – a wrong password does not use up the link.",
-  "sendPwWrong": "Wrong password. The link is still valid – try again."
+  "sendPwWrong": "Wrong password. The link is still valid – try again.",
+  "loadingStill": "Just a moment more…",
+  "sendPhLoad1": "Getting encryption ready in your browser…",
+  "sendPhLoad2": "Loaded once, then cached",
+  "sendPhEnc1": "Encrypting in your browser…",
+  "sendPhEnc2": "The server only ever sees unreadable bytes",
+  "sendPhKdf1": "Deriving a key from the password (Argon2id)…",
+  "sendPhKdf2": "It takes a moment on purpose – guessing gets expensive",
+  "sendPhUp1": "Uploading the encrypted data…",
+  "sendPhUp2": "The key stays only in the link after #",
+  "sendPhCheck1": "Checking the password in your browser…",
+  "sendPhCheck2": "A wrong password does not use up the link",
+  "sendPhDown1": "Fetching the encrypted content…",
+  "sendPhDown2": "This uses up the link",
+  "sendPhDec1": "Decrypting in your browser…",
+  "sendPhDec2": "The server never saw the content"
 }

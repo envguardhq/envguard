@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { initialLang, saveLang, translate, type Key, type Lang } from '../i18n.js';
 import { ICONS, Layout, type NavItem } from '../Layout.js';
-import { Message } from '../ui.js';
+import { Message, Loader } from '../ui.js';
 import { ApiFailure, api, can, setCsrf, type Me } from './api.js';
 import { startAuthentication } from '@simplewebauthn/browser';
 import { Account } from './Account.js';
@@ -121,7 +121,7 @@ function SignedIn() {
   const run: Screen['run'] = (fn) => runRef.current(fn);
 
   if (error) return <div className="p-10"><Message title={t('errorTitle')} text={error} /></div>;
-  if (me === null) return <p className="p-10 text-ink-2">{t('loading')}</p>;
+  if (me === null) return <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} className="p-10" />;
   if (me === 'anonymous') return <Login t={t} lang={lang} setLang={setLang} onDone={loadMe} />;
   if (me.setupRequired.length) return <Setup t={t} me={me} onDone={loadMe} lang={lang} setLang={setLang} />;
 

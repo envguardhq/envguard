@@ -49,3 +49,15 @@ body {
   color: var(--color-ink);
   background: var(--color-page);
 }
+
+/* Loader caption change (src/ui.tsx) */
+@keyframes eg-fade {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}

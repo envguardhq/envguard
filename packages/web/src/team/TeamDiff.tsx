@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { annotateDiff, parseManifest, type Manifest } from '@envguard/core';
 import { ReleaseDiff } from '../ReleaseDiff.js';
 import type { Info, ReleaseDiffResponse } from '../types.js';
-import { Message } from '../ui.js';
+import { Message, Loader } from '../ui.js';
 import { api } from './api.js';
 import type { Screen } from './TeamApp.js';
 
@@ -53,7 +53,7 @@ export function TeamDiff({ s }: { s: Screen }) {
 
   if (error) return <Message title={t('errorTitle')} text={error} />;
   if (projects && !projects.length) return <Message title={t('noProjects')} text={t('noProjectsText')} />;
-  if (!info) return <p className="text-ink-2">{t('loading')}</p>;
+  if (!info) return <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} />;
   if (!info.latest) return <Message title={t('errorTitle')} text={t('noManifestTeam')} />;
   return (
     <ReleaseDiff key={project} info={info} t={t} profile="prod" load={load}>

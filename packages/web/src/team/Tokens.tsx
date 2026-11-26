@@ -1,6 +1,6 @@
 /** Tokens for deploy and CLI (docs/design/static/sk/Tokens.html). A new token is shown once; creating one needs 2FA. */
 import { useEffect, useState } from 'react';
-import { Badge, Message, PageHeader } from '../ui.js';
+import { Badge, Message, PageHeader, Loader } from '../ui.js';
 import { ago, api } from './api.js';
 import type { Screen } from './TeamApp.js';
 import { ErrorText, Field, OneTime, Panel, Table, btn, input, td } from './ui.js';
@@ -75,7 +75,7 @@ export function Tokens({ s }: { s: Screen }) {
       <PageHeader crumb={t('navTokens')} title={t('tokensTitle')} />
       <div className="grid grid-cols-[minmax(0,1fr)_360px] max-[1100px]:grid-cols-1 gap-5 items-start">
         <div className="flex flex-col gap-5 min-w-0">
-          <Panel title={t('deployTokens')} subtitle={t('deployTokensText')}>{rows ? table(rows.filter((r) => r.type === 'deploy')) : <p className="m-0 p-5">{t('loading')}</p>}</Panel>
+          <Panel title={t('deployTokens')} subtitle={t('deployTokensText')}>{rows ? table(rows.filter((r) => r.type === 'deploy')) : <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} className="p-5" />}</Panel>
           <Panel title={t('personalTokens')} subtitle={t('personalTokensText')}>{rows ? table(rows.filter((r) => r.type === 'pat')) : null}</Panel>
         </div>
         <div className="flex flex-col gap-4">

@@ -1,6 +1,6 @@
 /** System (docs/design/static/sk/System.html): server and database, login policy, licence (Community). */
 import { useEffect, useState, type ReactNode } from 'react';
-import { Badge, Message, PageHeader } from '../ui.js';
+import { Badge, Message, PageHeader, Loader } from '../ui.js';
 import { api } from './api.js';
 import type { Screen } from './TeamApp.js';
 import { Panel, btn, input } from './ui.js';
@@ -27,7 +27,7 @@ export function System({ s }: { s: Screen }) {
     api.get<SystemInfo>('/api/v1/system').then(setInfo, (e: Error) => setError(e.message));
   }, []);
   if (error) return <Message title={t('errorTitle')} text={error} />;
-  if (!info) return <p className="text-ink-2">{t('loading')}</p>;
+  if (!info) return <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} />;
   const last = info.database.migrations.at(-1);
   return (
     <>

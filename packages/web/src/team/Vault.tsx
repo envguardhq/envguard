@@ -3,7 +3,7 @@
  * copy without showing, where a value is used and whether each environment already has it, versions with rollback.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { Badge, Message, PageHeader } from '../ui.js';
+import { Badge, Message, PageHeader, Loader } from '../ui.js';
 import { ago, api, can } from './api.js';
 import type { AuditEvent } from './Audit.js';
 import type { Screen } from './TeamApp.js';
@@ -65,7 +65,7 @@ export function Vault({ s }: { s: Screen }) {
   }, [paths, selected]);
 
   if (error) return <Message title={t('errorTitle')} text={error} />;
-  if (!status) return <p className="text-ink-2">{t('loading')}</p>;
+  if (!status) return <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} />;
   const header = <PageHeader crumb={`${project ?? ''} / Vault`} title={t('vaultTitle')} />;
   if (status.state === 'disabled') {
     return (

@@ -4,7 +4,7 @@ import { api } from './api.js';
 import type { Key } from './i18n.js';
 import { checklist, newOptions, releaseView, syncCommand, v, type DiffTab, type DiffType } from './model.js';
 import type { DiffRow, Info, ReleaseDiffResponse } from './types.js';
-import { Badge, card, Message, PageHeader, type Tone } from './ui.js';
+import { Badge, card, Message, PageHeader, type Tone, Loader } from './ui.js';
 
 type T = (k: Key, p?: Record<string, string | number>) => string;
 
@@ -146,7 +146,7 @@ export function ReleaseDiff({ info, t, profile, load, children }: { info: Info; 
     </PageHeader>
   );
   if (error) return <>{header}<Message title={t('errorTitle')} text={error} /></>;
-  if (!data) return <>{header}<p className="text-ink-2">{t('loading')}</p></>;
+  if (!data) return <>{header}<Loader messages={[t('loading'), t('loadingStill')]} cycle={false} /></>;
 
   const view = releaseView(data, tab);
   const command = syncCommand(profile, data.toVersion);

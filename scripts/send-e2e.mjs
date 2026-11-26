@@ -175,7 +175,21 @@ try {
   if (!(await page.getByLabel('Heslo navyše').isChecked()) || !(await page.getByLabel('Heslo navyše').isDisabled())) throw new Error('extra password not forced for a private key');
   await page.getByLabel('Heslo pre príjemcu').fill(SEND_PW);
   await page.getByLabel('Nové heslo znova').fill(SEND_PW);
+  // hold the upload for 3 s so the loader phase is on screen long enough to check and capture it
+  let release;
+  const held = new Promise((r) => (release = r));
+  await page.route('**/api/v1/send?*', async (route) => {
+    await held;
+    await route.continue();
+  });
   await page.getByRole('button', { name: 'Zašifrovať a vytvoriť odkaz' }).click();
+  const loader = page.getByRole('status').filter({ hasText: /Nahrávam zašifrované dáta|Kľúč ostáva len v odkaze/ });
+  await loader.waitFor({ timeout: 15_000 });
+  await loader.scrollIntoViewIfNeeded();
+  const box = await loader.boundingBox();
+  await page.screenshot({ path: join(shots, 'send-loader.png'), clip: { x: Math.max(0, box.x - 24), y: Math.max(0, box.y - 140), width: 480, height: 200 } });
+  release();
+  await page.unroute('**/api/v1/send?*');
   await page.waitForFunction((old) => document.querySelector('[data-testid=one-time-value]')?.textContent?.trim() !== old, link);
   const link2 = (await page.getByTestId('one-time-value').textContent()).trim();
   locked2 = /#p=([A-Za-z0-9_-]{118})$/.exec(link2)?.[1];
@@ -200,6 +214,7 @@ try {
   if (!readFileSync(await dl.path()).equals(keyFile)) throw new Error('downloaded bytes differ');
   await recv2.getByRole('link', { name: 'Stiahnuť tls.key' }).waitFor();
   await shot(recv2, 'downloaded');
+  step('loader shows the current phase with its caption (captured while the upload is held)');
   step('private-key file: extra password forced; sent with hours=24 views=1 privateKey=1 password=1; a wrong password is refused locally without using the link; the right one downloads tls.key with identical bytes');
 
   // audit: send.create and the anonymous send.open

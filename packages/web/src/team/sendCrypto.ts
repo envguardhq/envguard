@@ -23,6 +23,9 @@ const sodium = async () => {
   return s;
 };
 
+/** Starts loading libsodium ahead of time (Send screen, recipient page) – by the time the user clicks it is ready. */
+export const warmSodium = (): Promise<void> => sodium().then(() => undefined);
+
 export async function encryptSend(p: SendPayload): Promise<{ blob: Uint8Array; key: string }> {
   const s = await sodium();
   const meta = new TextEncoder().encode(JSON.stringify({ n: p.name, t: p.type }));

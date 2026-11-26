@@ -5,10 +5,10 @@
  */
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { initialLang, saveLang, translate, type Lang } from '../i18n.js';
-import { Badge, PageHeader, card } from '../ui.js';
+import { Badge, PageHeader, card, Loader } from '../ui.js';
 import { LangSwitch } from './Login.js';
 import { ago, api } from './api.js';
-import { MIN_PASSWORD, decryptSend, encryptSend, isPrivateKey, keyFromHash, lockKey, lockedFromHash, unlockKey, type SendPayload } from './sendCrypto.js';
+import { MIN_PASSWORD, decryptSend, encryptSend, isPrivateKey, keyFromHash, lockKey, lockedFromHash, unlockKey, warmSodium, type SendPayload } from './sendCrypto.js';
 import type { Screen, T } from './TeamApp.js';
 import { ErrorText, Field, OneTime, Panel, Table, btn, input, td } from './ui.js';
 
@@ -31,6 +31,23 @@ interface SendRow {
   revokedAt: string | null;
 }
 
+/** Lets the browser paint the new caption before the next (blocking) crypto step. */
+const paint = () => new Promise<void>((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+type SendPhase = 'load' | 'encrypt' | 'kdf' | 'upload';
+type OpenPhase = 'load' | 'kdf' | 'download' | 'decrypt';
+const SEND_PHASES: Record<SendPhase, [string, string]> = {
+  load: ['sendPhLoad1', 'sendPhLoad2'],
+  encrypt: ['sendPhEnc1', 'sendPhEnc2'],
+  kdf: ['sendPhKdf1', 'sendPhKdf2'],
+  upload: ['sendPhUp1', 'sendPhUp2'],
+};
+const OPEN_PHASES: Record<OpenPhase, [string, string]> = {
+  load: ['sendPhLoad1', 'sendPhLoad2'],
+  kdf: ['sendPhCheck1', 'sendPhCheck2'],
+  download: ['sendPhDown1', 'sendPhDown2'],
+  decrypt: ['sendPhDec1', 'sendPhDec2'],
+};
+
 const size = (n: number, lang: string) => (n < 1024 ? `${n} B` : `${new Intl.NumberFormat(lang, { maximumFractionDigits: 1 }).format(n / 1024)} kB`);
 const chip = (on: boolean) =>
   `min-h-10 px-3.5 rounded-full text-sm font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${on ? 'border-2 border-accent bg-renamed-bg text-accent' : 'border border-[#D0D5DD] bg-white text-neutral'}`;
@@ -45,11 +62,15 @@ export function Send({ s }: { s: Screen }) {
   const [pw, setPw] = useState('');
   const [pw2, setPw2] = useState('');
   const [busy, setBusy] = useState(false);
+  const [phase, setPhase] = useState<SendPhase | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [link, setLink] = useState<string | null>(null);
   const [rows, setRows] = useState<SendRow[] | null>(null);
   const [reload, setReload] = useState(0);
 
+  useEffect(() => {
+    void warmSodium().catch(() => {}); // whoever opens Send will encrypt – load the crypto now, not on click
+  }, []);
   useEffect(() => {
     api.get<{ sends: SendRow[] }>('/api/v1/send').then((r) => setRows(r.sends), (e: Error) => setError(e.message));
   }, [reload]);
@@ -76,8 +97,20 @@ export function Send({ s }: { s: Screen }) {
     setBusy(true);
     setError(null);
     try {
+      setPhase('load');
+      await paint();
+      await warmSodium();
+      setPhase('encrypt');
+      await paint();
       const { blob, key } = await encryptSend(payload);
-      const fragment = withPassword ? `p=${await lockKey(key, pw)}` : `k=${key}`;
+      let fragment = `k=${key}`;
+      if (withPassword) {
+        setPhase('kdf');
+        await paint();
+        fragment = `p=${await lockKey(key, pw)}`;
+      }
+      setPhase('upload');
+      await paint();
       const q = new URLSearchParams({ hours: String(effHours), views: String(effViews), ...(pk ? { privateKey: '1' } : {}), ...(withPassword ? { password: '1' } : {}) });
       const r = await api.post<{ id: string }>(`/api/v1/send?${q}`, blob);
       setLink(`${location.origin}/s/${r.id}#${fragment}`);
@@ -90,6 +123,7 @@ export function Send({ s }: { s: Screen }) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
+      setPhase(null);
     }
   };
 
@@ -193,8 +227,12 @@ export function Send({ s }: { s: Screen }) {
             </div>
             <ErrorText>{error}</ErrorText>
             <button type="button" className={btn.primary} disabled={busy || !payload} onClick={() => void submit()}>
-              {busy ? t('sendBusy') : t('sendSubmit')}
+              {t('sendSubmit')}
             </button>
+            {phase && (() => {
+              const order: SendPhase[] = withPassword ? ['load', 'encrypt', 'kdf', 'upload'] : ['load', 'encrypt', 'upload'];
+              return <Loader boxed messages={SEND_PHASES[phase].map((k) => t(k as never))} step={[order.indexOf(phase) + 1, order.length]} />;
+            })()}
             {link && <OneTime title={t('sendLinkTitle')} value={link} note={link.includes('#p=') ? t('sendLinkNotePw') : t('sendLinkNote')} copyLabel={t('copyValue')} copiedLabel={t('copied')} />}
           </div>
         </Panel>
@@ -217,7 +255,7 @@ export function Send({ s }: { s: Screen }) {
                 {!rows.length && <tr><td colSpan={5} className={`${td} text-ink-2`}>{t('sendNone')}</td></tr>}
               </Table>
             ) : (
-              <p className="m-0 p-5">{t('loading')}</p>
+              <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} className="p-5" />
             )}
           </Panel>
           <div className={`${card} p-5 flex flex-col gap-2`}>
@@ -255,10 +293,14 @@ export function SendRecipient() {
   const [pwError, setPwError] = useState<string | null>(null);
   const [view, setView] = useState<View>({ kind: 'loading' });
   const [busy, setBusy] = useState(false);
+  const [phase, setPhase] = useState<OpenPhase | null>(null);
 
   useEffect(() => {
     document.documentElement.lang = lang;
   }, [lang]);
+  useEffect(() => {
+    void warmSodium().catch(() => {}); // the recipient will decrypt – load the crypto while they read the page
+  }, []);
   useEffect(() => {
     api.get<Meta>(`/api/v1/s/${encodeURIComponent(id)}/meta`).then(
       (m) => {
@@ -276,9 +318,14 @@ export function SendRecipient() {
     setBusy(true);
     setPwError(null);
     try {
+      setPhase('load');
+      await paint();
+      await warmSodium();
       // with a password, unlock the key first – locally; a wrong password never consumes the link
       let k = key;
       if (locked) {
+        setPhase('kdf');
+        await paint();
         try {
           k = await unlockKey(locked, pw);
         } catch (e) {
@@ -286,12 +333,16 @@ export function SendRecipient() {
         }
       }
       if (!k) return;
+      setPhase('download');
+      await paint();
       const res = await fetch(`/api/v1/s/${encodeURIComponent(id)}/open`, { method: 'POST', credentials: 'omit' });
       if (res.status === 410) return setView({ kind: 'gone', title: 'sendUsedTitle' });
       if (res.status === 404) return setView({ kind: 'gone', title: 'sendNotFoundTitle' });
       if (!res.ok) return setView({ kind: 'error', text: ((await res.json().catch(() => ({}))) as { error?: string }).error ?? res.statusText });
       const blob = new Uint8Array(await res.arrayBuffer());
       let payload: SendPayload;
+      setPhase('decrypt');
+      await paint();
       try {
         payload = await decryptSend(blob, k);
       } catch {
@@ -309,11 +360,12 @@ export function SendRecipient() {
       }
     } finally {
       setBusy(false);
+      setPhase(null);
     }
   };
 
   let body: ReactNode;
-  if (view.kind === 'loading') body = <p className="m-0 text-side">{t('loading')}</p>;
+  if (view.kind === 'loading') body = <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} tone="dark" />;
   else if (view.kind === 'error') body = <Gone title={t('errorTitle')} text={view.text} />;
   else if (view.kind === 'gone') body = <Gone title={t(view.title)} text={t(view.title === 'sendNotFoundTitle' ? 'sendNotFoundText' : 'sendUsedText')} />;
   else if (view.kind === 'ready') {
@@ -338,8 +390,12 @@ export function SendRecipient() {
         )}
         {pwError && <p role="alert" className="m-0 text-sm text-[#F87171] text-center">{pwError}</p>}
         <button type="button" className={`${btn.primary} w-full`} disabled={busy || (!key && !locked) || (!!locked && !pw)} onClick={() => void open()}>
-          {busy ? t('sendOpening') : t('sendOpen')}
+          {t('sendOpen')}
         </button>
+        {phase && (() => {
+          const order: OpenPhase[] = locked ? ['load', 'kdf', 'download', 'decrypt'] : ['load', 'download', 'decrypt'];
+          return <Loader boxed tone="dark" className="w-full" messages={OPEN_PHASES[phase].map((k) => t(k as never))} step={[order.indexOf(phase) + 1, order.length]} />;
+        })()}
         <p className="m-0 text-xs text-side-dim text-center">{t('sendPreview')}</p>
       </>
     );

@@ -1,7 +1,7 @@
 /** Audit log (docs/design/static/sk/Audit.html). Never shows values – only who, what, when and from where. */
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { Key } from '../i18n.js';
-import { Message, PageHeader } from '../ui.js';
+import { Message, PageHeader, Loader } from '../ui.js';
 import { api } from './api.js';
 import type { Screen, T } from './TeamApp.js';
 import { Panel, Table, input, td } from './ui.js';
@@ -103,7 +103,7 @@ export function Audit({ s }: { s: Screen }) {
       )}
       <Panel>
         {!events ? (
-          <p className="m-0 p-5 text-ink-2">{t('loading')}</p>
+          <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} className="p-5" />
         ) : (
           <Table head={[t('colTime'), t('colWho'), t('colAction'), t('colTarget'), t('colDetail')]}>
             {shown.map((e) => (

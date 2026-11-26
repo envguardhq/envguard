@@ -7,7 +7,7 @@ import { ReleaseDiff } from './ReleaseDiff.js';
 import { Inspector } from './Inspector.js';
 import { SyncDialog } from './SyncDialog.js';
 import type { Info } from './types.js';
-import { Message } from './ui.js';
+import { Message, Loader } from './ui.js';
 
 const pageOf = (path: string): Page => (path.startsWith('/inspector') ? 'inspector' : 'diff');
 
@@ -45,7 +45,7 @@ export function App() {
   let content;
   if (!token) content = <Message title={t('errorTitle')} text={t('tokenMissing')} />;
   else if (error) content = <Message title={t('errorTitle')} text={error} />;
-  else if (!info) content = <p className="text-ink-2">{t('loading')}</p>;
+  else if (!info) content = <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} />;
   else if (!info.latest) content = <Message title={t('errorTitle')} text={t('noManifest')} />;
   else if (page === 'diff') content = <ReleaseDiff info={info} t={t} profile={targetProfile(info.profiles)} />;
   else content = <Inspector info={info} t={t} initialRight={targetProfile(info.profiles)} onSync={setSyncing} reloadKey={reloadKey} />;

@@ -5,7 +5,7 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { isSensitive, parseManifest, type Manifest } from '@envguard/core';
-import { Badge, Message, PageHeader } from '../ui.js';
+import { Badge, Message, PageHeader, Loader } from '../ui.js';
 import { ago, api } from './api.js';
 import type { Screen } from './TeamApp.js';
 import { Panel, Table, input, td } from './ui.js';
@@ -80,7 +80,7 @@ export function TeamInspector({ s }: { s: Screen }) {
 
   if (error) return <Message title={t('errorTitle')} text={error} />;
   if (projects && !projects.length) return <Message title={t('noProjects')} text={t('noProjectsText')} />;
-  if (!envs) return <p className="text-ink-2">{t('loading')}</p>;
+  if (!envs) return <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} />;
   const cell = (x?: { state: string; fingerprint?: string }) =>
     !x || x.state === 'missing' ? <Badge tone="removed">{t('inspMissing')}</Badge> : x.state === 'empty' ? <Badge tone="changed">{t('inspEmpty')}</Badge> : <code className="font-mono text-[13px]">SET · {x.fingerprint}</code>;
   const pick = (value: string, set: (v: string) => void, label: string) => (

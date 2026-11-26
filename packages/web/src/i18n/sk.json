@@ -523,5 +523,20 @@
   "sendLinkNotePw": "Odkaz sa zobrazí len teraz. Heslo pošli príjemcovi iným kanálom než odkaz; server nepozná ani jedno.",
   "sendPwAsk": "Heslo od odosielateľa",
   "sendPwAskHint": "Overí sa vo vašom prehliadači – zlé heslo odkaz nespotrebuje.",
-  "sendPwWrong": "Nesprávne heslo. Odkaz ostáva platný – skúste znova."
+  "sendPwWrong": "Nesprávne heslo. Odkaz ostáva platný – skúste znova.",
+  "loadingStill": "Ešte moment…",
+  "sendPhLoad1": "Pripravujem šifrovanie v prehliadači…",
+  "sendPhLoad2": "Načíta sa raz, potom je v cache",
+  "sendPhEnc1": "Šifrujem obsah vo vašom prehliadači…",
+  "sendPhEnc2": "Server uvidí len nečitateľné bajty",
+  "sendPhKdf1": "Odvodzujem kľúč z hesla (Argon2id)…",
+  "sendPhKdf2": "Zámerne to chvíľu trvá – hádanie hesla sa tým predraží",
+  "sendPhUp1": "Nahrávam zašifrované dáta…",
+  "sendPhUp2": "Kľúč ostáva len v odkaze za #",
+  "sendPhCheck1": "Overujem heslo vo vašom prehliadači…",
+  "sendPhCheck2": "Zlé heslo odkaz nespotrebuje",
+  "sendPhDown1": "Sťahujem zašifrovaný obsah…",
+  "sendPhDown2": "Týmto sa odkaz spotrebuje",
+  "sendPhDec1": "Dešifrujem vo vašom prehliadači…",
+  "sendPhDec2": "Server obsah nikdy nevidel"
 }

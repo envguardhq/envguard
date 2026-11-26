@@ -4,7 +4,7 @@ import { api } from './api.js';
 import type { Key } from './i18n.js';
 import { inspectorView, joinList, syncSummary, v, type CompareFilter, type CompareStatus } from './model.js';
 import type { CompareResponse, CompareRow, Info, Side } from './types.js';
-import { Badge, card, Message, PageHeader, type Tone } from './ui.js';
+import { Badge, card, Message, PageHeader, type Tone, Loader } from './ui.js';
 
 type T = (k: Key, p?: Record<string, string | number>) => string;
 
@@ -91,7 +91,7 @@ export function Inspector({ info, t, initialRight, onSync, reloadKey }: { info: 
     </PageHeader>
   );
   if (error) return <>{header}<Message title={t('errorTitle')} text={error} /></>;
-  if (!data) return <>{header}<p className="text-ink-2">{t('loading')}</p></>;
+  if (!data) return <>{header}<Loader messages={[t('loading'), t('loadingStill')]} cycle={false} /></>;
 
   const view = inspectorView(data, filter, onlyDiffs);
   const sync = syncSummary(data);

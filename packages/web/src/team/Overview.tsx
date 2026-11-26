@@ -1,6 +1,6 @@
 /** Prehľad (docs/design/static/sk/Projects.html): projects, recent activity, expiring tokens, quick start. */
 import { useEffect, useState } from 'react';
-import { Badge, card, Message, PageHeader } from '../ui.js';
+import { Badge, card, Message, PageHeader, Loader } from '../ui.js';
 import { ago, api, can } from './api.js';
 import { auditTitle, type AuditEvent } from './Audit.js';
 import type { Screen } from './TeamApp.js';
@@ -41,7 +41,7 @@ export function Overview({ s }: { s: Screen }) {
   }, [me, reload]);
 
   if (error) return <Message title={t('errorTitle')} text={error} />;
-  if (!projects) return <p className="text-ink-2">{t('loading')}</p>;
+  if (!projects) return <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} />;
   return (
     <>
       <PageHeader crumb={t('projectsCount', { n: projects.length })} title={t('navOverview')}>

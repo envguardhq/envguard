@@ -4,6 +4,7 @@ import { api, ApiFailure } from './api.js';
 import type { Key } from './i18n.js';
 import { v } from './model.js';
 import type { SyncPlanView, SyncResult } from './types.js';
+import { Loader } from './ui.js';
 
 type T = (k: Key, p?: Record<string, string | number>) => string;
 
@@ -97,7 +98,7 @@ export function SyncDialog({ profile, t, onClose, onDone }: { profile: string; t
           </div>
         ) : !plan ? (
           <div className="px-6 py-5 flex flex-col gap-3">
-            {error ? <p className="m-0 text-removed" role="alert">{error.text}</p> : <p className="m-0 text-ink-2">{t('loading')}</p>}
+            {error ? <p className="m-0 text-removed" role="alert">{error.text}</p> : <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} />}
             <div className="flex justify-end gap-2">
               {error?.reload && <button type="button" onClick={load} className="min-h-10 px-4 rounded-[10px] border border-[#D0D5DD] bg-white text-sm cursor-pointer">{t('syncReload')}</button>}
               <button type="button" onClick={onClose} className="min-h-10 px-4 rounded-[10px] border border-[#D0D5DD] bg-white text-sm cursor-pointer">{t('syncCancel')}</button>
