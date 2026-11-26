@@ -132,6 +132,20 @@ try {
   if (!readdirSync(demo).some((f) => f.startsWith('prod.env.bak.'))) throw new Error('no backup of prod.env');
   console.log('sync from the UI: prod.env written, backup created, Inspector shows up to date');
   for (const name of ['Main', 'Inspector']) console.log(`compare: tmp/shots/${name}.png ↔ docs/design/screenshots/${name}.png`);
+
+  // English: switch, check one text per screen, switch back
+  await page.click('button[aria-pressed]:has-text("EN")');
+  await page.waitForSelector('text=Environment comparison');
+  await page.click('text=Release Diff');
+  await page.waitForSelector('text=What the upgrade brings');
+  await page.waitForSelector('text=Variable changes');
+  await page.click('button[aria-pressed]:has-text("SK")');
+  await page.waitForSelector('text=Čo prinesie prechod na novú verziu');
+  console.log('EN/SK switch: both screens translated');
+
+  // leave tmp/demo ready to try the sync dialog by hand: prod.env back to its pre-sync state
+  const backup = readdirSync(demo).filter((f) => f.startsWith('prod.env.bak.')).sort()[0];
+  cpSync(join(demo, backup), join(demo, 'prod.env'));
   if (blocked.length) throw new Error(`requests outside 127.0.0.1 were attempted: ${blocked.join(', ')}`);
 } catch (e) {
   failed = true;

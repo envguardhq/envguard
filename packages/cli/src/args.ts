@@ -12,8 +12,12 @@ export function parse<O extends Options>(args: string[], options: O, opts: { pos
   } catch (e) {
     throw new CliError(ExitCode.Usage, (e as Error).message);
   }
-  if (!opts.positionals && result.positionals.length) {
-    throw new CliError(ExitCode.Usage, `Unexpected argument: ${result.positionals[0]} (did you mean --profile ${result.positionals[0]}?)`);
+  const first = result.positionals[0];
+  if (!opts.positionals && first !== undefined) {
+    // KEY=value means a forgotten --set: never echo the value
+    const eq = first.indexOf('=');
+    if (eq !== -1) throw new CliError(ExitCode.Usage, `Unexpected argument ${first.slice(0, eq)}=… (did you mean --set ${first.slice(0, eq)}=…?)`);
+    throw new CliError(ExitCode.Usage, `Unexpected argument: ${first} (did you mean --profile ${first}?)`);
   }
   return result;
 }

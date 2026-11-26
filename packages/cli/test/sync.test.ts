@@ -279,3 +279,13 @@ describe('envguard sync – review fixes', () => {
     expect(r.code).toBe(0);
   });
 });
+
+describe('forgotten --set', () => {
+  it.each(['sync', 'check'])('%s KEY=value never echoes the value', async (cmd) => {
+    const dir = await project();
+    const r = await run([cmd, `DB_PASSWORD=${SENTINEL}`], { cwd: dir });
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain('did you mean --set DB_PASSWORD=…?');
+    expect(r.stdout + r.stderr).not.toContain(SENTINEL);
+  });
+});
