@@ -1,7 +1,7 @@
 /** Applies manifest migrations (rename, remove) to a .env document in semver order. */
 import { commentOut, readHeader, remove, renameKey } from '../dotenv/edit.js';
 import type { EnvDocument } from '../dotenv/parse.js';
-import type { Manifest } from '../schema/types.js';
+import type { Manifest, Migration } from '../schema/types.js';
 import { entriesOf } from './env.js';
 import { migrationsBetween } from './migrations.js';
 
@@ -17,10 +17,14 @@ export interface ApplyOptions {
 
 export function applyMigrations(manifest: Manifest, doc: EnvDocument, opts: ApplyOptions = {}): { doc: EnvDocument; applied: AppliedMigration[] } {
   const fromVersion = opts.fromVersion ?? readHeader(doc)?.version;
-  const action = opts.removed ?? 'comment';
+  return applySteps(doc, migrationsBetween(manifest.migrations, manifest.version, fromVersion), opts.removed ?? 'comment');
+}
+
+/** Applies already selected and ordered migration steps. */
+export function applySteps(doc: EnvDocument, steps: Migration[], action: NonNullable<ApplyOptions['removed']>): { doc: EnvDocument; applied: AppliedMigration[] } {
   const applied: AppliedMigration[] = [];
   let out = doc;
-  for (const step of migrationsBetween(manifest.migrations, manifest.version, fromVersion)) {
+  for (const step of steps) {
     const keys = entriesOf(out);
     if ('rename' in step) {
       if (!keys.has(step.rename) || keys.has(step.to)) continue;

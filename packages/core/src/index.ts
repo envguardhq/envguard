@@ -17,3 +17,5 @@ export { checkEnv, entriesOf } from './diff/env.js';
 export type { CheckItem, CheckOptions, CheckResult, CheckStatus } from './diff/env.js';
 export { applyMigrations } from './diff/apply.js';
 export type { AppliedMigration, ApplyOptions } from './diff/apply.js';
+export { planSync, applySync } from './diff/plan.js';
+export type { SyncPlan, PlanItem, AskItem, SyncMeta } from './diff/plan.js';
