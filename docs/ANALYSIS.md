@@ -45,7 +45,7 @@ CLI je jediná časť, ktorá sa dotýka hodnôt v `.env`; register a web pracuj
 | `@envguard/core` | Parser a validátor YAML schémy, codegen pre TypeScript, typy manifestu, CST parser `.env`, diff engine, migrácie, generátor secrets | `yaml` (YAML 1.2); žiadne I/O, beží aj v prehliadači |
 | `@envguard/cli` | Príkazy `init`, `export`, `codegen`, `schema lint`, `check`, `sync`, `diff`, `config`, `send`, `login`, `ui`; loader `.envguardrc`; drivery `file` a `ssh` (neskôr `api`) | core, `@clack/prompts`, `picocolors`, libsodium (len `send`) |
 | `@envguard/web` | React aplikácia (jeden bundle pre lokálny aj tímový režim): Release Diff, Environment Inspector, Vault, Send, používatelia, tokeny, audit, systém | core, libsodium (len Send), `@simplewebauthn/browser` |
-| `@envguard/server` | REST API, používatelia a roly, tokeny, audit, snapshoty, vault, Send; servíruje aj web; príkaz `envguard-server` (`migrate`, `create-admin`, `seed-demo`, `recover`, `serve`) | core, Hono, Drizzle + `pg`, libsodium, `@node-rs/argon2`, `otpauth`, `@simplewebauthn/server`, `shamir-secret-sharing` |
+| `@envguard/server` | REST API, používatelia a roly, tokeny, audit, snapshoty, vault, Send; servíruje aj web; príkaz `envguard-server` (`migrate`, `create-admin`, `seed-demo`, `recover`, `reset-2fa`, `serve`) | core, Hono, Drizzle + `pg`, libsodium, `@node-rs/argon2`, `otpauth`, `@simplewebauthn/server`, `shamir-secret-sharing` |
 
 ## Schéma (env.schema.yaml) a manifest
 
@@ -102,7 +102,7 @@ $migrations:
 | `source` | nie | `vault:<cesta>` – hodnota z vaultu |
 | `since`, `deprecated` | nie | Verzia pridania alebo zastarania |
 
-Kľúče začínajúce `$` sú rezervované pre EnvGuard (`$schema`, `$migrations`), takže nikdy nekolidujú s názvom premennej.
+Kľúče začínajúce `$` sú rezervované pre EnvGuard (`$schema`, `$migrations`), takže nikdy nekolidujú s názvom premennej. Názvy `__proto__`, `constructor` a `prototype` schéma odmietne (SEC-18: v JS by kolidovali s prototypom objektu); `vars` v schéme aj manifeste sú objekty bez prototypu.
 
 **TypeScript projekty** nepotrebujú vlastnú schému v kóde. `envguard codegen --lang ts --out src/env.ts` z YAML vygeneruje typy a validátor, takže aplikácia dostane typovo bezpečný objekt a pri štarte zlyhá so zrozumiteľnou chybou. PHP projekty môžu pri štarte volať `envguard check --profile local`; generátor pre PHP príde neskôr.
 
@@ -120,6 +120,7 @@ Kľúče začínajúce `$` sú rezervované pre EnvGuard (`$schema`, `$migration
 - Verzie sa radia podľa semver, nie abecedne – `1.30` je novšia ako `1.4`.
 - Diff 1.2 → 1.30 porovnáva dva koncové manifesty, migrácie sa aplikujú v poradí všetkých medziverzií.
 - **Dopredná kompatibilita:** `manifestVersion` je verzia formátu. CLI neznáme polia ignoruje a odmietne len manifest s vyššou hlavnou verziou formátu, takže formát sa dá rozširovať bez rozbitia starých inštalácií.
+- **Tvar manifestu (SEC-15):** `parseManifest` v core (CLI, server, web rovnako) odmietne manifest, ktorého `version` nie je platná verzia, názvy premenných nie sú platné/rezervované, premenná nie je objekt s textovým `kind`, alebo migrácia nemá platné `since` a názvy v `rename`/`to`/`remove`. Neznáme polia ostávajú povolené (rozhodnutie 3). Text z manifestu sa do `.env` zapíše vždy len ako jeden riadok.
 - Vrstvy `.env` súborov (`.env` + `.env.local`) manifest neovplyvňujú – sú vecou profilu a drivera a dajú sa doplniť neskôr.
 
 ## Parser .env a bezpečný zápis
@@ -139,9 +140,9 @@ type EnvNode =
 **Prípady, ktoré musí parser zvládnuť**
 
 - `export KEY=value`, medzery okolo `=`, prázdna hodnota `KEY=`.
-- Jednoduché a dvojité úvodzovky, escape `\n` v dvojitých, viacriadkové hodnoty (PEM kľúče).
+- Jednoduché a dvojité úvodzovky, escape v dvojitých `\n \r \t \" \\ \$ \``, viacriadkové hodnoty (PEM kľúče). Pri zápise do dvojitých úvodzoviek EnvGuard escapuje aj `$` a `` ` `` (SEC-19), aby `.env` načítaný cez `source`, docker compose alebo dotenv-expand nič nerozbalil ani nespustil.
 - Inline komentár `KEY=value # poznámka` len pri hodnote bez úvodzoviek.
-- Interpolácia `${OTHER}` – EnvGuard ju nerozbaľuje, uchová text tak, ako je.
+- Interpolácia `${OTHER}` – EnvGuard ju nerozbaľuje, uchová text tak, ako je (`\$` je escape, nie interpolácia).
 - Duplicitný kľúč – varovanie; platí posledný výskyt (správanie dotenv).
 - Konce riadkov CRLF/LF, BOM a chýbajúci posledný nový riadok sa zachovajú.
 
@@ -162,11 +163,11 @@ APP_KEY="q3J…"      # vygenerované
 
 **Postup zápisu (rovnaký pre `file` aj `ssh`)**
 
-1. Získať zámok, aby nebežali dva deploye naraz: adresár `<súbor>.lock.d` (`mkdir` je atomický na každom systéme), navyše `flock`, kde je k dispozícii. Zaseknutý zámok starší ako 10 min sa prevezme atomicky.
+1. Získať zámok, aby nebežali dva deploye naraz: adresár `<súbor>.lock.d` (`mkdir` je atomický na každom systéme), navyše `flock`, kde je k dispozícii. Driver `file` dá do adresára súbor vlastníka (`owner.<náhodný token>`); zaseknutý zámok starší ako 10 min prevezme premenovaním tohto súboru (vyhrá len jeden beh) a uvoľní len vlastný zámok (SEC-22). Pri `ssh` sa zaseknutý zámok zatiaľ odstraňuje ručne (`rm -r <súbor>.lock.d`).
 2. Prečítať súbor a zapamätať si jeho SHA-256 ako `etag`.
 3. Tesne pred zápisom overiť, že `etag` sedí – ak nie, niekto súbor medzitým zmenil a zápis sa zastaví.
 4. Vytvoriť zálohu `.env.bak.20261125T224100Z` cez `cp -p` (zachová práva a vlastníka).
-5. Zapísať do dočasného súboru v tom istom adresári, `fsync`, potom `rename` – atomická výmena, nikdy nevznikne polovičný `.env`.
+5. Zapísať do dočasného súboru v tom istom adresári, `fsync`, potom `rename` – atomická výmena, nikdy nevznikne polovičný `.env`. Dočasný súbor aj zálohu vytvorí driver výhradne (meno s náhodnou príponou od klienta, existujúce meno ani symlink sa nepoužije), aby iný používateľ servera nemohol vopred podstrčiť symlink (SEC-17).
 6. Ponechať posledných N záloh (predvolene 5) – zálohy obsahujú secrets, nesmú sa hromadiť donekonečna.
 
 Ak súbor obsahuje riadky typu `invalid`, `sync` ich ponechá nedotknuté a vypíše varovanie s číslom riadku. Nikdy ich potichu nezmaže.
@@ -189,7 +190,7 @@ interface EnvStoreDriver {
 | Driver | Čítanie | Zápis | Poznámka |
 | --- | --- | --- | --- |
 | `file` | `fs.readFile` | temp súbor + `rename` | Lokálny vývoj aj CLI spustené priamo na serveri |
-| `ssh` | `ssh host 'cat path'` | `ssh host` so skriptom: lock, kontrola etagu, `cp -p`, temp + `mv` | Použije systémový `ssh` – číta `~/.ssh/config`, agenta, ProxyJump aj `known_hosts`; volitelné `sudo -u app` |
+| `ssh` | `ssh host 'cat path'` | `ssh host` so skriptom: lock, kontrola etagu, `cp -p`, výhradne vytvorený temp + `sync` + `mv` | Použije systémový `ssh` – číta `~/.ssh/config`, agenta, ProxyJump aj `known_hosts`; volitelné `sudo -u app`. Na serveri len POSIX: vstavané príkazy `sh`, `cat`, `cp -p`, `mv`, `rm`, `mkdir`, `rmdir`; `flock` a `sync` len ak existujú. Host len z povolených znakov `A-Za-z0-9_.@:%[]-`, nezačína `-` (SEC-21) |
 | `api` | `GET /envs/:env/state` | `PUT` s `If-Match: etag` | Len ak server ukladá šifrované stavy; dá sa odložiť |
 
 **Prečo systémový `ssh` namiesto knižnice `ssh2`:** operátor už má nastavené kľúče a jump hosty pre bash deploy. EnvGuard sa potom správa presne ako jeho skripty a nepotrebuje vlastnú konfiguráciu SSH. OpenSSH klient je súčasťou Windows 10/11, takže to funguje aj z Windows stanice.
@@ -351,22 +352,23 @@ Server je v prvom rade register nemenných manifestov s tokenmi a auditom. Uklad
 | `GET /api/v1/projects/:p/audit` | Audit log s filtrami | `audit:read` |
 | `POST /api/v1/tokens`, `DELETE /api/v1/tokens/:id` | Správa PAT a deploy tokenov | rola Maintainer alebo Admin + čerstvé 2FA *(analýza pôvodne: admin – pozri Návrhy na schválenie)* |
 | `GET /api/v1/projects/:p/envs` | Prostredia s posledným snapshotom | `env:read` |
-| `GET /api/v1/projects/:p/fingerprint-key` | Kľúč odtlačkov pre CLI (každé čítanie v audite) | `env:report` |
+| `GET /api/v1/projects/:p/fingerprint-key?env=E` | Kľúč odtlačkov **jedného prostredia** pre CLI, odpoveď `{ key, env }` (každé čítanie v audite); token viazaný na prostredie dostane len svoje | `env:report` |
 | `POST /api/v1/projects/:p/reveals` | Záznam `--reveal` z CLI pred zobrazením | prístup k projektu |
 | `GET /api/v1/projects/:p/vault/values?env=&path=` | Hodnoty z vaultu pre `sync` | `vault:read`, len token viazaný na to prostredie |
 | `GET /api/v1/projects/:p/vault/exists?env=&path=` | Či hodnota existuje (pre `check`, bez hodnôt) | `vault:read`, viazaný na prostredie |
 | `GET /api/v1/whoami` | Kto volá (pre `envguard login`) | ľubovoľný token / relácia |
+| `GET /api/v1/projects/:p/environments` | Známe prostredia projektu (snapshoty ∪ vault ∪ tokeny) pre výber prostredia vo webe | len relácia webu, rola s `vault:read` alebo `tokens:manage` |
 
 Web (relácia s cookie a CSRF) používa navyše `/api/v1/auth/*` (prihlásenie, TOTP, passkeys, opätovné overenie), `/api/v1/projects`, `/api/v1/users`, `/api/v1/audit`, `/api/v1/system`, `/api/v1/vault/*` a `/api/v1/send`. Verejné sú len prihlásenie a stránka príjemcu Sendu (`/api/v1/s/:id/meta`, `/open`).
 
 **Dátový model (PostgreSQL)**
 
-- `projects` – id, slug, názov, `fingerprint_key` (náhodný kľúč pre HMAC odtlačky).
+- `projects` – id, slug, názov, `fingerprint_key` (náhodný kľúč projektu; nikdy neopustí server, odvodzujú sa z neho kľúče prostredí – pozri Bezpečnosť → Odtlačky). Migrácia `0008` ho jednorazovo vymenila (starý dostal každý token s `env:report`).
 - `manifests` – projekt, verzia, JSON (tak, ako bol zverejnený), sha256, git sha, kto publikoval, kedy. Unikátne (projekt, verzia). Verzie sa zatiaľ zoraďujú podľa semver v pamäti; stĺpec s triediacim kľúčom príde so stránkovaním.
 - `tokens` – typ (PAT / deploy), hash tokenu (nikdy nie token), rozsahy, projekt a prostredie, expirácia, posledné použitie.
-- `snapshots` – prostredie, verzia, hostiteľ, pre každý kľúč stav (`set`/`empty`/`missing`) a HMAC odtlačok. Hodnoty sa zatiaľ neposielajú ani pri ne-secret premenných (server odmietne každé iné pole); voľba „hodnoty, ak to projekt povolí“ je otvorená.
-- `audit_events` – kto (používateľ, token, systém alebo anonym), čo (`publish`, `sync`, `generate`, `rename`, `remove`, `snapshot`, `login`, `token.create`, `vault.reveal`, `send.open`, `env.reveal` …), cieľ, kľúč, prostredie, verzie od/do, hostiteľ, čas. Nikdy nie hodnota. Rozdelené po mesiacoch (UTC); partície na 2 mesiace dopredu, retencia 90 dní (Community).
-- `users`, `sessions`, `passkeys` – lokálne účty (argon2id, TOTP), relácie (v DB len SHA-256 cookie), verejné kľúče passkeys. Tabuľka `identities` pre SSO príde s F4.
+- `snapshots` – prostredie, verzia, hostiteľ, pre každý kľúč stav (`set`/`empty`/`missing`) a HMAC odtlačok; `fingerprint_scheme` (1 = starý kľúč projektu, 2 = kľúč prostredia, rovnako vo `vault_values`). Hodnoty sa zatiaľ neposielajú ani pri ne-secret premenných (server odmietne každé iné pole); voľba „hodnoty, ak to projekt povolí“ je otvorená.
+- `audit_events` – kto (používateľ, token, systém alebo anonym), čo (`publish`, `sync`, `generate`, `rename`, `remove`, `snapshot`, `login`, `token.create`, `vault.reveal`, `send.open`, `env.reveal` …), cieľ, kľúč, prostredie, verzie od/do, hostiteľ, čas. Nikdy nie hodnota. Pri `user.update` nesie `key` kódy zmien (`role`, `disabled`, `enabled`, `resetPassword`, `resetTotp`) a verzie od/do starú a novú rolu; `vault.read` a `vault.reveal` ukladajú prečítanú verziu do „verzie do“ *(stĺpec s JSON detailom zatiaľ nie je – pridať, keď bude treba viac)*. Rozdelené po mesiacoch (UTC); partície na 2 mesiace dopredu, retencia 90 dní (Community).
+- `users`, `sessions`, `passkeys` – lokálne účty (argon2id, TOTP; tajomstvo TOTP len zašifrované kľúčom servera v `totp_secret_sealed`, pozri nižšie), relácie (v DB len SHA-256 cookie), verejné kľúče passkeys. Tabuľka `identities` pre SSO príde s F4.
 - `vault_config`, `vault_keys`, `vault_values`, `sends` – vault a Send (pozri ich sekcie).
 
 Každá tabuľka má primárny kľúč `(organization_id, id)` a cudzie kľúče `(organization_id, …)`, takže databáza sama nedovolí odkaz na dáta inej organizácie.
@@ -375,12 +377,12 @@ Každá tabuľka má primárny kľúč `(organization_id, id)` a cudzie kľúče
 
 | Režim | Spustenie | Čo vidí |
 | --- | --- | --- |
-| Lokálny | `envguard ui` otvorí `http://127.0.0.1:<port>` s jednorazovým tokenom v URL | Živé porovnanie lokál vs. ľubovoľný profil cez drivery CLI; funguje bez servera |
+| Lokálny | `envguard ui` otvorí `http://127.0.0.1:<port>` s jednorazovým kódom v URL (`#code=…`, 2 min, raz; stránka ho vymení za token – SEC-20) | Živé porovnanie lokál vs. ľubovoľný profil cez drivery CLI; funguje bez servera |
 | Tímový | Web na centrálnom serveri | Release Diff, posledné snapshoty prostredí a audit log |
 
 Lokálny režim zodpovedá tomu, čo si žiada časť 3.3 návrhu, a dá sa dodatíš už vo fáze 2. Tímový režim prináša prehľad pre viac ľudí a patrí do fázy 3.
 
-**Spustenie sync z webu** je možné len v lokálnom režime (`envguard ui`), kde web beží nad CLI a jeho drivermi. Akcia vyžaduje potvrdenie; pri profile s `confirm = true` aj napísanie názvu prostredia. Tímový web na serveri k cieľovým serverom prístup nemá a mať nebude – namiesto tlačidla zobrazí príkaz na skopírovanie. V tímovom režime Inspector porovnáva dve prostredia zo snapshotov (napr. staging vs. prod) s odtlačkami cez trvalý kľúč projektu.
+**Spustenie sync z webu** je možné len v lokálnom režime (`envguard ui`), kde web beží nad CLI a jeho drivermi. Akcia vyžaduje potvrdenie; pri profile s `confirm = true` aj napísanie názvu prostredia. Tímový web na serveri k cieľovým serverom prístup nemá a mať nebude – namiesto tlačidla zobrazí príkaz na skopírovanie. V tímovom režime Inspector porovnáva dve prostredia zo snapshotov (napr. staging vs. prod) len podľa stavu (`set`/`empty`/`missing`) – každé prostredie má vlastný kľúč odtlačkov, nastavené hodnoty dvoch prostredí sú „neporovnateľné“ (SEC-06).
 
 ## Migrácie databázy
 
@@ -391,6 +393,8 @@ Schéma databázy servera sa mení len cez verzované SQL migrácie v gite, ktor
 - Drizzle ORM a `drizzle-kit` vygenerujú SQL súbory, ktoré sa skontrolujú a commitnú. Žiadna automatická synchronizácia schémy v produkcii.
 - Migrácie sa spúšťajú pri štarte servera alebo ručne cez `envguard-server migrate` (`--dry-run` ukáže, čo sa spustí). Zámok `pg_advisory_lock` na vyhradenom spojení zabezpečí, že ich naraz spustí len jedna inštancia (overené na PostgreSQL 17 s dvoma spojeniami). Každá migrácia beží vo vlastnej transakcii so `SET LOCAL lock_timeout`. Migrácie mimo transakcie (`CREATE INDEX CONCURRENTLY`) runner zatiaľ nepodporuje – pridá sa, keď ich bude treba.
 - Tabuľka spustených migrácií ukladá kontrolný súčet každej z nich. Ak niekto dodatočne upraví už nasadenú migráciu, server odmietne štart.
+- Kým nie je prvé vydanie, nevydaná migrácia sa môže prepísať na mieste (vývojové DB, kde už prebehla, treba vytvoriť znova). Takto bola opravená `0007` (QA-18).
+- `CHECK` na `audit_events` sa píše s nekvalifikovaným stĺpcom (`action in (…)`, nie `"audit_events"."action"`): PostgreSQL kvalifikovaný názov pri pridaní obmedzenia na tabuľku s existujúcimi partíciami odmietne. Test `migrate.test.ts` spustí najnovšiu migráciu na DB, kde už partície sú (ako pri upgrade).
 - V produkcii žiadne „down“ migrácie. Chyba sa opravuje ďalšou migráciou; pred každým upgradom vzniká automatická záloha *(zatiaľ neurobené – príde s produkčným docker compose)*.
 
 **Pravidlá pre písanie migrácií**
@@ -420,13 +424,17 @@ Hlavné pravidlo: raw hodnota secretu nikdy neopustí pamäť CLI – ani na obr
 
 - Skrátený SHA-256 nízkoentropickej hodnoty (napr. heslo `Admin123`) sa dá uhádnuť slovníkom za sekundy. Preto odtlačok = prvých 8 znakov z `HMAC-SHA256(kľúč, hodnota)`.
 - Pri `envguard diff` medzi lokálom a serverom číta obe hodnoty to isté CLI, takže stačí jednorazový náhodný kľúč pre daný beh. Odtlačok sa z jedného behu do druhého nedá porovnať, a teda ani zneužiť.
-- Pre snapshoty na serveri sa použije trvalý `fingerprint_key` projektu, aby web vedel ukázať „zhodné so stagingom“.
+- Pre snapshoty a vault na serveri sa použije trvalý kľúč **prostredia** = `HMAC-SHA256(fingerprint_key projektu, "envguard:v1:fingerprint:" + env)` (SEC-06). Token pre staging tak nedostane kľúč, ktorým sú odtlačkované prod hodnoty. Porovnanie „zhodné so stagingom“ medzi prostrediami preto nie je možné (vedome). Vault prepočíta staré odtlačky (`fingerprint_scheme` 1 → 2) pri čítaní zoznamu, keď je odomknutý; kým sa snapshot neodošle novým CLI, ukazuje stav nasadenia „neznámy“.
+- Kto má `env:report`, dostane kľúč prostredia – a s odtlačkom by vedel offline skúšať slabé secrets. Preto odtlačky (zoznam a verzie vo vaulte, `snapshots/latest`) vidí len principal s `vault:reveal`, ktorý smie hodnotu aj tak zobraziť; ostatní (Operator, Viewer, tokeny) dostanú len stav a „deployed“ (rozhodnutie 26. 11. 2026, QA SEC-06).
 
 **Tokeny**
 
 - Prefix podľa typu: `egp_` pre PAT, `egd_` pre deploy tokeny. Nástroje na hľadanie secretov v kóde ich tak vedia zachytiť.
 - Server ukladá len hash tokenu; samotný token sa zobrazí raz pri vytvorení.
 - Deploy token je viazaný na projekt + prostredie + rozsahy (napr. `manifest:read`, `env:report`) a má expiráciu.
+- PAT platí, len kým je jeho tvorca aktívny; účinné rozsahy = rozsahy tokenu ∩ aktuálna rola tvorcu (SEC-01). Zablokovanie alebo degradácia používateľa tak okamžite obmedzí aj jeho tokeny. `envguard-server create-token --type pat` preto vyžaduje `--user <email>`.
+- PAT so `vault:read` viazaný len na prostredie (bez projektu) číta vault **všetkých projektov** organizácie pre to prostredie – vedomé rozhodnutie (QA SEC-05, 26. 11. 2026); web ho v zozname tokenov označí varovaním.
+- CLI posiela token len na `https://` register (výnimka: `localhost`, `127.0.0.0/8`, `[::1]`) a nikdy nenasleduje presmerovanie (SEC-14).
 
 **Súbory na serveri**
 
@@ -475,7 +483,7 @@ interface AuthProvider {
 - **Dáta:** `users` (e-mail, meno, stav) a `identities` (používateľ, poskytovateľ, subject). Jeden používateľ môže mať lokálnu aj SSO identitu.
 - **Prvé SSO prihlásenie:** účet sa založí automaticky (just-in-time) a rola sa odvodí zo skupín v IdP. Bez zhody so skupinou dostane používateľ len rolu Viewer alebo žiadny prístup – podľa nastavenia.
 - **Knižnice:** `openid-client` pre OIDC, `@node-saml/node-saml` pre SAML, `@node-rs/argon2` pre heslá, `otpauth` pre TOTP, `@simplewebauthn/server` pre passkeys.
-- **Relácia:** záznam na serveri + cookie `__Host-eg_session` (`HttpOnly`, `Secure`, `SameSite=Lax`), CSRF token pre zmeny a kontrola hlavičky `Origin`, odhlásenie po nečinnosti (predvolene 1 h, maximálne 12 h). Po 5 chybných pokusoch sa účet na 15 min zamkne. Admin ruší relácie zablokovaním používateľa alebo resetom hesla/2FA. Používateľ v „Môj účet“ vidí svoje aktívne relácie a môže zrušiť jednu alebo všetky ostatné; zmena vlastného hesla aj reset vlastnej 2FA ukončia ostatné relácie (QA UX-06, 26. 11. 2026).
+- **Relácia:** záznam na serveri + cookie `__Host-eg_session` (`HttpOnly`, `Secure`, `SameSite=Lax`), CSRF token pre zmeny a kontrola hlavičky `Origin`, odhlásenie po nečinnosti (predvolene 1 h, maximálne 12 h). Po 5 chybných pokusoch sa účet na 15 min zamkne – počítajú sa prihlásenia (heslo, TOTP, passkey) aj overenia citlivých akcií (TOTP pri reauth a zapnutí, aktuálne heslo pri zmene hesla a resete 2FA); počítadlo je atómové (SEC-02, SEC-03). Zámok spustený pri overení citlivej akcie ukončí všetky relácie používateľa. Zamknutý účet odpovedá ako zlé heslo; `login_locked` uvidí len ten, kto zadal správne heslo (SEC-07). Neúspešné overenie sa audituje ako `login.failed` s `host` = krok. Prihlásenie a passkey prihlásenie majú limit 30 požiadaviek/min na IP, výziev passkey je najviac 10 000 (SEC-04). IP klienta = adresa spojenia; `X-Forwarded-For` sa použije len s `ENVGUARD_TRUST_PROXY=1` a proxy, ktorá hlavičku prepisuje (SEC-11). Admin ruší relácie zablokovaním používateľa alebo resetom hesla/2FA; reset hesla alebo 2FA (admin, vlastný aj `envguard-server reset-2fa`) zmaže aj všetky passkeys používateľa a registrácia TOTP čaká na zmenu hesla (SEC-25). Zoznam používateľov ukazuje počet passkeys. Používateľ v „Môj účet“ vidí svoje aktívne relácie a môže zrušiť jednu alebo všetky ostatné; zmena vlastného hesla aj reset vlastnej 2FA ukončia ostatné relácie (QA UX-06, 26. 11. 2026).
 - **Roly v Community (globálne):** Viewer – manifesty a snapshoty; Operator – navyše hlásenie stavu, čítanie vaultu pri sync, Send; Maintainer – navyše publish, audit, zápis a zobrazenie vo vaulte, tokeny, projekty; Admin – navyše používatelia a systém (záloha vaultu). Token nikdy nedostane viac, než má rola toho, kto ho vytvára.
 - **Opätovné overenie:** vytvorenie tokenu, správa používateľov, pridanie passkey, nastavenie vaultu, zobrazenie, zápis a obnovenie (rollback) hodnoty vo vaulte, zmena vlastného hesla (mimo prvého prihlásenia) a reset vlastnej 2FA si vyžiada nové overenie (pri OIDC `max_age=0`, lokálne TOTP alebo passkey), platné 5 min. Mazanie projektu zatiaľ neexistuje.
 - **Núdzový prístup:** pri vynútenom SSO ostávajú 1–2 lokálne admin účty s passkey pre prípad výpadku IdP. Každé ich prihlásenie pošle upozornenie.
@@ -507,6 +515,8 @@ Infisical začal ako E2EE, no nové projekty má [predvolene bez E2EE](https://i
 1. **Koreňový kľúč** – 256-bit, nikdy v databáze. Community: premenná prostredia alebo súbor s právami 0400. Enterprise: obalený externým KMS alebo HSM (AWS KMS, Azure Key Vault, HashiCorp Vault Transit).
 2. **Kľúč projektu** – náhodný, uložený zašifrovaný koreňovým kľúčom. Dá sa rotovať bez prepisu všetkých hodnôt.
 3. **Hodnota secretu** – šifrovaná kľúčom projektu (XChaCha20-Poly1305 cez libsodium); organizácia, projekt, prostredie, cesta a verzia sú viazané ako dodatočné dáta, takže ciphertext presunutý k inej hodnote, prostrediu, verzii či projektu sa nedešifruje. Každá hodnota nesie `key_version`.
+
+**Kľúč servera (TOTP).** Tajomstvá TOTP lokálnych účtov sú v DB zašifrované XChaCha20-Poly1305 (libsodium) kľúčom servera, s ID organizácie a používateľa ako pridruženými dátami (presun do iného riadku sa nedešifruje). Kľúč: `ENVGUARD_SERVER_KEY` (base64, len na čítanie), inak `ENVGUARD_SERVER_KEY_FILE` alebo `<ENVGUARD_DATA_DIR>/server.key` (0400), ktorý server vytvorí pri prvom štarte a nikdy neprepíše. Existuje od prvého štartu, nezávisle od vaultu. Pri štarte server zašifruje staré čitateľné tajomstvá (`totp_secret`) a vymaže ich v tej istej transakcii; stĺpec `totp_secret` sa zmaže v ďalšej migrácii (contract). Pri strate kľúča nikto neprejde TOTP (server vráti `server_key_mismatch`, nikdy neprepustí bez kódu); východisko je `envguard-server reset-2fa --email E` (zmaže TOTP a relácie, nová registrácia pri ďalšom prihlásení, audit `totp.reset`). Kľúč servera patrí do zálohy spolu s `root.key`, nie do zálohy DB.
 
 Koreňový kľúč poskytuje rozhranie `KeyProvider`: v Community súbor `<ENVGUARD_DATA_DIR>/root.key` s právami 0400 (mimo zväzku databázy) alebo `ENVGUARD_ROOT_KEY` (len na čítanie). Existujúci kľúč sa nikdy neprepíše. Ak kľúč chýba alebo nesedí s kontrolnou hodnotou, vault je zamknutý (423) a všetko ostatné funguje; `envguard-server recover` ho odomkne bez reštartu.
 
@@ -622,7 +632,7 @@ Najväčšie riziko je rozsah: fáza 3 (server, tokeny, audit, web) je práce vi
 | 26. 11. 2026 | Vlastný runner migrácií nad SQL z drizzle-kit | Odmietne upravenú, neznámu (DB novšia ako server) aj neskôr vloženú staršiu migráciu; test kontroluje, že schéma v kóde = migrácie. Partície auditu bez DEFAULT partície. |
 | 26. 11. 2026 | Prihlásenie v Community | Heslo (argon2id) + povinná TOTP alebo passkey; prvý admin aj nový používateľ dostanú dočasné heslo zobrazené raz a pri prvom prihlásení si nastavia vlastné heslo a 2FA. `seed-demo` len na prázdnu databázu. |
 | 26. 11. 2026 | Manifest pre `check`/`sync`: lokálny súbor, inak register | Lokálny `env.manifest.json` vyhrá, ak má požadovanú verziu (alebo verzia nie je zadaná); inak sa verzia stiahne z registra. `diff --from/--to` prijme aj čísla verzií z registra. |
-| 26. 11. 2026 | Snapshot a audit po `sync` | Po úspešnom zápise CLI pošle snapshot (kľúč + stav + HMAC odtlačok cez `fingerprint_key` projektu, ktorý CLI dostane s rozsahom `env:report`) a súhrn zmien (len názvy) → audit `sync`, `generate`, `rename`, `remove`. Chyba odoslania len varuje, deploy nezastaví. |
+| 26. 11. 2026 | Snapshot a audit po `sync` | Po úspešnom zápise CLI pošle snapshot (kľúč + stav + HMAC odtlačok cez kľúč svojho prostredia, ktorý CLI dostane s rozsahom `env:report` – od SEC-06 nie kľúč projektu) a súhrn zmien (len názvy) → audit `sync`, `generate`, `rename`, `remove`. Chyba odoslania len varuje, deploy nezastaví. |
 | 26. 11. 2026 | Vault je voliteľný aj v CLI | Token bez `vault:read` = správanie pred vaultom. Hodnoty pre `sync` dostane len token s `vault:read` viazaný presne na dané prostredie; API odmietne vytvoriť `vault:read` token bez prostredia. |
 | 26. 11. 2026 | Send: heslo navyše a súkromné kľúče | Heslo obalí kľúč v odkaze (`#p=`, Argon2id); pri súkromnom kľúči je heslo, 1 otvorenie a ≤ 24 h povinné aj na serveri. |
 | 26. 11. 2026 | Jeden token na register v `~/.envguardrc` | Tvar ako npm: `//host/:_authToken`; `ENVGUARD_TOKEN` má prednosť. |
@@ -635,7 +645,7 @@ Najväčšie riziko je rozsah: fáza 3 (server, tokeny, audit, web) je práce vi
 | Spresniť „kryptografia len cez libsodium“ na „šifrovanie dát len cez libsodium; ostatné primitíva len z knižníc menovaných v analýze“ | Shamir (`shamir-secret-sharing`, libsodium ho nemá), HMAC odtlačky cez WebCrypto, TOTP, argon2id, WebAuthn a SHA-256 hash tokenov nie sú v libsodium | Vault aj Send šifrujú libsodium XChaCha20-Poly1305; ostatné podľa stĺpca vľavo |
 | Send šifruje libsodium (nie WebCrypto AES-256-GCM, ako písala táto analýza) | Pravidlo libsodium; jeden formát pre web aj CLI | libsodium; web preto potrebuje CSP `'wasm-unsafe-eval'` (povoľuje kompiláciu WebAssembly, nie `eval` JavaScriptu) |
 | Správu tokenov (vytvoriť, odvolať) smie aj Maintainer, nielen Admin | Maintainer publikuje a nasadzuje – deploy tokeny potrebuje; každé vytvorenie chce čerstvé 2FA a token nedostane viac, než má rola | Maintainer aj Admin |
-| Rate limiting verejných stránok Sendu v pamäti procesu (nie v PostgreSQL) | Jednoduché pre jednu inštanciu; za reverznou proxy treba dôverovať `X-Forwarded-For` | V pamäti, 30 požiadaviek/min na adresu; zámok účtu po chybných prihláseniach je v PostgreSQL |
+| Rate limiting verejných stránok Sendu v pamäti procesu (nie v PostgreSQL) | Jednoduché pre jednu inštanciu; za reverznou proxy treba dôverovať `X-Forwarded-For` | V pamäti, 30 požiadaviek/min na adresu (od SEC-04 aj prihlásenie a passkey prihlásenie); zámok účtu po chybných prihláseniach je v PostgreSQL. Send: najviac 20 aktívnych odkazov na používateľa |
 | Snapshoty bez hodnôt aj pri ne-secret premenných | Prísnejšie, než analýza dovoľuje; menej dát na serveri | Len stav a odtlačok |
 
 **Stav implementácie (26. 11. 2026):** F1, F2, F2b, F3 (okrem produkčného docker compose a testu upgradu DB) a F3v sú hotové, vrátane zálohy A aj B a passkeys. Otvorené: Brána MVP (reálny deploy), rotácie kľúčov, „požiadavka na secret“ / `envguard request`, notifikácia a `.pfx` pri Sende, pripomienka skúšky obnovy, PDF obnovovacieho kľúča, F4 Enterprise. Ako to vyskúšať: `docs/LOCAL.md`.
