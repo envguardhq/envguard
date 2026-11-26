@@ -1,0 +1,139 @@
+/** Audit log (docs/design/static/sk/Audit.html). Never shows values – only who, what, when and from where. */
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import type { Key } from '../i18n.js';
+import { Message, PageHeader } from '../ui.js';
+import { api } from './api.js';
+import type { Screen, T } from './TeamApp.js';
+import { Panel, Table, input, td } from './ui.js';
+
+export interface AuditEvent {
+  id: string;
+  occurredAt: string;
+  actorType: 'user' | 'token' | 'system' | 'anonymous';
+  actorId: string | null;
+  actorLabel: string | null;
+  action: string;
+  targetId: string | null;
+  targetLabel: string | null;
+  project: string | null;
+  env: string | null;
+  key: string | null;
+  fromVersion: string | null;
+  toVersion: string | null;
+  host: string | null;
+}
+
+const GROUPS: { id: string; label: Key; match: (a: string) => boolean }[] = [
+  { id: 'all', label: 'filterAll', match: () => true },
+  { id: 'sync', label: 'filterSync', match: (a) => ['sync', 'snapshot', 'generate', 'rename', 'remove'].includes(a) },
+  { id: 'vault', label: 'filterVault', match: (a) => a.startsWith('vault.') },
+  { id: 'send', label: 'filterSend', match: (a) => a.startsWith('send.') },
+  { id: 'login', label: 'filterLogin', match: (a) => ['login', 'login.failed', 'logout', 'reauth', 'totp.enroll', 'password.change'].includes(a) },
+  { id: 'tokens', label: 'filterTokens', match: (a) => a.startsWith('token.') || a === 'fingerprint_key.read' },
+  { id: 'publish', label: 'filterPublish', match: (a) => a === 'publish' },
+  { id: 'admin', label: 'filterAdmin', match: (a) => a.startsWith('user.') || a === 'project.create' },
+];
+const TONE: Record<string, string> = {
+  publish: 'bg-renamed-bg text-renamed',
+  sync: 'bg-added-bg text-added',
+  snapshot: 'bg-added-bg text-added',
+  'login.failed': 'bg-removed-bg text-removed',
+  'vault.reveal': 'bg-secret-bg text-secret',
+  'vault.read': 'bg-secret-bg text-secret',
+  'token.create': 'bg-changed-bg text-changed',
+  'token.revoke': 'bg-removed-bg text-removed',
+};
+
+/** One-line description used in the audit table and the overview. */
+export function auditTitle(e: AuditEvent, t: T): ReactNode {
+  const target = [e.project, e.env].filter(Boolean).join(' / ');
+  const version = e.toVersion ? ` v${e.toVersion}` : '';
+  return (
+    <>
+      <strong className="font-semibold">{t(`action_${e.action}` as Key)}</strong>
+      {target && <span className="font-mono"> {target}{version}</span>}
+      {!target && e.targetLabel && <span className="font-mono"> {e.targetLabel}</span>}
+    </>
+  );
+}
+
+export function Audit({ s }: { s: Screen }) {
+  const { t, lang } = s;
+  const [events, setEvents] = useState<AuditEvent[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [group, setGroup] = useState('all');
+  const [days, setDays] = useState(7);
+  const [q, setQ] = useState('');
+
+  useEffect(() => {
+    const since = new Date(Date.now() - days * 86_400_000).toISOString();
+    api.get<{ events: AuditEvent[] }>(`/api/v1/audit?limit=500&since=${encodeURIComponent(since)}`).then((r) => setEvents(r.events), (e: Error) => setError(e.message));
+  }, [days]);
+
+  const shown = useMemo(() => {
+    const g = GROUPS.find((x) => x.id === group) ?? GROUPS[0];
+    const needle = q.trim().toLowerCase();
+    return (events ?? []).filter((e) => g?.match(e.action) && (!needle || [e.actorLabel, e.targetLabel, e.project, e.env, e.key, e.action, e.toVersion].some((x) => x?.toLowerCase().includes(needle))));
+  }, [events, group, q]);
+  const failed = (events ?? []).filter((e) => e.action === 'login.failed');
+  const fmt = new Intl.DateTimeFormat(lang, { dateStyle: 'short', timeStyle: 'short' });
+
+  if (error) return <Message title={t('errorTitle')} text={error} />;
+  return (
+    <>
+      <PageHeader crumb={t('navAudit')} title={t('navAudit')} />
+      <div className="flex flex-wrap items-center gap-2">
+        <input className={`${input} max-w-[340px]`} type="search" placeholder={t('auditSearch')} value={q} onChange={(e) => setQ(e.target.value)} aria-label={t('auditSearch')} />
+        {GROUPS.map((g) => (
+          <button key={g.id} type="button" aria-pressed={group === g.id} onClick={() => setGroup(g.id)} className={`min-h-10 px-3.5 rounded-full text-sm font-medium cursor-pointer ${group === g.id ? 'border-2 border-accent bg-renamed-bg text-accent' : 'border border-line bg-white text-ink'}`}>
+            {t(g.label)}
+          </button>
+        ))}
+        <label className="flex items-center gap-2 text-sm text-ink-2 ml-auto">
+          {t('period')}
+          <select className={`${input} w-auto`} value={days} onChange={(e) => setDays(Number(e.target.value))}>
+            {[1, 7, 30, 90].map((d) => <option key={d} value={d}>{t('lastDays', { n: d })}</option>)}
+          </select>
+        </label>
+      </div>
+      {failed.length > 0 && (
+        <div role="alert" className="bg-removed-bg border border-[#FECDCA] rounded-[12px] px-4 py-3 text-sm text-removed">
+          {t('failedLogins', { n: failed.length })}
+        </div>
+      )}
+      <Panel>
+        {!events ? (
+          <p className="m-0 p-5 text-ink-2">{t('loading')}</p>
+        ) : (
+          <Table head={[t('colTime'), t('colWho'), t('colAction'), t('colTarget'), t('colDetail')]}>
+            {shown.map((e) => (
+              <tr key={e.id} className={e.action === 'login.failed' ? 'bg-[#FFFBFA]' : ''}>
+                <td className={`${td} text-ink-2 whitespace-nowrap`}>{fmt.format(new Date(e.occurredAt))}</td>
+                <td className={td}>
+                  <div className="font-semibold">{e.actorLabel ?? '—'}</div>
+                  <div className="text-xs text-ink-2">{t(`actor_${e.actorType}` as Key)}</div>
+                </td>
+                <td className={td}>
+                  <span className={`font-mono text-xs font-semibold px-2 py-0.5 rounded-full ${TONE[e.action] ?? 'bg-neutral-bg text-neutral'}`}>{e.action}</span>
+                </td>
+                <td className={`${td} font-mono text-[13px]`}>{[e.project, e.env].filter(Boolean).join(' / ') || e.targetLabel || '—'}</td>
+                <td className={`${td} text-[13px] text-ink-2`}>
+                  {[e.key, e.fromVersion && e.toVersion ? `v${e.fromVersion} → v${e.toVersion}` : e.toVersion ? `v${e.toVersion}` : null, e.host].filter(Boolean).join(' · ') || '—'}
+                </td>
+              </tr>
+            ))}
+            {!shown.length && (
+              <tr>
+                <td className={`${td} text-ink-2`} colSpan={5}>{t('noActivity')}</td>
+              </tr>
+            )}
+          </Table>
+        )}
+        <div className="flex flex-wrap justify-between gap-2 px-5 py-3 text-xs text-ink-2 border-t border-line-2">
+          <span>🔒 {t('auditNoValues')}</span>
+          <span>{t('auditRetention')}</span>
+        </div>
+      </Panel>
+    </>
+  );
+}

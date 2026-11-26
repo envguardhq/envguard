@@ -1,0 +1,160 @@
+/** Tokens for deploy and CLI (docs/design/static/sk/Tokens.html). A new token is shown once; creating one needs 2FA. */
+import { useEffect, useState } from 'react';
+import { Badge, Message, PageHeader } from '../ui.js';
+import { ago, api } from './api.js';
+import type { Screen } from './TeamApp.js';
+import { ErrorText, Field, OneTime, Panel, Table, btn, input, td } from './ui.js';
+
+interface TokenRow {
+  id: string;
+  type: 'deploy' | 'pat';
+  name: string;
+  scopes: string[];
+  project: string | null;
+  env: string | null;
+  expiresAt: string | null;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+  createdBy: string | null;
+}
+const SCOPE_HINT: Record<string, string> = {
+  'manifest:read': 'scopeManifestRead',
+  'env:report': 'scopeEnvReport',
+  'vault:read': 'scopeVaultRead',
+  'manifest:publish': 'scopeManifestPublish',
+  'env:read': 'scopeEnvRead',
+  'audit:read': 'scopeAuditRead',
+};
+
+export function Tokens({ s }: { s: Screen }) {
+  const { t, lang, me } = s;
+  const [rows, setRows] = useState<TokenRow[] | null>(null);
+  const [projects, setProjects] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
+  const [created, setCreated] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.get<{ tokens: TokenRow[] }>('/api/v1/tokens').then((r) => setRows(r.tokens), (e: Error) => setError(e.message));
+    api.get<{ projects: { slug: string }[] }>('/api/v1/projects').then((r) => setProjects(r.projects.map((p) => p.slug)), () => {});
+  }, [reload]);
+
+  const revoke = (id: string) => s.run(() => api.del(`/api/v1/tokens/${id}`)).then(() => setReload((x) => x + 1), (e: Error) => setError(e.message));
+  const left = (r: TokenRow) => {
+    if (r.revokedAt) return <Badge tone="neutral">{t('revoked')}</Badge>;
+    if (!r.expiresAt) return <Badge tone="neutral">—</Badge>;
+    const days = Math.ceil((new Date(r.expiresAt).getTime() - Date.now()) / 86_400_000);
+    return <Badge tone={days <= 0 ? 'removed' : days < 14 ? 'removed' : days < 30 ? 'changed' : 'added'}>{days <= 0 ? t('expired') : t('inDays', { n: days })}</Badge>;
+  };
+  const table = (list: TokenRow[]) => (
+    <Table head={[t('colName'), t('colProjectEnv'), t('colScopes'), t('colValidity'), t('colLastUsed'), '']}>
+      {list.map((r) => (
+        <tr key={r.id} className={r.revokedAt ? 'opacity-55' : ''}>
+          <td className={td}>
+            <div className="font-mono font-semibold">{r.name}</div>
+            <div className="text-xs text-ink-2">{r.createdBy ?? t('actor_system')}</div>
+          </td>
+          <td className={td}>{r.project ? `${r.project}${r.env ? ` / ${r.env}` : ''}` : t('allProjects')}</td>
+          <td className={td}>
+            <div className="flex flex-col items-start gap-1">
+              {r.scopes.map((x) => <code key={x} className="font-mono text-xs bg-neutral-bg rounded-md px-1.5 py-0.5">{x}</code>)}
+            </div>
+          </td>
+          <td className={td}>{left(r)}</td>
+          <td className={`${td} text-ink-2`}>{r.lastUsedAt ? ago(r.lastUsedAt, lang) : t('neverUsed')}</td>
+          <td className={td}>{!r.revokedAt && <button type="button" className={btn.danger} onClick={() => void revoke(r.id)}>{t('revoke')}</button>}</td>
+        </tr>
+      ))}
+      {!list.length && <tr><td colSpan={6} className={`${td} text-ink-2`}>{t('noTokens')}</td></tr>}
+    </Table>
+  );
+
+  if (error && !rows) return <Message title={t('errorTitle')} text={error} />;
+  return (
+    <>
+      <PageHeader crumb={t('navTokens')} title={t('tokensTitle')} />
+      <div className="grid grid-cols-[minmax(0,1fr)_360px] max-[1100px]:grid-cols-1 gap-5 items-start">
+        <div className="flex flex-col gap-5 min-w-0">
+          <Panel title={t('deployTokens')} subtitle={t('deployTokensText')}>{rows ? table(rows.filter((r) => r.type === 'deploy')) : <p className="m-0 p-5">{t('loading')}</p>}</Panel>
+          <Panel title={t('personalTokens')} subtitle={t('personalTokensText')}>{rows ? table(rows.filter((r) => r.type === 'pat')) : null}</Panel>
+        </div>
+        <div className="flex flex-col gap-4">
+          <NewToken s={s} projects={projects} onCreated={(token) => { setCreated(token); setReload((x) => x + 1); }} allowed={me.permissions} />
+          {created && <OneTime title={t('tokenCreated')} value={created} note={t('tokenOnce')} copyLabel={t('copyValue')} copiedLabel={t('copied')} />}
+        </div>
+      </div>
+    </>
+  );
+}
+
+function NewToken({ s, projects, onCreated, allowed }: { s: Screen; projects: string[]; onCreated: (token: string) => void; allowed: string[] }) {
+  const { t } = s;
+  const [type, setType] = useState<'deploy' | 'pat'>('deploy');
+  const [name, setName] = useState('');
+  const [project, setProject] = useState('');
+  const [env, setEnv] = useState('prod');
+  const [scopes, setScopes] = useState<string[]>(['manifest:read', 'env:report']);
+  const [days, setDays] = useState(90);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const proj = project || projects[0] || '';
+  const options = Object.keys(SCOPE_HINT).filter((x) => allowed.includes(x));
+  return (
+    <Panel title={t('newToken')}>
+      <form
+        className="px-5 pb-5 flex flex-col gap-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setBusy(true);
+          setError(null);
+          s.run(() => api.post<{ token: string }>('/api/v1/tokens', { type, name: name || undefined, project: type === 'deploy' || proj ? proj : undefined, env: env || undefined, scopes, expiresDays: days }))
+            .then((r) => onCreated(r.token), (err: Error) => setError(err.message))
+            .finally(() => setBusy(false));
+        }}
+      >
+        <div className="flex gap-0.5 bg-[#F2F4F7] rounded-lg p-[3px] self-start">
+          {(['deploy', 'pat'] as const).map((x) => (
+            <button key={x} type="button" aria-pressed={type === x} onClick={() => setType(x)} className={`border-0 rounded-md px-3 min-h-8 text-xs font-semibold cursor-pointer ${type === x ? 'bg-white shadow-sm' : 'bg-transparent text-ink-2'}`}>
+              {x === 'deploy' ? t('typeDeploy') : t('typePat')}
+            </button>
+          ))}
+        </div>
+        <Field label={t('colName')}>
+          <input className={`${input} font-mono`} value={name} onChange={(e) => setName(e.target.value)} placeholder={`deploy-${env || 'prod'}-${proj}`} />
+        </Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label={t('project')}>
+            <select className={input} value={proj} onChange={(e) => setProject(e.target.value)}>
+              {projects.map((p) => <option key={p}>{p}</option>)}
+            </select>
+          </Field>
+          <Field label={t('environment')}>
+            <input className={`${input} font-mono`} value={env} onChange={(e) => setEnv(e.target.value)} placeholder="prod" />
+          </Field>
+        </div>
+        <fieldset className="border-0 p-0 m-0 flex flex-col gap-2">
+          <legend className="text-sm font-semibold mb-2">{t('colScopes')}</legend>
+          {options.map((x) => (
+            <label key={x} className="flex items-center gap-2.5 text-sm">
+              <input type="checkbox" className="w-[18px] h-[18px] accent-accent" checked={scopes.includes(x)} onChange={(e) => setScopes((cur) => (e.target.checked ? [...cur, x] : cur.filter((y) => y !== x)))} />
+              <code className="font-mono">{x}</code>
+              <span className="text-ink-2 text-[13px]">{t(SCOPE_HINT[x] as never)}</span>
+            </label>
+          ))}
+        </fieldset>
+        <div className="flex flex-col gap-2">
+          <span className="text-sm font-semibold">{t('colValidity')}</span>
+          <div className="flex gap-2">
+            {[30, 90, 180].map((d) => (
+              <button key={d} type="button" aria-pressed={days === d} onClick={() => setDays(d)} className={`min-h-10 px-3.5 rounded-full text-sm font-medium cursor-pointer ${days === d ? 'border-2 border-accent bg-renamed-bg text-accent' : 'border border-line bg-white'}`}>
+                {t('daysN', { n: d })}
+              </button>
+            ))}
+          </div>
+        </div>
+        <ErrorText>{error}</ErrorText>
+        <button type="submit" className={btn.primary} disabled={busy || !scopes.length}>{t('createToken2fa')}</button>
+      </form>
+    </Panel>
+  );
+}

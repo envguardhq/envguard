@@ -2,6 +2,7 @@
 import { serve } from '@hono/node-server';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
+import { fileURLToPath } from 'node:url';
 import type { Db } from './db/client.js';
 import * as schema from './db/schema.js';
 import { main, type ServerIo } from './main.js';
@@ -11,6 +12,7 @@ const io: ServerIo = {
   stdout: (t) => process.stdout.write(t),
   stderr: (t) => process.stderr.write(t),
   now: () => new Date(),
+  defaultWebDir: fileURLToPath(new URL('../../cli/dist/web', import.meta.url)),
   async connect(url) {
     const pool = new pg.Pool({ connectionString: url, max: 10 });
     return {
@@ -22,7 +24,7 @@ const io: ServerIo = {
   },
   listen: (app, port, host, onReady) =>
     new Promise((resolve) => {
-      const server = serve({ fetch: app.fetch, port, hostname: host }, (info) => onReady(`http://${host}:${info.port}`));
+      const server = serve({ fetch: app.fetch, port, hostname: host }, (info) => onReady(`http://${host === '127.0.0.1' ? 'localhost' : host}:${info.port}`));
       const stop = () => server.close(() => resolve());
       process.once('SIGINT', stop);
       process.once('SIGTERM', stop);

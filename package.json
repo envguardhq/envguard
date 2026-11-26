@@ -12,7 +12,12 @@
     "typecheck": "pnpm -r typecheck",
     "build": "pnpm -r build",
     "build:bin": "pnpm -r build && pnpm --filter @envguard/cli build:bin",
-    "ui:shot": "pnpm build && node scripts/ui-shot.mjs"
+    "ui:shot": "pnpm build && node scripts/ui-shot.mjs",
+    "local:up": "node scripts/local.mjs up",
+    "local:seed": "node scripts/local.mjs seed",
+    "local:serve": "node scripts/local.mjs serve",
+    "local:reset": "node scripts/local.mjs reset",
+    "team:e2e": "node scripts/team-e2e.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.0.0",

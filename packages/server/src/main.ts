@@ -4,9 +4,11 @@
  *   create-project <slug> [--name N]          first steps before users exist
  *   create-admin --email E [--name N]          the first admin (temporary password, printed once)
  *   create-token --project <slug> --scopes a,b [--type deploy|pat] [--env E] [--name N] [--expires-days 90]
- *   serve [--port 8080] [--host 127.0.0.1]    migrate, prepare audit partitions, serve the API
+ *   seed-demo [--manifest f.json]…            empty database only: admin, project, manifests, tokens (printed once)
+ *   serve [--port 8080] [--host 127.0.0.1] [--web dir]   migrate, prepare audit partitions, serve the API and the web
  * Configuration: DATABASE_URL. Exit codes: 0 OK, 1 error, 2 usage.
  */
+import { readFileSync } from 'node:fs';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
 import { createProject, defaultOrganization, findProject } from './admin.js';
 import { createApp } from './app.js';
@@ -15,7 +17,8 @@ import type { Db } from './db/client.js';
 import { MigrationError, migrate, type SqlClient } from './db/migrate.js';
 import { eq } from 'drizzle-orm';
 import { hashPassword, temporaryPassword } from './auth.js';
-import { auditEvents, SCOPES, users, type Scope } from './db/schema.js';
+import { auditEvents, manifests, projects, SCOPES, users, type Scope } from './db/schema.js';
+import { checkManifest } from './routes/registry.js';
 import { createToken, type TokenType } from './tokens.js';
 
 export interface Connection {
@@ -33,6 +36,8 @@ export interface ServerIo {
   stderr(text: string): void;
   connect(url: string): Promise<Connection>;
   now(): Date;
+  /** The built web UI next to this server (monorepo: packages/cli/dist/web). */
+  defaultWebDir?: string;
   /** Starts the HTTP server; resolves when it stops. */
   listen(app: ReturnType<typeof createApp>, port: number, host: string, onReady: (url: string) => void): Promise<void>;
 }
@@ -45,7 +50,7 @@ export async function main(argv: string[], io: ServerIo): Promise<number> {
   const [command, ...rest] = argv;
   try {
     if (!command || command === '--help' || command === 'help') {
-      io.stdout('Usage: envguard-server migrate [--dry-run] | create-project <slug> | create-token --project <slug> --scopes a,b | serve [--port 8080]\n');
+      io.stdout('Usage: envguard-server migrate [--dry-run] | create-admin --email E | create-project <slug> | create-token --project <slug> --scopes a,b | seed-demo | serve [--port 8080]\n');
       return command ? 0 : 2;
     }
     const url = io.env.DATABASE_URL;
@@ -113,6 +118,67 @@ export async function main(argv: string[], io: ServerIo): Promise<number> {
       return 0;
     }
 
+    if (command === 'seed-demo') {
+      const { values } = parse({ email: { type: 'string' }, manifest: { type: 'string', multiple: true }, project: { type: 'string' } });
+      const email = (values.email ?? 'admin@envguard.local').toLowerCase();
+      const conn = await io.connect(url);
+      try {
+        const client = await conn.dedicated();
+        try {
+          await migrate(client);
+        } finally {
+          client.release();
+        }
+        const [anyUser] = await conn.db.select({ id: users.id }).from(users).limit(1);
+        const [anyProject] = await conn.db.select({ id: projects.id }).from(projects).limit(1);
+        if (anyUser || anyProject) throw new UsageError('seed-demo only runs on an empty database (it never touches existing data)');
+        const manifestsIn = await Promise.all((values.manifest ?? []).map(async (f) => ({ file: f, text: readFileSync(f, 'utf8') })));
+        const parsed = [];
+        for (const { file, text } of manifestsIn) {
+          try {
+            parsed.push({ m: await checkManifest(text), raw: JSON.parse(text) as unknown });
+          } catch (e) {
+            throw new UsageError(`${file}: ${(e as Error).message}`);
+          }
+        }
+        const slug = values.project ?? parsed[0]?.m.project ?? 'shop-backend';
+        const now = io.now();
+        await ensureAuditPartitions(conn.sql, now);
+        const organizationId = await defaultOrganization(conn.db);
+        const password = temporaryPassword();
+        const [admin] = await conn.db
+          .insert(users)
+          .values({ organizationId, email, name: 'Demo Admin', role: 'admin', passwordHash: await hashPassword(password), mustChangePassword: true })
+          .returning({ id: users.id });
+        const p = await createProject(conn.db, { slug, organizationId });
+        for (const { m, raw } of parsed) {
+          if (m.project !== slug) throw new UsageError(`Manifest ${m.version} is for project ${m.project}, not ${slug}`);
+          await conn.db.insert(manifests).values({ organizationId, projectId: p.id, version: m.version, manifest: raw, sha256: m.sha256, gitSha: m.gitSha ?? null, publishedAt: now });
+          await conn.db.insert(auditEvents).values({ organizationId, occurredAt: now, actorType: 'system', action: 'publish', projectId: p.id, toVersion: m.version });
+        }
+        const expiresAt = new Date(now.getTime() + 90 * 86_400_000);
+        const deploy = await createToken(conn.db, { organizationId, type: 'deploy', name: `deploy ${slug}/prod`, scopes: ['manifest:read', 'env:report', 'vault:read'], projectId: p.id, env: 'prod', expiresAt });
+        const ci = await createToken(conn.db, { organizationId, type: 'deploy', name: `ci ${slug}`, scopes: ['manifest:publish', 'manifest:read'], projectId: p.id, expiresAt });
+        for (const t of [deploy, ci]) await conn.db.insert(auditEvents).values({ organizationId, occurredAt: now, actorType: 'system', action: 'token.create', targetId: t.id, projectId: p.id });
+        await conn.db.insert(auditEvents).values({ organizationId, occurredAt: now, actorType: 'system', action: 'user.create', targetId: admin?.id ?? null });
+        const versions = parsed.map((x) => x.m.version).join(', ') || 'no manifests';
+        io.stdout(
+          [
+            'Demo data created – these credentials are shown only now:',
+            `  admin          ${email}`,
+            `  password       ${password}   (temporary: change it and set up 2FA at the first login)`,
+            `  project        ${slug} (${versions})`,
+            `  deploy token   ${deploy.token}   (prod: manifest:read env:report vault:read)`,
+            `  ci token       ${ci.token}   (manifest:publish manifest:read)`,
+            '',
+          ].join('\n'),
+        );
+      } finally {
+        await conn.close();
+      }
+      return 0;
+    }
+
     if (command === 'create-token') {
       const { values } = parse({
         project: { type: 'string' },
@@ -158,7 +224,7 @@ export async function main(argv: string[], io: ServerIo): Promise<number> {
     }
 
     if (command === 'serve') {
-      const { values } = parse({ port: { type: 'string' }, host: { type: 'string' } });
+      const { values } = parse({ port: { type: 'string' }, host: { type: 'string' }, web: { type: 'string' } });
       const port = Number(values.port ?? io.env.PORT ?? 8080);
       if (!Number.isInteger(port) || port < 0 || port > 65535) throw new UsageError('--port must be 0–65535');
       const host = values.host ?? io.env.HOST ?? '127.0.0.1';
@@ -180,7 +246,8 @@ export async function main(argv: string[], io: ServerIo): Promise<number> {
         await maintain();
         const timer = setInterval(() => maintain().catch((e: Error) => io.stderr(`envguard-server: audit maintenance failed: ${e.message}\n`)), 86_400_000);
         timer.unref();
-        const app = createApp({ db: conn.db, sql: conn.sql, now: io.now, log: (l) => io.stderr(`${l}\n`) });
+        const webDir = values.web ?? io.env.ENVGUARD_WEB_DIR ?? io.defaultWebDir;
+        const app = createApp({ db: conn.db, sql: conn.sql, now: io.now, log: (l) => io.stderr(`${l}\n`), ...(webDir ? { webDir } : {}) });
         await io.listen(app, port, host, (u) => io.stdout(`envguard-server listening on ${u}\n`));
         clearInterval(timer);
       } finally {

@@ -1,0 +1,181 @@
+#!/usr/bin/env node
+/**
+ * pnpm team:e2e – the team web end to end against real PostgreSQL (docker compose) and the system Chrome.
+ * Uses its own database envguard_e2e (re-created every run), so the local database from pnpm local:* is never touched.
+ * Flow: seed → first login (new password + TOTP from the QR page) → overview → release diff → tokens (2FA confirm)
+ * → users → audit → system → EN. Screenshots go to tmp/shots/team-*.png. Exit 1 on any failure.
+ */
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright';
+
+const repo = join(dirname(fileURLToPath(import.meta.url)), '..');
+const requireServer = createRequire(join(repo, 'packages/server/package.json'));
+const pg = requireServer('pg');
+const { TOTP, Secret } = requireServer('otpauth');
+const shots = join(repo, 'tmp/shots');
+const BASE = 'postgres://envguard:envguard-local-only@127.0.0.1:5433';
+const DB = `${BASE}/envguard_e2e`;
+const PORT = Number(process.env.E2E_PORT ?? 8090);
+const URL0 = `http://localhost:${PORT}`;
+const server = join(repo, 'packages/server/dist/index.js');
+const env = { ...process.env, DATABASE_URL: DB };
+
+const step = (msg) => console.log(`✓ ${msg}`);
+const code = (secret, offsetSteps = 0) => new TOTP({ secret: Secret.fromBase32(secret) }).generate({ timestamp: Date.now() + offsetSteps * 30_000 });
+
+// --- database + seed ---------------------------------------------------------------------------------------------
+spawnSync('docker', ['compose', 'up', '-d', '--wait'], { cwd: repo, stdio: 'ignore' });
+const admin = new pg.Client(`${BASE}/envguard`);
+await admin.connect();
+await admin.query('drop database if exists envguard_e2e with (force)');
+await admin.query('create database envguard_e2e');
+await admin.end();
+spawnSync(process.execPath, [join(repo, 'scripts/local.mjs'), 'up-playground'], { cwd: repo, stdio: 'ignore' });
+const playground = join(repo, 'tmp/local/shop-backend');
+const seed = spawnSync(process.execPath, [server, 'seed-demo', '--manifest', join(playground, 'history/env.manifest-1.2.0.json'), '--manifest', join(playground, 'env.manifest.json')], { env, encoding: 'utf8' });
+if (seed.status !== 0) throw new Error(`seed-demo failed: ${seed.stderr}`);
+const creds = {
+  email: /admin +(\S+)/.exec(seed.stdout)?.[1],
+  password: /password +(\S+)/.exec(seed.stdout)?.[1],
+  deploy: /deploy token +(\S+)/.exec(seed.stdout)?.[1],
+  ci: /ci token +(\S+)/.exec(seed.stdout)?.[1],
+};
+step('database envguard_e2e seeded');
+
+// --- server ------------------------------------------------------------------------------------------------------
+const srv = spawn(process.execPath, [server, 'serve', '--port', String(PORT)], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+let serverErr = '';
+srv.stderr.on('data', (b) => (serverErr += b));
+await new Promise((resolve, reject) => {
+  srv.stdout.on('data', (b) => String(b).includes('listening') && resolve());
+  srv.on('exit', (c) => reject(new Error(`server exited ${c}: ${serverErr}`)));
+  setTimeout(() => reject(new Error('server did not start')), 15_000);
+});
+
+let browser;
+try {
+  browser = await chromium.launch({ headless: true });
+} catch {
+  browser = await chromium.launch({ headless: true, channel: 'chrome' });
+}
+mkdirSync(shots, { recursive: true });
+const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+const page = await context.newPage();
+const outside = [];
+await page.route('**/*', (r) => (r.request().url().startsWith(URL0) ? r.continue() : (outside.push(r.request().url()), r.abort())));
+await page.addInitScript(() => localStorage.setItem('envguard.lang', 'sk'));
+const consoleErrors = [];
+// expected 401/403 responses are logged by Chrome as "Failed to load resource" – those are checked via status codes instead
+page.on('console', (m) => m.type() === 'error' && !m.text().startsWith('Failed to load resource') && consoleErrors.push(m.text()));
+page.on('pageerror', (e) => consoleErrors.push(e.message));
+page.on('response', (r) => r.status() >= 500 && consoleErrors.push(`${r.status()} ${r.url()}`));
+const shot = async (name) => {
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({ path: join(shots, `team-${name}.png`), fullPage: true });
+};
+const secrets = new Set([creds.password, creds.deploy, creds.ci]);
+const checkLeaks = async (where) => {
+  const html = await page.content();
+  for (const s of secrets) if (s && html.includes(s)) throw new Error(`${where}: a secret value is in the page`);
+};
+
+let failed = false;
+try {
+  // first login
+  await page.goto(URL0);
+  await page.getByLabel('E-mail').fill(creds.email);
+  await page.getByLabel('Heslo', { exact: true }).fill(creds.password);
+  await shot('login');
+  await page.getByRole('button', { name: 'Prihlásiť sa' }).click();
+  await page.getByText('Krok 1 z 2').waitFor();
+  const cookie = (await context.cookies()).find((c) => c.name === '__Host-eg_session');
+  if (!cookie || !cookie.secure || !cookie.httpOnly || cookie.sameSite !== 'Lax') throw new Error(`session cookie not accepted as expected: ${JSON.stringify(cookie)}`);
+  secrets.add(cookie.value);
+  step('login with temporary password; Chrome accepted __Host-eg_session (Secure, HttpOnly, Lax) on http://localhost');
+
+  const newPassword = 'e2e new password 2026';
+  secrets.add(newPassword);
+  await page.getByLabel('Súčasné heslo').fill(creds.password);
+  await page.getByLabel('Nové heslo', { exact: true }).fill(newPassword);
+  await page.getByLabel('Nové heslo znova').fill(newPassword);
+  await page.getByRole('button', { name: 'Pokračovať' }).click();
+  await page.getByText('Dvojfaktorové overenie').waitFor();
+  await page.getByTestId('totp-qr').locator('svg').waitFor();
+  const totpSecret = (await page.getByTestId('totp-secret').textContent()).trim();
+  await shot('setup-totp');
+  await page.getByLabel('Kód z aplikácie').fill(code(totpSecret));
+  await page.getByRole('button', { name: 'Zapnúť 2FA' }).click();
+  await page.getByTestId('project-shop-backend').waitFor();
+  secrets.add(totpSecret);
+  step('new password + TOTP enrollment (QR shown, code accepted)');
+  await checkLeaks('overview');
+  await shot('overview');
+  step('overview shows shop-backend');
+
+  // release diff from the server
+  await page.getByRole('button', { name: 'Otvoriť Release Diff' }).click();
+  await page.getByText('SMTP_HOST').first().waitFor();
+  await shot('diff');
+  step('release diff 1.2.0 → 1.30.0 from the registry (core in the browser)');
+
+  // tokens: needs a fresh 2FA code
+  await page.getByRole('link', { name: 'Tokeny' }).click();
+  await page.getByRole('heading', { name: 'Tokeny pre deploy a CLI' }).waitFor();
+  await page.getByRole('button', { name: /Vytvoriť token/ }).click();
+  await page.getByRole('dialog', { name: 'Potvrď kódom 2FA' }).waitFor();
+  await page.getByRole('dialog').getByRole('textbox').fill(code(totpSecret, 1));
+  await page.getByRole('dialog').getByRole('button', { name: 'Potvrdiť' }).click();
+  const tokenValue = (await page.getByTestId('one-time-value').textContent()).trim();
+  if (!/^egd_[A-Za-z0-9_-]{43}$/.test(tokenValue)) throw new Error(`unexpected token ${tokenValue}`);
+  await shot('tokens');
+  secrets.add(tokenValue);
+  step('token created after 2FA confirmation, shown once');
+
+  // users
+  await page.getByRole('link', { name: 'Používatelia' }).click();
+  await page.getByRole('button', { name: '+ Pridať používateľa' }).click();
+  await page.getByLabel('E-mail').fill('operator@envguard.local');
+  await page.getByRole('button', { name: 'Vytvoriť' }).click();
+  const temp = (await page.getByTestId('one-time-value').textContent()).trim();
+  if (!/^[A-Za-z0-9_-]{20}$/.test(temp)) throw new Error('temporary password not shown');
+  await page.getByText('operator@envguard.local').first().waitFor();
+  await shot('users');
+  step('user created (within the 5-minute 2FA window), temporary password shown once');
+
+  // audit + system
+  await page.getByRole('link', { name: 'Audit log' }).click();
+  await page.getByText('token.create').first().waitFor();
+  await page.getByText('user.create').first().waitFor();
+  await page.getByText('totp.enroll').first().waitFor();
+  await shot('audit');
+  step('audit log lists login, totp.enroll, token.create, user.create');
+  await page.getByRole('link', { name: 'Systém' }).click();
+  await page.getByText('0001_users_sessions.sql').waitFor();
+  await shot('system');
+  step('system shows PostgreSQL and migrations');
+
+  // English
+  await page.getByRole('button', { name: 'EN' }).click();
+  await page.getByRole('heading', { name: 'System and server settings' }).waitFor();
+  await page.getByRole('button', { name: 'SK' }).click();
+  step('EN/SK switch');
+
+  await checkLeaks('end');
+  if (outside.length) throw new Error(`requests outside the server: ${outside.join(', ')}`);
+  if (consoleErrors.length) throw new Error(`console errors: ${consoleErrors.join(' | ')}`);
+  for (const s of secrets) if (s && serverErr.includes(s)) throw new Error('a secret reached the server log');
+  step('no secret in the page or the server log, no external requests, no console errors');
+} catch (e) {
+  failed = true;
+  console.error(`✗ ${e.message}`);
+  await page.screenshot({ path: join(shots, 'team-failure.png'), fullPage: true }).catch(() => {});
+  console.error('  screenshot: tmp/shots/team-failure.png');
+} finally {
+  await browser.close();
+  srv.kill('SIGINT');
+}
+process.exit(failed ? 1 : 0);

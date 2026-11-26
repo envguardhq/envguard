@@ -24,6 +24,16 @@ function shapeProblem(m: Manifest): string | null {
   return null;
 }
 
+/** Everything a published manifest must pass: format, shape, version and its own sha256. */
+export async function checkManifest(text: string): Promise<Manifest> {
+  const m = parseManifest(text);
+  const problem = shapeProblem(m);
+  if (problem) throw new Error(`Invalid manifest: ${problem}`);
+  if (typeof m.version !== 'string' || !isVersion(m.version)) throw new Error('Manifest version is not a valid version');
+  if ((await manifestHash(m)) !== m.sha256) throw new Error('Manifest sha256 does not match its content (re-run envguard export)');
+  return m;
+}
+
 export function registryRoutes(app: Hono<Env>, ctx: AppCtx) {
   const { db } = ctx;
   async function loadManifest(organizationId: string, projectId: string, version: string): Promise<Manifest> {
@@ -42,15 +52,11 @@ export function registryRoutes(app: Hono<Env>, ctx: AppCtx) {
     const text = await c.req.text();
     let m: Manifest;
     try {
-      m = parseManifest(text);
+      m = await checkManifest(text);
     } catch (e) {
       throw fail(400, (e as Error).message);
     }
-    const problem = shapeProblem(m);
-    if (problem) throw fail(400, `Invalid manifest: ${problem}`);
     if (m.project !== p.slug) throw fail(400, `Manifest is for project ${JSON.stringify(m.project)}, not ${p.slug}`);
-    if (typeof m.version !== 'string' || !isVersion(m.version)) throw fail(400, 'Manifest version is not a valid version');
-    if ((await manifestHash(m)) !== m.sha256) throw fail(400, 'Manifest sha256 does not match its content (re-run envguard export)');
 
     const at = ctx.now();
     await ctx.prepareAudit(at);

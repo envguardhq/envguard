@@ -2,6 +2,12 @@ import type { ReactNode } from 'react';
 import type { Key, Lang } from './i18n.js';
 
 export type Page = 'diff' | 'inspector';
+export interface NavItem {
+  id: string;
+  href: string;
+  label: string;
+  icon: ReactNode;
+}
 
 function Logo() {
   return (
@@ -13,7 +19,19 @@ function Logo() {
   );
 }
 
-const ICONS: Record<Page, ReactNode> = {
+const i = (d: ReactNode) => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+    {d}
+  </svg>
+);
+export const ICONS: Record<string, ReactNode> = {
+  overview: i(<><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /></>),
+  vault: i(<><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="12" cy="12" r="3" /><path d="M12 9v-1M12 16v-1" /></>),
+  audit: i(<><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>),
+  tokens: i(<><circle cx="7" cy="15" r="3.5" /><path d="M9.5 12.5 20 2M16 6l3 3M14 8l2 2" /></>),
+  users: i(<><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20c.8-3.5 3.5-5.5 6.5-5.5s5.7 2 6.5 5.5M16 4.5a3.5 3.5 0 0 1 0 7M18.5 14.5c1.6.8 2.6 2.7 3 5.5" /></>),
+  system: i(<><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0" /><circle cx="16" cy="6" r="2" /><circle cx="10" cy="12" r="2" /><circle cx="18" cy="18" r="2" /></>),
+  send: i(<><path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z" /></>),
   diff: (
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
       <circle cx="6" cy="6" r="2.5" /><circle cx="6" cy="18" r="2.5" /><circle cx="18" cy="9" r="2.5" /><path d="M6 8.5v7M18 11.5c0 3-3 3.5-6 4.5" />
@@ -34,12 +52,19 @@ export function Layout(props: {
   go: (p: Page) => void;
   project: string | null;
   children: ReactNode;
+  /** Team mode: its own menu, header block and footer (user). Local mode uses the defaults. */
+  nav?: NavItem[];
+  active?: string;
+  onNavigate?: (href: string) => void;
+  top?: ReactNode;
+  footer?: ReactNode;
 }) {
   const { t, lang, setLang, page, go } = props;
-  const nav: [Page, Key][] = [
-    ['diff', 'navReleaseDiff'],
-    ['inspector', 'navInspector'],
+  const nav: NavItem[] = props.nav ?? [
+    { id: 'diff', href: '/', label: t('navReleaseDiff'), icon: ICONS.diff },
+    { id: 'inspector', href: '/inspector', label: t('navInspector'), icon: ICONS.inspector },
   ];
+  const active = props.active ?? page;
   return (
     <div className="flex flex-wrap min-h-screen bg-page">
       <aside className="flex-[1_1_248px] max-w-full bg-navy text-side px-4 py-6 box-border flex flex-col gap-6">
@@ -47,24 +72,27 @@ export function Layout(props: {
           <Logo />
           <span className="font-display text-xl font-bold text-white tracking-[-0.01em]">EnvGuard</span>
         </div>
-        <div className="flex flex-col items-start gap-0.5 bg-navy-2 border border-navy-line rounded-[10px] px-3 py-2.5 text-white text-sm min-h-11 justify-center">
-          <span className="text-[11px] text-side-dim uppercase tracking-[0.06em]">{t('project')}</span>
-          <span className="font-mono font-semibold">{props.project ?? '—'}</span>
-        </div>
+        {props.top ?? (
+          <div className="flex flex-col items-start gap-0.5 bg-navy-2 border border-navy-line rounded-[10px] px-3 py-2.5 text-white text-sm min-h-11 justify-center">
+            <span className="text-[11px] text-side-dim uppercase tracking-[0.06em]">{t('project')}</span>
+            <span className="font-mono font-semibold">{props.project ?? '—'}</span>
+          </div>
+        )}
         <nav className="flex flex-col gap-1" aria-label={t('navLabel')}>
-          {nav.map(([p, key]) => (
+          {nav.map((item) => (
             <a
-              key={p}
-              href={p === 'diff' ? '/' : '/inspector'}
-              aria-current={page === p ? 'page' : undefined}
+              key={item.id}
+              href={item.href}
+              aria-current={active === item.id ? 'page' : undefined}
               onClick={(e) => {
                 e.preventDefault();
-                go(p);
+                if (props.onNavigate) props.onNavigate(item.href);
+                else go(item.id as Page);
               }}
-              className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium no-underline hover:bg-navy-hover hover:text-white ${page === p ? 'bg-navy-active text-white' : 'text-side'}`}
+              className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium no-underline hover:bg-navy-hover hover:text-white ${active === item.id ? 'bg-navy-active text-white' : 'text-side'}`}
             >
-              {ICONS[p]}
-              {t(key)}
+              {item.icon}
+              {item.label}
             </a>
           ))}
         </nav>
@@ -85,13 +113,15 @@ export function Layout(props: {
               ))}
             </div>
           </div>
-          <div className="flex items-center gap-2.5 px-2 py-3 border-t border-navy-active">
-            <span className="w-2 h-2 rounded-full bg-[#12B76A] mx-3" aria-hidden="true" />
-            <span className="flex flex-col">
-              <span className="text-white text-sm font-medium">{t('localMode')}</span>
-              <span className="text-xs text-side-dim">{t('localModeHint')}</span>
-            </span>
-          </div>
+          {props.footer ?? (
+            <div className="flex items-center gap-2.5 px-2 py-3 border-t border-navy-active">
+              <span className="w-2 h-2 rounded-full bg-[#12B76A] mx-3" aria-hidden="true" />
+              <span className="flex flex-col">
+                <span className="text-white text-sm font-medium">{t('localMode')}</span>
+                <span className="text-xs text-side-dim">{t('localModeHint')}</span>
+              </span>
+            </div>
+          )}
         </div>
       </aside>
       <main className="flex-[999_1_560px] min-w-0 px-10 pt-8 pb-14 box-border">

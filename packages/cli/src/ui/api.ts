@@ -2,7 +2,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  changeAction, checkEnv, resolveSpec, compareEnvs, compareVersions, createFingerprinter, diffManifests, parse as parseEnv, parseManifest, readHeader,
+  annotateDiff, checkEnv, resolveSpec, compareEnvs, compareVersions, createFingerprinter, diffManifests, parse as parseEnv, parseManifest, readHeader,
   isSensitive, traceMigrations, validateValue, type Manifest,
 } from '@envguard/core';
 import { profileNames } from '../config.js';
@@ -100,16 +100,7 @@ export function createApi(ctx: Context, opts: UiOptions = {}): UiApi {
     const from = fromVersion ? manifestFor(fromVersion) : older[older.length - 1];
     if (!from) throw new ApiError(400, `No version older than ${to.version} to compare with`);
     if (compareVersions(from.version, to.version) > 0) throw new ApiError(400, `Cannot diff backwards: ${from.version} is newer than ${to.version}`);
-    const env = profile ? openTarget(ctx, profile).env : undefined;
-    const resolved = (m: Manifest, key: string) => (m.vars[key] ? resolveSpec(m.vars[key], env) : undefined);
-    const diff = diffManifests(from, to);
-    const changes = diff.changes.map((ch) => {
-      const spec = ch.type === 'removed' ? from.vars[ch.key] : to.vars[ch.key];
-      const before = resolved(from, ch.type === 'renamed' ? (ch.from as string) : ch.key);
-      return { ...ch, action: changeAction(ch, resolved(to, ch.key), before), spec: spec ?? null };
-    });
-    const count = (a: string) => changes.filter((c) => c.action === a).length;
-    return { ...diff, changes, actions: { auto: count('auto'), decision: count('decision'), external: count('external'), none: count('none') } };
+    return annotateDiff(from, to, profile ? openTarget(ctx, profile).env : undefined);
   };
 
   /** Reads both targets; secrets only as SET + a fingerprint with a one-time key for this comparison. */

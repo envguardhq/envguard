@@ -102,7 +102,8 @@ function download(name: string, text: string) {
   URL.revokeObjectURL(a.href);
 }
 
-export function ReleaseDiff({ info, t, profile }: { info: Info; t: T; profile: string }) {
+/** Local mode loads from envguard ui; team mode passes `load` (manifests from the server, diff computed with core). */
+export function ReleaseDiff({ info, t, profile, load, children }: { info: Info; t: T; profile: string; load?: (from: string, to: string) => Promise<ReleaseDiffResponse>; children?: ReactNode }) {
   const versions = info.versions;
   const [to, setTo] = useState(info.latest ?? '');
   const [from, setFrom] = useState(versions.length > 1 ? (versions[versions.length - 2] as string) : (info.latest ?? ''));
@@ -113,8 +114,11 @@ export function ReleaseDiff({ info, t, profile }: { info: Info; t: T; profile: s
 
   useEffect(() => {
     setError(null);
-    api.get<ReleaseDiffResponse>(`/api/release-diff?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&profile=${encodeURIComponent(profile)}`).then(setData, (e: Error) => setError(e.message));
-  }, [from, to, profile]);
+    (load ? load(from, to) : api.get<ReleaseDiffResponse>(`/api/release-diff?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&profile=${encodeURIComponent(profile)}`)).then(
+      setData,
+      (e: Error) => setError(e.message),
+    );
+  }, [from, to, profile, load]);
 
   const select = (label: Key, value: string, set: (x: string) => void, options: string[], strong: boolean) => (
     <label className="flex flex-col gap-1.5 text-xs font-semibold text-ink-2">
@@ -134,6 +138,7 @@ export function ReleaseDiff({ info, t, profile }: { info: Info; t: T; profile: s
   const header = (
     <PageHeader crumb={`${info.project ?? ''} / Release Diff`} title={t('title')}>
       <div className="flex flex-wrap items-end gap-3">
+        {children}
         {select('from', from, setFrom, versions, false)}
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#5B6474" strokeWidth="2" aria-hidden="true" className="mb-3"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
         {select('to', to, setTo, versions, true)}

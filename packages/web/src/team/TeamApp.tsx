@@ -1,0 +1,149 @@
+/** Team mode (web served by envguard-server): login, first-login setup, then the admin screens. */
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { initialLang, saveLang, translate, type Key, type Lang } from '../i18n.js';
+import { ICONS, Layout, type NavItem } from '../Layout.js';
+import { Message } from '../ui.js';
+import { ApiFailure, api, can, setCsrf, type Me } from './api.js';
+import { Audit } from './Audit.js';
+import { Login } from './Login.js';
+import { Overview } from './Overview.js';
+import { Setup } from './Setup.js';
+import { System } from './System.js';
+import { TeamDiff } from './TeamDiff.js';
+import { Tokens } from './Tokens.js';
+import { Users } from './Users.js';
+import { CodePrompt } from './ui.js';
+
+export type T = (key: Key, params?: Record<string, string | number>) => string;
+export interface Screen {
+  me: Me;
+  t: T;
+  lang: Lang;
+  go: (href: string) => void;
+  /** Runs an API call; if the server asks for a fresh TOTP code, asks for it, confirms and retries once. */
+  run: <R>(fn: () => Promise<R>) => Promise<R>;
+}
+
+const ROUTES: { id: string; href: string; label: Key; permission?: string }[] = [
+  { id: 'overview', href: '/', label: 'navOverview' },
+  { id: 'diff', href: '/diff', label: 'navReleaseDiff' },
+  { id: 'audit', href: '/audit', label: 'navAudit', permission: 'audit:read' },
+  { id: 'tokens', href: '/tokens', label: 'navTokens', permission: 'tokens:manage' },
+  { id: 'users', href: '/users', label: 'navUsers', permission: 'users:manage' },
+  { id: 'system', href: '/system', label: 'navSystem', permission: 'system:manage' },
+];
+const routeOf = (path: string) => ROUTES.find((r) => r.href !== '/' && path.startsWith(r.href))?.id ?? 'overview';
+
+export function TeamApp() {
+  const [lang, setLangState] = useState<Lang>(initialLang);
+  const t = useCallback<T>((key, params) => translate(lang, key, params), [lang]);
+  const [me, setMe] = useState<Me | null | 'anonymous'>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [path, setPath] = useState(location.pathname + location.search);
+  const [prompt, setPrompt] = useState<{ resolve: (code: string | null) => void; error: string | null } | null>(null);
+
+  const loadMe = useCallback(() => {
+    api.get<Me>('/api/v1/auth/me').then(
+      (m) => {
+        setCsrf(m.csrfToken);
+        setMe(m);
+      },
+      (e: ApiFailure) => (e.status === 401 ? setMe('anonymous') : setError(e.message)),
+    );
+  }, []);
+  useEffect(loadMe, [loadMe]);
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
+  useEffect(() => {
+    const onPop = () => setPath(location.pathname + location.search);
+    addEventListener('popstate', onPop);
+    return () => removeEventListener('popstate', onPop);
+  }, []);
+
+  const go = (href: string) => {
+    history.pushState(null, '', href);
+    setPath(href);
+    scrollTo(0, 0);
+  };
+  const setLang = (l: Lang) => {
+    saveLang(l);
+    setLangState(l);
+  };
+
+  const askCode = (err: string | null) => new Promise<string | null>((resolve) => setPrompt({ resolve, error: err }));
+  const runRef = useRef<Screen['run']>(async (fn) => fn());
+  runRef.current = async (fn) => {
+    try {
+      return await fn();
+    } catch (e) {
+      if (!(e instanceof ApiFailure) || !e.data.reauthRequired) throw e;
+      let err: string | null = null;
+      for (;;) {
+        const code = await askCode(err);
+        if (code === null) {
+          setPrompt(null);
+          throw new ApiFailure(403, t('reauthCancelled'), {});
+        }
+        try {
+          await api.post('/api/v1/auth/reauth', { code });
+          setPrompt(null);
+          return await fn();
+        } catch (e2) {
+          err = (e2 as Error).message;
+        }
+      }
+    }
+  };
+  const run: Screen['run'] = (fn) => runRef.current(fn);
+
+  if (error) return <div className="p-10"><Message title={t('errorTitle')} text={error} /></div>;
+  if (me === null) return <p className="p-10 text-ink-2">{t('loading')}</p>;
+  if (me === 'anonymous') return <Login t={t} lang={lang} setLang={setLang} onDone={loadMe} />;
+  if (me.setupRequired.length) return <Setup t={t} me={me} onDone={loadMe} lang={lang} setLang={setLang} />;
+
+  const screen: Screen = { me, t, lang, go, run };
+  const route = routeOf(path.split('?')[0] ?? '/');
+  const nav: NavItem[] = ROUTES.filter((r) => !r.permission || can(me, r.permission)).map((r) => ({ id: r.id, href: r.href, label: t(r.label), icon: ICONS[r.id] }));
+  let content: ReactNode;
+  if (route === 'diff') content = <TeamDiff s={screen} />;
+  else if (route === 'audit') content = <Audit s={screen} />;
+  else if (route === 'tokens') content = <Tokens s={screen} />;
+  else if (route === 'users') content = <Users s={screen} />;
+  else if (route === 'system') content = <System s={screen} />;
+  else content = <Overview s={screen} />;
+
+  const footer = (
+    <div className="flex items-center gap-2.5 px-2 py-3 border-t border-navy-active">
+      <span className="w-8 h-8 rounded-full bg-accent-2 text-white flex items-center justify-center text-sm font-semibold" aria-hidden="true">
+        {(me.user.name || me.user.email).slice(0, 1).toUpperCase()}
+      </span>
+      <span className="flex flex-col min-w-0 flex-1">
+        <span className="text-white text-sm font-medium truncate">{me.user.name}</span>
+        <span className="text-xs text-side-dim">{t(`role_${me.user.role}` as Key)}</span>
+      </span>
+      <button
+        type="button"
+        className="border-0 bg-transparent text-side-dim text-xs cursor-pointer hover:text-white"
+        onClick={() => api.post('/api/v1/auth/logout').finally(() => setMe('anonymous'))}
+      >
+        {t('logout')}
+      </button>
+    </div>
+  );
+  const top = (
+    <div className="flex flex-col gap-0.5 px-2">
+      <span className="text-[11px] text-side-dim uppercase tracking-[0.06em]">{t('organization')}</span>
+      <span className="text-white text-sm font-semibold">{t('communityEdition')}</span>
+    </div>
+  );
+
+  return (
+    <>
+      <Layout t={t} lang={lang} setLang={setLang} page="diff" go={() => {}} project={null} nav={nav} active={route} onNavigate={go} footer={footer} top={top}>
+        {content}
+      </Layout>
+      {prompt && <CodePrompt title={t('reauthTitle')} text={t('reauthText')} submit={t('confirm')} cancel={t('cancel')} error={prompt.error} onDone={(c) => prompt.resolve(c)} />}
+    </>
+  );
+}
