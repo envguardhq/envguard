@@ -5,6 +5,8 @@ export interface ReadResult {
   etag: string;
   exists: boolean;
   mode?: number;
+  /** not valid UTF-8 text: readable, but drivers refuse to rewrite it */
+  binary?: boolean;
 }
 
 export interface WriteOptions {
@@ -15,6 +17,7 @@ export interface WriteOptions {
 export interface EnvStoreDriver {
   describe(): string;
   read(): Promise<ReadResult>;
+  /** Atomic write; takes the lock itself unless the caller already holds it via lock(). */
   write(text: string, opts: WriteOptions): Promise<{ etag: string; backupPath?: string }>;
   /** returns the release function */
   lock(): Promise<() => Promise<void>>;

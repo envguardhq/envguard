@@ -1,12 +1,12 @@
 /**
  * ssh driver (decision 6): uses the system `ssh` (keys, agent, ProxyJump, known_hosts from ~/.ssh/config)
- * and only POSIX `sh` builtins plus cat, cp -p, mv, rm, mkdir, rmdir (and flock when present) on the server.
+ * and on the server only `sh` builtins plus cat, cp -p, mv, rm, mkdir, rmdir (and flock when present).
  * Nothing is installed remotely. Each operation is one script sent on stdin – values never appear in argv.
- * Writing is a single remote run: lock → etag check → backup → temp file → mv → prune, so a dropped
+ * A write is a single remote run: lock → byte-exact check → backup → temp file → mv → prune, so a dropped
  * connection leaves the old .env intact. The lock is the directory `<file>.lock.d`, shared with the file driver.
  */
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { ExitCode } from '../exit-codes.js';
 import { CliError } from '../io.js';
 import { ABSENT_ETAG, backupStamp, KEEP_BACKUPS, type EnvStoreDriver, type ReadResult, type WriteOptions } from './types.js';
@@ -17,30 +17,34 @@ export interface SshResult {
   stderr: string;
 }
 
-/** Runs `ssh <args>` with `stdin`. Tests replace it with a local `sh -s`. */
+/** Runs `ssh <args>` with `stdin`. Tests use a fake `ssh` binary or a local `sh -s`. */
 export type SshRunner = (args: string[], stdin: string) => Promise<SshResult>;
 
-export const systemSsh: SshRunner = (args, stdin) =>
-  new Promise((resolve, reject) => {
-    const child = spawn('ssh', args, { stdio: ['pipe', 'pipe', 'pipe'] });
-    const out: Buffer[] = [];
-    let err = '';
-    child.stdout.on('data', (b: Buffer) => out.push(b));
-    child.stderr.on('data', (b: Buffer) => (err += b.toString('utf8')));
-    child.on('error', reject);
-    child.on('close', (code) => resolve({ code: code ?? 255, stdout: Buffer.concat(out), stderr: err }));
-    child.stdin.end(stdin);
-  });
+export function makeRunner(bin = 'ssh', env?: NodeJS.ProcessEnv): SshRunner {
+  return (args, stdin) =>
+    new Promise((resolve, reject) => {
+      const child = spawn(bin, args, { stdio: ['pipe', 'pipe', 'pipe'], ...(env ? { env } : {}) });
+      const out: Buffer[] = [];
+      let err = '';
+      child.stdout.on('data', (b: Buffer) => out.push(b));
+      child.stderr.on('data', (b: Buffer) => (err += b.toString('utf8')));
+      child.stdin.on('error', () => {}); // ssh may exit before reading the script (EPIPE); its exit code tells why
+      child.on('error', reject);
+      child.on('close', (code) => resolve({ code: code ?? 255, stdout: Buffer.concat(out), stderr: err }));
+      child.stdin.end(stdin);
+    });
+}
+
+export const systemSsh: SshRunner = makeRunner();
 
 /** Remote exit codes of our scripts. */
-const R = { missing: 10, busy: 20, symlink: 21, changed: 22, io: 23, noBackup: 24 } as const;
+const R = { missing: 10, busy: 20, symlink: 21, changed: 22, io: 23, noBackup: 24, owner: 25 } as const;
 
 /** Single-quoted shell literal. */
 export const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const sha256 = (b: Buffer) => createHash('sha256').update(b).digest('hex');
-
-const BACKUP_GLOB_CASE =
-  '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z|[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z-[0-9]*';
+const BACKUP_NAME = /\.bak\.\d{8}T\d{6}Z(-\d+)?$/;
+const STAMP = '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z';
 
 export interface SshDriverOptions {
   host: string;
@@ -48,6 +52,11 @@ export interface SshDriverOptions {
   sudo?: string | undefined;
   runner?: SshRunner;
   now: () => Date;
+}
+
+export interface SshReadResult extends ReadResult {
+  /** the remote path is a symlink: readable, but the ssh driver refuses to replace it */
+  symlink: boolean;
 }
 
 export class SshDriver implements EnvStoreDriver {
@@ -65,20 +74,42 @@ export class SshDriver implements EnvStoreDriver {
     return `ssh://${this.opts.host}:${this.opts.path}${this.opts.sudo ? ` (sudo -u ${this.opts.sudo})` : ''}`;
   }
 
-  /** The argv for ssh: never any option that weakens host key checking. */
+  /** The argv for ssh: `--` before the host, and never an option that weakens host key checking. */
   sshArgs(): string[] {
-    const remote = this.opts.sudo ? `sudo -n -u ${this.opts.sudo} sh -s` : 'sh -s';
-    return ['--', this.opts.host, remote];
+    return ['--', this.opts.host, this.opts.sudo ? `sudo -n -u ${this.opts.sudo} sh -s` : 'sh -s'];
   }
 
-  private header(): string {
-    return ['set -u', 'LC_ALL=C; export LC_ALL', 'umask 077', `f=${q(this.opts.path)}`, 'lock="$f.lock.d"', ''].join('\n');
+  /**
+   * Wraps a body: the whole script is a function called on the last line, so a script cut off in
+   * transit never runs; signals turn into a normal exit so the EXIT trap (lock cleanup) always runs.
+   */
+  private script(body: string): string {
+    return `set -u
+LC_ALL=C; export LC_ALL
+umask 077
+f=${q(this.opts.path)}
+lock="$f.lock.d"
+trap 'exit 129' HUP INT TERM PIPE
+take_lock() {
+  mkdir "$lock" 2>/dev/null && return 0
+  [ -d "$lock" ] && exit ${R.busy}
+  exit ${R.io}
+}
+main() {
+${body}
+}
+main
+`;
   }
 
-  private async exec(script: string, allowed: number[] = [0]): Promise<SshResult> {
+  private lockLines(): string {
+    return this.held ? `trap 'rm -f "$t"' EXIT` : `take_lock\ntrap 'rm -f "$t"; rmdir "$lock" 2>/dev/null' EXIT`;
+  }
+
+  private async exec(body: string, allowed: number[] = [0]): Promise<SshResult> {
     let res: SshResult;
     try {
-      res = await this.runner(this.sshArgs(), this.header() + script);
+      res = await this.runner(this.sshArgs(), this.script(body));
     } catch (e) {
       throw new CliError(ExitCode.TargetUnreachable, `Cannot run ssh: ${(e as Error).message}`);
     }
@@ -86,11 +117,16 @@ export class SshDriver implements EnvStoreDriver {
     const where = this.describe();
     switch (res.code) {
       case R.busy:
-        throw new CliError(ExitCode.TargetUnreachable, `${where} is locked by another envguard run (${this.opts.path}.lock.d); try again later`);
+        throw new CliError(
+          ExitCode.TargetUnreachable,
+          `${where} is locked by another envguard run; if none is running, remove the stale lock on the server: rmdir ${this.opts.path}.lock.d`,
+        );
       case R.symlink:
-        throw new CliError(ExitCode.TargetUnreachable, `${where} is a symlink; the ssh driver cannot replace it safely – point path at the real file`);
+        throw new CliError(ExitCode.TargetUnreachable, `${where} is a symlink; the ssh driver cannot replace it safely – set path to the real file`);
       case R.changed:
         throw new CliError(ExitCode.Unexpected, `${where} changed since it was read; nothing was written, run again`);
+      case R.owner:
+        throw new CliError(ExitCode.TargetUnreachable, `Writing ${where} would change its owner or group; set "sudo = <owner>" in the profile`);
       case R.noBackup:
         throw new CliError(ExitCode.Usage, `Backup not found on ${where}`);
       case 255: // ssh itself failed (network, auth, host key) – its own message is safe to show
@@ -101,17 +137,37 @@ export class SshDriver implements EnvStoreDriver {
     }
   }
 
-  async read(): Promise<ReadResult> {
-    const res = await this.exec(`[ -e "$f" ] || exit ${R.missing}\ncat "$f" || exit ${R.io}\n`, [0, R.missing]);
-    if (res.code === R.missing) return { text: '', etag: ABSENT_ETAG, exists: false };
-    return { text: res.stdout.toString('utf8'), etag: sha256(res.stdout), exists: true };
+  /** Output after a random marker line – anything a noisy .bashrc prints before it is ignored. */
+  private afterMarker(res: SshResult, marker: string): { head: string; body: Buffer } {
+    const start = res.stdout.indexOf(`${marker} `);
+    const nl = start === -1 ? -1 : res.stdout.indexOf('\n', start);
+    if (nl === -1) throw new CliError(ExitCode.TargetUnreachable, `Unexpected output from ${this.describe()}`);
+    return { head: res.stdout.subarray(start + marker.length + 1, nl).toString('utf8'), body: res.stdout.subarray(nl + 1) };
   }
 
-  /** The script for one atomic write. `old` is the text that was read (compared byte for byte). */
-  writeScript(text: string, old: string | undefined, backup: boolean): string {
+  private marker(): string {
+    return `__envguard_${randomBytes(8).toString('hex')}__`;
+  }
+
+  async read(): Promise<SshReadResult> {
+    const m = this.marker();
+    const res = await this.exec(
+      `[ -L "$f" ] && l=1 || l=0
+[ -e "$f" ] || { printf '%s %s\\n' ${m} "missing $l"; exit 0; }
+printf '%s %s\\n' ${m} "file $l"
+cat "$f" || exit ${R.io}`,
+    );
+    const { head, body } = this.afterMarker(res, m);
+    const [state, link] = head.split(' ');
+    if (state === 'missing') return { text: '', etag: ABSENT_ETAG, exists: false, symlink: link === '1' };
+    return { text: body.toString('utf8'), etag: sha256(body), exists: true, symlink: link === '1', ...(isText(body) ? {} : { binary: true }) };
+  }
+
+  /** The body of one atomic write. `old` is the text that was read (compared byte for byte under the lock). */
+  writeBody(text: string, old: string | undefined, backup: boolean, marker = this.marker()): string {
     const ts = backupStamp(this.opts.now());
     return `t="$f.envguard-tmp.$$"
-${this.held ? `trap 'rm -f "$t"' EXIT` : `mkdir "$lock" 2>/dev/null || exit ${R.busy}\ntrap 'rm -f "$t"; rmdir "$lock" 2>/dev/null' EXIT`}
+${this.lockLines()}
 [ -L "$f" ] && exit ${R.symlink}
 if command -v flock >/dev/null 2>&1; then exec 9>>"$f.lock" || exit ${R.io}; flock -n 9 || exit ${R.busy}; fi
 ${
@@ -134,7 +190,14 @@ if [ ${backup ? 1 : 0} = 1 ] && [ -e "$f" ]; then
   if [ -e "$b" ] || [ "$n" -gt 0 ]; then b="$b-$((n + 1))"; fi
   cp -p "$f" "$b" || exit ${R.io}
 fi
-if [ -e "$f" ]; then cp -p "$f" "$t" || exit ${R.io}; else : > "$t" || exit ${R.io}; fi
+if [ -e "$f" ]; then
+  cp -p "$f" "$t" || exit ${R.io}
+  # cp -p keeps owner and group only when allowed; never hand the app a file it cannot read
+  if [ -O "$t" ] && [ ! -O "$f" ]; then exit ${R.owner}; fi
+  if [ -G "$t" ] && [ ! -G "$f" ]; then exit ${R.owner}; fi
+else
+  : > "$t" || exit ${R.io}
+fi
 new=${q(text)}
 printf '%s' "$new" > "$t" || exit ${R.io}
 mv -f "$t" "$f" || exit ${R.io}
@@ -142,50 +205,62 @@ mv -f "$t" "$f" || exit ${R.io}
 set --
 for x in "$f".bak.*; do
   [ -e "$x" ] || continue
-  case "\${x#"$f".bak.}" in ${BACKUP_GLOB_CASE}) set -- "$@" "$x";; esac
+  case "\${x#"$f".bak.}" in ${STAMP}|${STAMP}-[0-9]*) set -- "$@" "$x";; esac
 done
 while [ $# -gt ${KEEP_BACKUPS} ]; do rm -f "$1"; shift; done
-printf 'backup=%s\\n' "$b"
-`;
+printf '%s backup=%s\\n' ${marker} "$b"`;
   }
 
   async write(text: string, { ifEtag, backup }: WriteOptions): Promise<{ etag: string; backupPath?: string }> {
-    // The remote side has no sha256 tool, so the etag check compares the bytes we read.
+    // No sha256 tool on the server: the remote check compares the bytes we read.
     const current = await this.read();
     if (current.etag !== ifEtag) throw new CliError(ExitCode.Unexpected, `${this.describe()} changed since it was read; nothing was written, run again`);
-    const res = await this.exec(this.writeScript(text, current.exists ? current.text : undefined, backup));
-    const backupPath = /^backup=(.+)$/m.exec(res.stdout.toString('utf8'))?.[1];
+    if (current.symlink) throw new CliError(ExitCode.TargetUnreachable, `${this.describe()} is a symlink; the ssh driver cannot replace it safely – set path to the real file`);
+    if (current.binary) throw new CliError(ExitCode.Unexpected, `${this.describe()} is not valid UTF-8 text; refusing to rewrite it`);
+    if (text.includes('\0')) throw new CliError(ExitCode.Unexpected, 'Refusing to write a NUL byte over ssh');
+    const m = this.marker();
+    const res = await this.exec(this.writeBody(text, current.exists ? current.text : undefined, backup, m));
+    const backupPath = /^backup=(.+)$/.exec(this.afterMarker(res, m).head)?.[1];
     return { etag: sha256(Buffer.from(text, 'utf8')), ...(backupPath ? { backupPath } : {}) };
   }
 
   async lock(): Promise<() => Promise<void>> {
-    await this.exec(`mkdir "$lock" 2>/dev/null || exit ${R.busy}\n`);
+    await this.exec('take_lock');
     this.held = true;
     return async () => {
       this.held = false;
-      await this.exec('rmdir "$lock" 2>/dev/null\nexit 0\n');
+      await this.exec('rmdir "$lock" 2>/dev/null\nexit 0');
     };
   }
 
   async listBackups(): Promise<string[]> {
-    const res = await this.exec(`for x in "$f".bak.*; do
+    const m = this.marker();
+    const res = await this.exec(`printf '%s list\\n' ${m}
+for x in "$f".bak.*; do
   [ -e "$x" ] || continue
-  case "\${x#"$f".bak.}" in ${BACKUP_GLOB_CASE}) printf '%s\\n' "$x";; esac
-done
-`);
+  printf '%s\\n' "$x"
+done`);
     const key = (n: string) => n.replace(/(-(\d+))?$/, (_, _s, d: string | undefined) => `-${(d ?? '0').padStart(6, '0')}`);
-    return res.stdout.toString('utf8').split('\n').filter(Boolean).sort((a, b) => (key(a) < key(b) ? 1 : -1));
+    return this.afterMarker(res, m)
+      .body.toString('utf8')
+      .split('\n')
+      .filter((p) => p.startsWith(`${this.opts.path}.bak.`) && BACKUP_NAME.test(p))
+      .sort((a, b) => (key(a) < key(b) ? 1 : -1));
   }
 
   async restore(backupPath: string): Promise<void> {
     if (!(await this.listBackups()).includes(backupPath)) throw new CliError(ExitCode.Usage, `Not a backup of ${this.describe()}: ${backupPath}`);
     await this.exec(`t="$f.envguard-tmp.$$"
-${this.held ? `trap 'rm -f "$t"' EXIT` : `mkdir "$lock" 2>/dev/null || exit ${R.busy}\ntrap 'rm -f "$t"; rmdir "$lock" 2>/dev/null' EXIT`}
+${this.lockLines()}
 [ -L "$f" ] && exit ${R.symlink}
 b=${q(backupPath)}
 [ -f "$b" ] || exit ${R.noBackup}
 cp -p "$b" "$t" || exit ${R.io}
-mv -f "$t" "$f" || exit ${R.io}
-`);
+mv -f "$t" "$f" || exit ${R.io}`);
   }
+}
+
+/** Valid UTF-8 without NUL bytes – what a shell variable can carry back unchanged. */
+function isText(b: Buffer): boolean {
+  return !b.includes(0) && Buffer.from(b.toString('utf8'), 'utf8').equals(b);
 }

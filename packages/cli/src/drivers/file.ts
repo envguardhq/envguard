@@ -29,6 +29,8 @@ export interface FileDriverOptions {
 }
 
 export class FileDriver implements EnvStoreDriver {
+  private held = false;
+
   constructor(
     private readonly path: string,
     private readonly opts: FileDriverOptions,
@@ -65,10 +67,20 @@ export class FileDriver implements EnvStoreDriver {
     const buf = await this.bytes(file);
     if (!buf) return { text: '', etag: ABSENT_ETAG, exists: false };
     const { mode } = await fs.stat(file);
-    return { text: buf.toString('utf8'), etag: sha256(buf), exists: true, mode: mode & 0o777 };
+    const binary = !Buffer.from(buf.toString('utf8'), 'utf8').equals(buf);
+    return { text: buf.toString('utf8'), etag: sha256(buf), exists: true, mode: mode & 0o777, ...(binary ? { binary } : {}) };
   }
 
-  async write(text: string, { ifEtag, backup }: WriteOptions): Promise<{ etag: string; backupPath?: string }> {
+  async write(text: string, opts: WriteOptions): Promise<{ etag: string; backupPath?: string }> {
+    const release = this.held ? undefined : await this.acquire();
+    try {
+      return await this.writeLocked(text, opts);
+    } finally {
+      await release?.();
+    }
+  }
+
+  private async writeLocked(text: string, { ifEtag, backup }: WriteOptions): Promise<{ etag: string; backupPath?: string }> {
     const real = await this.real();
     const current = await this.bytes(real.file);
     if ((current ? sha256(current) : ABSENT_ETAG) !== ifEtag) {
@@ -150,11 +162,25 @@ export class FileDriver implements EnvStoreDriver {
   async restore(backupPath: string): Promise<void> {
     const real = await this.real();
     if (!(await this.backupsOf(real)).includes(backupPath)) throw new CliError(ExitCode.Usage, `Not a backup of ${this.path}: ${backupPath}`);
-    const st = await fs.stat(backupPath);
-    await this.atomicWrite(real, await fs.readFile(backupPath), st);
+    const release = this.held ? undefined : await this.acquire();
+    try {
+      const st = await fs.stat(backupPath);
+      await this.atomicWrite(real, await fs.readFile(backupPath), st);
+    } finally {
+      await release?.();
+    }
   }
 
   async lock(): Promise<() => Promise<void>> {
+    const release = await this.acquire();
+    this.held = true;
+    return async () => {
+      this.held = false;
+      await release();
+    };
+  }
+
+  private async acquire(): Promise<() => Promise<void>> {
     const { lockDir } = await this.real();
     const deadline = Date.now() + (this.opts.lockTimeoutMs ?? 10_000);
     for (;;) {
