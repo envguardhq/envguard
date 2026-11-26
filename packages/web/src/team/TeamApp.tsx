@@ -10,6 +10,7 @@ import { Overview } from './Overview.js';
 import { Setup } from './Setup.js';
 import { System } from './System.js';
 import { TeamDiff } from './TeamDiff.js';
+import { TeamInspector } from './TeamInspector.js';
 import { Tokens } from './Tokens.js';
 import { Users } from './Users.js';
 import { CodePrompt } from './ui.js';
@@ -27,6 +28,7 @@ export interface Screen {
 const ROUTES: { id: string; href: string; label: Key; permission?: string }[] = [
   { id: 'overview', href: '/', label: 'navOverview' },
   { id: 'diff', href: '/diff', label: 'navReleaseDiff' },
+  { id: 'inspector', href: '/inspector', label: 'navInspector', permission: 'env:read' },
   { id: 'audit', href: '/audit', label: 'navAudit', permission: 'audit:read' },
   { id: 'tokens', href: '/tokens', label: 'navTokens', permission: 'tokens:manage' },
   { id: 'users', href: '/users', label: 'navUsers', permission: 'users:manage' },
@@ -107,6 +109,7 @@ export function TeamApp() {
   const nav: NavItem[] = ROUTES.filter((r) => !r.permission || can(me, r.permission)).map((r) => ({ id: r.id, href: r.href, label: t(r.label), icon: ICONS[r.id] }));
   let content: ReactNode;
   if (route === 'diff') content = <TeamDiff s={screen} />;
+  else if (route === 'inspector') content = <TeamInspector s={screen} />;
   else if (route === 'audit') content = <Audit s={screen} />;
   else if (route === 'tokens') content = <Tokens s={screen} />;
   else if (route === 'users') content = <Users s={screen} />;

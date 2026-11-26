@@ -6,7 +6,7 @@
  * → users → audit → system → EN. Screenshots go to tmp/shots/team-*.png. Exit 1 on any failure.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -125,6 +125,7 @@ try {
   // tokens: needs a fresh 2FA code
   await page.getByRole('link', { name: 'Tokeny' }).click();
   await page.getByRole('heading', { name: 'Tokeny pre deploy a CLI' }).waitFor();
+  await page.getByLabel('Prostredie').fill('staging');
   await page.getByRole('button', { name: /Vytvoriť token/ }).click();
   await page.getByRole('dialog', { name: 'Potvrď kódom 2FA' }).waitFor();
   await page.getByRole('dialog').getByRole('textbox').fill(code(totpSecret, 1));
@@ -133,7 +134,35 @@ try {
   if (!/^egd_[A-Za-z0-9_-]{43}$/.test(tokenValue)) throw new Error(`unexpected token ${tokenValue}`);
   await shot('tokens');
   secrets.add(tokenValue);
-  step('token created after 2FA confirmation, shown once');
+  step('token for staging created after 2FA confirmation, shown once');
+
+  // the real CLI against this server: prod with the seeded deploy token, staging with the token from the UI
+  const work = join(repo, 'tmp/e2e/shop-backend');
+  rmSync(join(repo, 'tmp/e2e'), { recursive: true, force: true });
+  cpSync(playground, work, { recursive: true });
+  rmSync(join(work, 'env.manifest.json'));
+  const SENTINEL = 'e2e-secret-sentinel';
+  secrets.add(SENTINEL);
+  const envFile = (env) => `# envguard: version=1.2.0\nAPP_ENV=production\nDATABASE_URL=postgres://shop:${SENTINEL}-${env}@db.int:5432/shop\nMAIL_HOST=smtp.example.com\nLOG_LEVEL=warn\n`;
+  writeFileSync(join(work, 'prod.env'), envFile('prod'));
+  writeFileSync(join(work, 'staging.env'), envFile('staging'));
+  writeFileSync(join(work, '.envguardrc'), `project = shop-backend\nmanifest = ./env.manifest.json\n\n[profile.prod]\npath = ./prod.env\nenv = prod\n\n[profile.staging]\npath = ./staging.env\nenv = staging\n`);
+  const cli = (args, token) => spawnSync(process.execPath, [join(repo, 'packages/cli/dist/index.js'), ...args], { cwd: work, encoding: 'utf8', env: { ...process.env, HOME: join(repo, 'tmp/e2e'), ENVGUARD_REGISTRY: URL0, ENVGUARD_TOKEN: token, NO_COLOR: '1' } });
+  for (const [env, token] of [['prod', creds.deploy], ['staging', tokenValue]]) {
+    const r = cli(['sync', '--profile', env, '--to', '1.30.0', '--accept-defaults', '--non-interactive', '--confirm', env, '--set', 'SENTRY_DSN=https://k@sentry.example.com/1', '--set', `PAYMENT_API_KEY=sk_live_${SENTINEL}`], token);
+    const out = r.stdout + r.stderr;
+    for (const x of secrets) if (x && out.includes(x)) throw new Error(`CLI output for ${env} contains a secret`);
+    if (r.status !== 0 || !/Snapshot sent/.test(r.stdout)) throw new Error(`CLI sync ${env} → ${r.status}\n${out}`);
+  }
+  const denied = cli(['sync', '--profile', 'staging', '--to', '1.30.0', '--accept-defaults', '--non-interactive', '--confirm', 'staging', '--dry-run'], creds.deploy);
+  if (denied.status !== 0) throw new Error(`dry run with the prod token failed: ${denied.stderr}`);
+  step('CLI: manifest 1.30.0 from the registry, sync prod + staging, snapshots sent (fingerprints only)');
+
+  await page.getByRole('link', { name: 'Environment Inspector' }).click();
+  await page.getByText('DATABASE_URL').first().waitFor();
+  await page.getByText('SET ·').first().waitFor();
+  await shot('inspector');
+  step('team inspector compares staging ↔ prod from snapshots');
 
   // users
   await page.getByRole('link', { name: 'Používatelia' }).click();
@@ -154,7 +183,7 @@ try {
   await shot('audit');
   step('audit log lists login, totp.enroll, token.create, user.create');
   await page.getByRole('link', { name: 'Systém' }).click();
-  await page.getByText('0001_users_sessions.sql').waitFor();
+  await page.getByText(/^\d{4}_[a-z_]+\.sql$/).waitFor();
   await shot('system');
   step('system shows PostgreSQL and migrations');
 

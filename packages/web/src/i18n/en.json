@@ -341,5 +341,20 @@
     "one": "{n} failed sign-in in this period – see the rows below.",
     "other": "{n} failed sign-ins in this period – see the rows below."
   },
-  "copyValue": "Copy"
+  "copyValue": "Copy",
+  "inspTitle": "Environment comparison",
+  "inspLeft": "Left",
+  "inspRight": "Right",
+  "inspMissing": "missing",
+  "inspEmpty": "empty",
+  "inspNoSnapshots": "No snapshots yet",
+  "inspNoSnapshotsText": "The CLI sends a snapshot after envguard sync when a registry is configured (token with env:report).",
+  "inspNoSnapshot": "no snapshot",
+  "inspVariables": "Variables",
+  "inspOnlyDiff": "Show differences only",
+  "inspKey": "Variable",
+  "inspSameSecret": "Same secret!",
+  "inspHmacNote": "Fingerprints are HMAC-SHA256 with the project key known only to the server and the CLI. Values are never sent to the server.",
+  "inspBehind": "{env} is on v{version}, the latest manifest is v{latest}. Run on the deploy machine:",
+  "inspCommandHint": "The web never connects to servers. Run sync from the deploy machine:"
 }

@@ -352,5 +352,20 @@
     "few": "{n} neúspešné prihlásenia v zvolenom období – pozri riadky nižšie.",
     "other": "{n} neúspešných prihlásení v zvolenom období – pozri riadky nižšie."
   },
-  "copyValue": "Kopírovať"
+  "copyValue": "Kopírovať",
+  "inspTitle": "Porovnanie prostredí",
+  "inspLeft": "Vľavo",
+  "inspRight": "Vpravo",
+  "inspMissing": "chýba",
+  "inspEmpty": "prázdne",
+  "inspNoSnapshots": "Zatiaľ žiadne snapshoty",
+  "inspNoSnapshotsText": "Snapshot pošle CLI po envguard sync s nastaveným registrom (token s env:report).",
+  "inspNoSnapshot": "bez snapshotu",
+  "inspVariables": "Premenné",
+  "inspOnlyDiff": "Zobraziť iba rozdiely",
+  "inspKey": "Premenná",
+  "inspSameSecret": "Rovnaký secret!",
+  "inspHmacNote": "Odtlačky sú HMAC-SHA256 s kľúčom projektu, ktorý pozná len server a CLI. Hodnoty sa na server nikdy neposielajú.",
+  "inspBehind": "{env} je na v{version}, najnovší manifest je v{latest}. Spusti na deploy stroji:",
+  "inspCommandHint": "Web sa k serverom nepripája. Sync spusti z deploy stroja:"
 }

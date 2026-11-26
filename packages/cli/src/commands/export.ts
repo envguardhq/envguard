@@ -6,6 +6,7 @@ import { compileManifest, parseManifest } from '@envguard/core';
 import { parse } from '../args.js';
 import { configPath, context, readSchema, schemaPath } from '../context.js';
 import { ExitCode } from '../exit-codes.js';
+import { publishManifest, registryOf } from '../registry.js';
 import { CliError, type Io } from '../io.js';
 
 export const help = 'Compile env.schema.yaml into env.manifest.json';
@@ -34,8 +35,10 @@ export async function run(args: string[], io: Io): Promise<number> {
     project: { type: 'string' },
     schema: { type: 'string' },
     out: { type: 'string' },
+    publish: { type: 'boolean' },
+    registry: { type: 'string' },
   });
-  const ctx = context(io);
+  const ctx = context(io, opts.registry ? { registry: opts.registry } : {});
   const file = schemaPath(ctx, opts.schema);
   const schema = readSchema(ctx, file);
   const version = opts.version ?? packageVersion(dirname(file));
@@ -62,7 +65,14 @@ export async function run(args: string[], io: Io): Promise<number> {
     }
   }
   mkdirSync(dirname(out), { recursive: true });
-  writeFileSync(out, `${JSON.stringify(manifest, null, 2)}\n`);
+  const text = `${JSON.stringify(manifest, null, 2)}\n`;
+  writeFileSync(out, text);
   io.stdout(`Wrote ${out} (${project} ${version}, ${Object.keys(manifest.vars).length} variables, sha256 ${manifest.sha256.slice(0, 12)})\n`);
+  if (opts.publish) {
+    const reg = registryOf(ctx);
+    if (!reg) throw new CliError(ExitCode.Usage, '--publish needs a registry: set registry = https://… in .envguardrc, ENVGUARD_REGISTRY or --registry');
+    const r = await publishManifest(reg, project, text);
+    io.stdout(r.created ? `Published ${project} ${version} to ${reg.url}\n` : `${project} ${version} is already published with the same content\n`);
+  }
   return ExitCode.Ok;
 }

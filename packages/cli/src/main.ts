@@ -9,6 +9,7 @@ import * as check from './commands/check.js';
 import * as sync from './commands/sync.js';
 import * as diff from './commands/diff.js';
 import * as ui from './commands/ui.js';
+import * as login from './commands/login.js';
 
 interface Command {
   help: string;
@@ -24,7 +25,7 @@ const COMMANDS: Record<string, Command> = {
   diff,
   config,
   send: { help: 'Share a file or secret via a one-time link' },
-  login: { help: 'Sign in to the EnvGuard server' },
+  login,
   ui,
 };
 
