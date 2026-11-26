@@ -2,3 +2,6 @@ packages:
   - "packages/*"
   - "ee/*"
 minimumReleaseAge: 1440
+# esbuild (via drizzle-kit) has an install script; it is not needed (drizzle-kit uses the prebuilt binary) – run no install scripts
+ignoredBuiltDependencies:
+  - esbuild
