@@ -8,6 +8,7 @@ import * as codegen from './commands/codegen.js';
 import * as check from './commands/check.js';
 import * as sync from './commands/sync.js';
 import * as diff from './commands/diff.js';
+import * as ui from './commands/ui.js';
 
 interface Command {
   help: string;
@@ -24,7 +25,7 @@ const COMMANDS: Record<string, Command> = {
   config,
   send: { help: 'Share a file or secret via a one-time link' },
   login: { help: 'Sign in to the EnvGuard server' },
-  ui: { help: 'Open the local web UI' },
+  ui,
 };
 
 function help(io: Io): void {
