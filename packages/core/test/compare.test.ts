@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compareEnvs, createFingerprinter, parse } from '../src/index.js';
+import { compareEnvs, createFingerprinter, maskUrlPassword, parse } from '../src/index.js';
 import { manifest } from './helpers.js';
 
 const schema = `
@@ -46,5 +46,21 @@ describe('passwords inside URLs', () => {
     const m = await manifest('A: { kind: url }\n');
     const [item] = await compareEnvs(parse('A=https://user@shop.sk/x\n'), parse(''), { manifest: m, fingerprint: await createFingerprinter() });
     expect(item?.left.value).toBe('https://user@shop.sk/x');
+  });
+});
+
+describe('maskUrlPassword edge cases', () => {
+  it.each([
+    ['postgres://shop:p@ss@db/shop', 'postgres://shop:•••@db/shop'],
+    ['postgres://shop:pa/ss@db/shop', 'postgres://shop:•••@db/shop'],
+    ['postgres://shop:secret@db:5432/shop?sslmode=require', 'postgres://shop:•••@db:5432/shop?sslmode=require'],
+    ['https://shop.sk/register?email=a@b.sk', 'https://shop.sk/register?email=a@b.sk'],
+    ['https://shop.sk/#a@b', 'https://shop.sk/#a@b'],
+    ['https://ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789@github.com/x.git', 'https://•••@github.com/x.git'],
+    ['ssh://deploy@app1.example.com/srv', 'ssh://deploy@app1.example.com/srv'],
+    ['redis://:onlypass@cache:6379', 'redis://:•••@cache:6379'],
+    ['not a url', 'not a url'],
+  ])('%s → %s', (input, expected) => {
+    expect(maskUrlPassword(input)).toBe(expected);
   });
 });

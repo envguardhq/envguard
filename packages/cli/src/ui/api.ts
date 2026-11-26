@@ -2,7 +2,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  changeAction, checkEnv, compareEnvs, compareVersions, createFingerprinter, diffManifests, parse as parseEnv, parseManifest, readHeader,
+  changeAction, checkEnv, resolveSpec, compareEnvs, compareVersions, createFingerprinter, diffManifests, parse as parseEnv, parseManifest, readHeader,
   traceMigrations, type Manifest,
 } from '@envguard/core';
 import { profileNames } from '../config.js';
@@ -50,8 +50,12 @@ export function listManifests(ctx: Context, opts: UiOptions): Manifest[] {
 export function createApi(ctx: Context, opts: UiOptions = {}): ApiHandler {
   const profiles = () =>
     profileNames(ctx.config.values).map((name) => {
-      const t = openTarget(ctx, name); // describes only – nothing is read here
-      return { name, target: t.driver.describe(), confirm: t.confirm, env: t.env };
+      try {
+        const t = openTarget(ctx, name); // describes only – nothing is read here
+        return { name, target: t.driver.describe(), confirm: t.confirm, env: t.env };
+      } catch (e) {
+        return { name, error: (e as Error).message }; // one broken profile must not break the UI
+      }
     });
 
   const manifestFor = (version: string | null): Manifest => {
@@ -61,13 +65,20 @@ export function createApi(ctx: Context, opts: UiOptions = {}): ApiHandler {
     return m;
   };
 
-  const releaseDiff = (fromVersion: string | null, toVersion: string | null) => {
+  /** `from` defaults to the version before `to`; `profile` picks the environment for `env` overrides. */
+  const releaseDiff = (fromVersion: string | null, toVersion: string | null, profile: string | null) => {
     const to = manifestFor(toVersion);
-    const from = manifestFor(fromVersion);
+    const older = listManifests(ctx, opts).filter((m) => compareVersions(m.version, to.version) < 0);
+    const from = fromVersion ? manifestFor(fromVersion) : older[older.length - 1];
+    if (!from) throw new ApiError(400, `No version older than ${to.version} to compare with`);
+    if (compareVersions(from.version, to.version) > 0) throw new ApiError(400, `Cannot diff backwards: ${from.version} is newer than ${to.version}`);
+    const env = profile ? openTarget(ctx, profile).env : undefined;
+    const resolved = (m: Manifest, key: string) => (m.vars[key] ? resolveSpec(m.vars[key], env) : undefined);
     const diff = diffManifests(from, to);
     const changes = diff.changes.map((ch) => {
       const spec = ch.type === 'removed' ? from.vars[ch.key] : to.vars[ch.key];
-      return { ...ch, action: changeAction(ch, to.vars[ch.key]), spec: spec ?? null };
+      const before = resolved(from, ch.type === 'renamed' ? (ch.from as string) : ch.key);
+      return { ...ch, action: changeAction(ch, resolved(to, ch.key), before), spec: spec ?? null };
     });
     const count = (a: string) => changes.filter((c) => c.action === a).length;
     return { ...diff, changes, actions: { auto: count('auto'), decision: count('decision'), external: count('external'), none: count('none') } };
@@ -93,7 +104,7 @@ export function createApi(ctx: Context, opts: UiOptions = {}): ApiHandler {
       items: items.map((i) => ({
         ...i,
         since: manifest.vars[i.key]?.since ?? null,
-        removedSince: removed.get(i.key)?.since ?? null,
+        removedSince: manifest.vars[i.key] ? null : (removed.get(i.key)?.since ?? null),
       })),
       rightCheck: {
         exitCode: exitCodeOf(check, false),
@@ -108,7 +119,7 @@ export function createApi(ctx: Context, opts: UiOptions = {}): ApiHandler {
   };
 
   const handle: ApiHandler = async ({ method, path, query }) => {
-    if (method === 'GET' && path === '/api/release-diff') return { body: releaseDiff(query.get('from'), query.get('to')) };
+    if (method === 'GET' && path === '/api/release-diff') return { body: releaseDiff(query.get('from'), query.get('to'), query.get('profile')) };
     if (method === 'GET' && path === '/api/compare') {
       const leftName = query.get('left') ?? 'local';
       const rightName = query.get('right');

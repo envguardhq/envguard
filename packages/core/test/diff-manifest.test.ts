@@ -58,6 +58,11 @@ describe('diffManifests', () => {
     ]);
   });
 
+  it('refuses to diff backwards', async () => {
+    const [newer, older] = [await manifest(v130, '1.30.0'), await manifest(v12, '1.2.0')];
+    expect(() => diffManifests(newer, older)).toThrow(/Cannot diff backwards: 1.30.0 is newer than 1.2.0/);
+  });
+
   it('returns no changes for identical manifests', async () => {
     const m = await manifest(v130, '1.30.0');
     expect(diffManifests(m, m).changes).toEqual([]);

@@ -34,7 +34,12 @@ function manifestFile(ctx: Context, value: string): Manifest {
 const fmt = (x: unknown) => (x === undefined ? '–' : typeof x === 'string' ? x : JSON.stringify(x));
 
 function releaseDiff(io: Io, from: Manifest, to: Manifest, json: boolean): number {
-  const d = diffManifests(from, to);
+  let d;
+  try {
+    d = diffManifests(from, to);
+  } catch (e) {
+    throw new CliError(ExitCode.Usage, (e as Error).message);
+  }
   if (json) {
     io.stdout(`${JSON.stringify(d, null, 2)}\n`);
     return ExitCode.Ok;

@@ -25,9 +25,24 @@ export interface CompareItem {
   right: SideValue;
 }
 
-/** `scheme://user:password@host` → `scheme://user:•••@host` (as in the Inspector design). */
+/**
+ * `scheme://user:password@host` → `scheme://user:•••@host` (as in the Inspector design).
+ * The credentials end at the last `@` before `?`/`#` – hiding part of a host is better than showing a password.
+ * A user part without password stays visible if it looks like a plain user name; anything longer
+ * (e.g. a token: `https://ghp_…@github.com`) is masked as a whole.
+ */
 export function maskUrlPassword(value: string): string {
-  return value.replace(/^([a-z][a-z0-9+.-]*:\/\/[^:/@\s]*:)[^@/\s]+@/i, '$1•••@');
+  const m = /^([a-z][a-z0-9+.-]*:\/\/)([^?#]*)(.*)$/is.exec(value);
+  if (!m) return value;
+  const [, scheme, region = '', tail = ''] = m;
+  const at = region.lastIndexOf('@');
+  if (at === -1) return value;
+  const userinfo = region.slice(0, at);
+  const rest = region.slice(at);
+  const colon = userinfo.indexOf(':');
+  if (colon !== -1) return `${scheme}${userinfo.slice(0, colon)}:•••${rest}${tail}`;
+  if (userinfo.includes('/') || /^[A-Za-z_][A-Za-z0-9_.-]{0,31}$/.test(userinfo)) return value;
+  return `${scheme}•••${rest}${tail}`;
 }
 
 export function isSensitive(spec: VarSpec | undefined): boolean {

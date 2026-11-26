@@ -15,10 +15,18 @@ function forMissing(spec: VarSpec | undefined): ChangeAction {
   return 'decision';
 }
 
-/** Release Diff row (`spec` = the variable in the newer manifest). */
-export function changeAction(change: ManifestChange, spec?: VarSpec): ChangeAction {
+/**
+ * Release Diff row. Pass specs already resolved for the target environment (resolveSpec),
+ * so a variable that is required only in production counts as a decision there.
+ * `spec` = newer manifest, `before` = older one.
+ */
+export function changeAction(change: ManifestChange, spec?: VarSpec, before?: VarSpec): ChangeAction {
   if (change.type === 'renamed' || change.type === 'removed') return 'auto';
-  if (change.type === 'changed') return 'none';
+  if (change.type === 'changed') {
+    const nowRequired = spec?.required !== false && spec?.default === undefined;
+    const wasOptional = before?.required === false || before?.default !== undefined;
+    return nowRequired && wasOptional ? forMissing(spec) : 'none';
+  }
   return spec?.required === false ? 'none' : forMissing(spec);
 }
 

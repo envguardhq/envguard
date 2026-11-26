@@ -1,5 +1,6 @@
 /** Release Diff: manifest vs. manifest. Works on schemas only – no values involved. */
 import { canonicalJson } from '../schema/manifest.js';
+import { compareVersions } from '../semver.js';
 import type { Kind, Manifest, VarSpec } from '../schema/types.js';
 import { migrationsBetween, traceMigrations } from './migrations.js';
 
@@ -43,6 +44,9 @@ function fieldChanges(a: VarSpec, b: VarSpec): FieldChange[] {
 }
 
 export function diffManifests(from: Manifest, to: Manifest): ReleaseDiff {
+  if (compareVersions(from.version, to.version) > 0) {
+    throw new Error(`Cannot diff backwards: ${from.version} is newer than ${to.version} (swap --from and --to)`);
+  }
   const steps = migrationsBetween(to.migrations, to.version, from.version);
   const trace = traceMigrations(Object.keys(from.vars), steps);
   const changes: ManifestChange[] = [];
