@@ -1,5 +1,5 @@
 /** CLI ↔ envguard-server in one process: the real server app over PGlite, reached through io.fetch. */
-import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { setup } from '../../server/test/helpers.js';
@@ -34,13 +34,30 @@ describe('envguard ↔ registry', () => {
     expect(r.stdout).toMatch(/Logged in to https:\/\/registry\.test as personal token/);
     expect(r.stdout + r.stderr).not.toContain(w.pat.slice(4));
     const rc = join(w.root, '__home__', '.envguardrc');
-    expect(readFileSync(rc, 'utf8')).toBe(`registry = ${URL0}\ntoken = ${w.pat}\n`);
+    expect(readFileSync(rc, 'utf8')).toBe(`registry = ${URL0}\n//registry.test/:_authToken = ${w.pat}\n`);
     expect(statSync(rc).mode & 0o777).toBe(0o600);
     // a second login replaces the lines and keeps profiles
     writeFileSync(rc, `token = old\n\n[profile.x]\npath = ./x.env\n`, { mode: 0o600 });
     await w.cli(['login', '--registry', URL0], { stdin: async () => w.pat });
-    expect(readFileSync(rc, 'utf8')).toBe(`registry = ${URL0}\ntoken = ${w.pat}\n\n[profile.x]\npath = ./x.env\n`);
+    // an old plain `token = …` is replaced by the per-registry key; profiles stay
+    expect(readFileSync(rc, 'utf8')).toBe(`registry = ${URL0}\n//registry.test/:_authToken = ${w.pat}\n\n[profile.x]\npath = ./x.env\n`);
     expect((await w.cli(['login', '--registry', URL0], { stdin: async () => 'egp_' + 'x'.repeat(43) })).code).toBe(8);
+  });
+
+  it('one token per registry: the //host/:_authToken matching the registry is used; ENVGUARD_TOKEN still wins', async () => {
+    const w = await world();
+    const rc = join(w.root, '__home__', '.envguardrc');
+    mkdirSync(join(w.root, '__home__'), { recursive: true });
+    // two registries in ~/.envguardrc; the project points to registry.test
+    writeFileSync(rc, `registry = ${URL0}\n//other.example/:_authToken = egp_${'o'.repeat(43)}\n//registry.test/:_authToken = ${w.pat}\n`, { mode: 0o600 });
+    expect((await w.cli(['export', '--version', '1.30.0', '--publish'])).code).toBe(0);
+    writeFileSync(rc, `registry = ${URL0}\n//registry.test/:_authToken = egp_${'x'.repeat(43)}\n`, { mode: 0o600 });
+    expect((await w.cli(['export', '--version', '1.30.0', '--publish'])).code).toBe(8); // wrong token for this registry
+    expect((await w.cli(['export', '--version', '1.30.0', '--publish'], { env: { ENVGUARD_TOKEN: w.pat } })).code).toBe(0);
+    // config list masks the per-registry token
+    const list = await w.cli(['config', 'list', '--show-origin']);
+    expect(list.stdout).toMatch(/\/\/registry\.test\/:_authToken = egp_\*\*\*\*/);
+    expect(list.stdout).not.toContain('x'.repeat(43));
   });
 
   it('export --publish → check/sync fetch 1.30.0 from the registry → snapshot with fingerprints only', async () => {

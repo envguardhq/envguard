@@ -10,19 +10,26 @@ import { parse } from '../args.js';
 import { context } from '../context.js';
 import { ExitCode } from '../exit-codes.js';
 import { CliError, type Io } from '../io.js';
-import { call } from '../registry.js';
+import { call, registryKey } from '../registry.js';
+
 
 export const help = 'Store a registry URL and a personal token in ~/.envguardrc';
 
 const TOKEN = /^eg[pd]_[A-Za-z0-9_-]{43}$/;
 
-/** Replaces top-level `registry` / `token` lines (before the first [section]); keeps everything else. */
-export function withLogin(text: string, registry: string, token: string): string {
+/**
+ * Stores the token npm-style as `//host/path/:_authToken = …` (one token per registry; docs/ANALYSIS.md → Kaskádová
+ * konfigurácia) and `registry = url` when `setRegistry`. Replaces the same keys and an old top-level `token = …`
+ * written by earlier versions; keeps everything else, including [profile.*] sections.
+ */
+export function withLogin(text: string, registry: string, token: string, setRegistry: boolean): string {
+  const authKey = `${registryKey(registry)}:_authToken`;
   const lines = text ? text.split('\n') : [];
   const firstSection = lines.findIndex((l) => l.trim().startsWith('['));
-  const head = (firstSection === -1 ? lines : lines.slice(0, firstSection)).filter((l) => !/^\s*(registry|token)\s*=/.test(l));
+  const drop = (l: string) => /^\s*token\s*=/.test(l) || l.trim().startsWith(`${authKey} `) || l.trim().startsWith(`${authKey}=`) || (setRegistry && /^\s*registry\s*=/.test(l));
+  const head = (firstSection === -1 ? lines : lines.slice(0, firstSection)).filter((l) => !drop(l));
   const rest = firstSection === -1 ? [] : lines.slice(firstSection);
-  const top = [`registry = ${registry}`, `token = ${token}`, ...head].join('\n').replace(/\n+$/, '');
+  const top = [...(setRegistry ? [`registry = ${registry}`] : []), `${authKey} = ${token}`, ...head].join('\n').replace(/\n+$/, '');
   return `${top}\n${rest.length ? `\n${rest.join('\n').replace(/\n+$/, '')}\n` : ''}`;
 }
 
@@ -53,7 +60,11 @@ export async function run(args: string[], io: Io): Promise<number> {
     '/api/v1/whoami',
   );
   const file = join(io.home, '.envguardrc');
-  const next = withLogin(existsSync(file) ? readFileSync(file, 'utf8') : '', url, token);
+  // the project .envguardrc or ENVGUARD_REGISTRY may already name the registry – then only the token is stored
+  // (a `registry` in ~/.envguardrc never overrides the project's, the project file has priority)
+  const configured = ctx.config.values.get('registry');
+  const setRegistry = !configured || configured.origin === 'flag:--registry';
+  const next = withLogin(existsSync(file) ? readFileSync(file, 'utf8') : '', url, token, setRegistry);
   mkdirSync(io.home, { recursive: true, mode: 0o700 });
   const tmp = `${file}.tmp-${process.pid}`;
   writeFileSync(tmp, next, { mode: 0o600 });

@@ -15,12 +15,32 @@ export interface Registry {
   fetch: typeof fetch;
 }
 
+/** `https://envguard.firma.sk/x` → `//envguard.firma.sk/x/` (the npm-style key prefix, always with a trailing slash). */
+export const registryKey = (url: string) => `//${url.replace(/^https?:\/\//, '').replace(/\/*$/, '/')}`;
+
+/**
+ * The token for a registry (docs/ANALYSIS.md → Kaskádová konfigurácia): ENVGUARD_TOKEN wins (CI); otherwise the
+ * npm-style `//host/path/:_authToken` whose path is the longest prefix of the registry URL; otherwise a plain `token`.
+ */
+export function tokenFor(ctx: Context, url: string): string | undefined {
+  const plain = ctx.config.values.get('token');
+  if (plain?.origin.startsWith('env:')) return plain.value;
+  const want = registryKey(url);
+  let best: { len: number; value: string } | undefined;
+  for (const [key, v] of ctx.config.values) {
+    if (!key.startsWith('//') || !key.endsWith(':_authToken')) continue;
+    const prefix = key.slice(0, -':_authToken'.length).replace(/\/*$/, '/');
+    if (want.startsWith(prefix) && (!best || prefix.length > best.len)) best = { len: prefix.length, value: v.value };
+  }
+  return best?.value ?? plain?.value;
+}
+
 /** The configured registry, or undefined when there is no URL. A URL without a token is a usage error. */
 export function registryOf(ctx: Context): Registry | undefined {
   const url = ctx.config.values.get('registry')?.value;
   if (!url) return undefined;
   if (!/^https?:\/\//.test(url)) throw new CliError(ExitCode.Usage, `registry must be an http(s) URL (got ${url})`);
-  const token = ctx.config.values.get('token')?.value;
+  const token = tokenFor(ctx, url);
   if (!token) throw new CliError(ExitCode.AuthFailed, 'No token for the registry: run envguard login, or set ENVGUARD_TOKEN');
   return { url: url.replace(/\/+$/, ''), token, fetch: ctx.io.fetch ?? globalThis.fetch };
 }
@@ -117,7 +137,8 @@ export async function vaultValues(reg: Registry, project: string, env: string, p
  * for the value as before. Only a token that has vault:read and is then refused, locked or unreachable stops a sync.
  */
 export async function vaultAccess(ctx: Context): Promise<Registry | undefined> {
-  if (!ctx.config.values.get('registry')?.value || !ctx.config.values.get('token')?.value) return undefined;
+  const url = ctx.config.values.get('registry')?.value;
+  if (!url || !/^https?:\/\//.test(url) || !tokenFor(ctx, url)) return undefined;
   const reg = registryOf(ctx);
   if (!reg) return undefined;
   const who = await call<{ kind: string; scopes?: string[] }>(reg, 'GET', '/api/v1/whoami');
