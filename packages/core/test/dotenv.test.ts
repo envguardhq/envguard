@@ -204,3 +204,32 @@ describe('duplicate keys', () => {
     expect(warnings(parse('A=1\nB=2\n'))).toEqual([]);
   });
 });
+
+describe('line endings and BOM', () => {
+  it.each([
+    ['mixed', 'A=1\r\nB=2\nC=3\r\n'],
+    ['bom+crlf', '﻿A=1\r\n# c\r\n'],
+    ['only bom', '﻿'],
+    ['comment without newline', 'A=1\n# last'],
+    ['quoted without newline', 'A="x"'],
+    ['blank lines only', '\n\r\n\n'],
+    ['lone CR', 'A=1\rB=2\n'],
+  ])('round-trips %s byte for byte', (_name, text) => {
+    expect(serialize(parse(text))).toBe(text);
+  });
+
+  it('never leaks \\r into values', () => {
+    const doc = parse('A=1\r\nB="2"\r\nC=3 # c\r\n');
+    expect([getValue(doc, 'A'), getValue(doc, 'B'), getValue(doc, 'C')]).toEqual(['1', '2', '3']);
+  });
+
+  it('records the BOM separately from the first node', () => {
+    const doc = parse('﻿A=1\n');
+    expect(doc.bom).toBe(true);
+    expect(doc.nodes[0]).toMatchObject({ key: 'A', raw: 'A=1\n' });
+  });
+
+  it('counts lines correctly in CRLF files', () => {
+    expect(entry('A=1\r\n\r\nB=2\r\n', 'B')).toMatchObject({ line: 3 });
+  });
+});
