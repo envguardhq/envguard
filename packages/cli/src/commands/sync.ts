@@ -73,7 +73,7 @@ export async function run(args: string[], io: Io): Promise<number> {
   const name = profileName(ctx);
   const target = openTarget(ctx, name);
   const manifest = loadManifest(ctx, opts.manifest, opts.to);
-  const env = opts.env ?? name;
+  const env = opts.env ?? target.env;
   const defaults = (opts.defaults as 'write' | 'skip' | undefined) ?? target.defaults;
   const prompter = io.isTTY && !opts['non-interactive'] ? io.prompter : undefined;
   const given = givenAnswers(io.cwd, manifest, env, opts.answers, opts.set);

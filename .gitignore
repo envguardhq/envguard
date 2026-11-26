@@ -9,3 +9,6 @@ coverage/
 .env.*
 !.env.example
 .envguardrc.local
+
+# scratch output (ui:shot screenshots, demo data)
+tmp/

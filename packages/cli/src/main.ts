@@ -1,4 +1,5 @@
 import { ExitCode } from './exit-codes.js';
+import { VERSION } from './version.js';
 import { CliError, type Io } from './io.js';
 import * as config from './commands/config.js';
 import * as init from './commands/init.js';
@@ -33,6 +34,10 @@ function help(io: Io): void {
 
 export async function main(argv: string[], io: Io): Promise<number> {
   const [name, ...args] = argv;
+  if (name === '--version' || name === '-v') {
+    io.stdout(`${VERSION}\n`);
+    return ExitCode.Ok;
+  }
   if (!name || name === '--help' || name === '-h') {
     help(io);
     return ExitCode.Ok;

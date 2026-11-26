@@ -106,7 +106,7 @@ export async function run(args: string[], io: Io): Promise<number> {
   const { text } = await target.driver.read();
   const doc = parseEnv(text);
   const result = checkEnv(manifest, doc, {
-    env: opts.env ?? name,
+    env: opts.env ?? target.env,
     defaults: (opts.defaults as 'write' | 'skip' | undefined) ?? target.defaults,
     ...(opts.from ? { fromVersion: opts.from } : {}),
   });

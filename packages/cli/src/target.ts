@@ -16,6 +16,8 @@ export interface Target {
   /** sync must ask for confirmation (and the environment name) */
   confirm: boolean;
   defaults: 'write' | 'skip';
+  /** environment name for `env` overrides in the schema: `env =` in the profile, else the profile name */
+  env: string;
 }
 
 /** --profile / ENVGUARD_PROFILE / `profile =` in rc, else `local` or the only profile. */
@@ -36,17 +38,18 @@ export function openTarget(ctx: Context, name: string): Target {
   if (defaults !== 'write' && defaults !== 'skip') throw new CliError(ExitCode.Usage, `profile.${name}.defaults must be write or skip`);
   const confirm = p.get('confirm')?.value === 'true';
   const path = p.get('path');
+  const env = p.get('env')?.value ?? name;
 
   if (driver === 'file') {
     const file = path ? (isAbsolute(path.value) ? path.value : resolve(path.dir ?? ctx.root, path.value)) : resolve(ctx.root, '.env');
-    return { name, confirm, defaults, driver: new FileDriver(file, { now: ctx.io.now }) };
+    return { name, confirm, defaults, env, driver: new FileDriver(file, { now: ctx.io.now }) };
   }
   if (driver === 'ssh') {
     const host = p.get('host')?.value;
     if (!host || !path) throw new CliError(ExitCode.Usage, `profile.${name} needs host and path for the ssh driver`);
     const sudo = p.get('sudo')?.value;
     return {
-      name, confirm, defaults,
+      name, confirm, defaults, env,
       driver: new SshDriver({ host, path: path.value, sudo, now: ctx.io.now, ...(ctx.io.sshRunner ? { runner: ctx.io.sshRunner } : {}) }),
     };
   }

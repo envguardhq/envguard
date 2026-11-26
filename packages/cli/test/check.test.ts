@@ -135,3 +135,20 @@ describe('envguard check', () => {
     expect(readFileSync(join(dir, '.env'), 'utf8')).toContain(SENTINEL);
   });
 });
+
+describe('profile env name', () => {
+  it('`env =` in the profile selects schema overrides (flag > profile > profile name)', async () => {
+    const dir = await project(goodEnv);
+    const { appendFileSync } = await import('node:fs');
+    appendFileSync(join(dir, '.envguardrc'), '\n[profile.live]\npath = ./.env\nenv = prod\n');
+    expect(JSON.parse((await run(['check', '--profile', 'live', '--json'], { cwd: dir })).stdout).needsInput).toEqual(['SENTRY_DSN']);
+    expect((await run(['check', '--profile', 'live', '--env', 'dev', '--quiet'], { cwd: dir })).code).toBe(0);
+    expect((await run(['check', '--profile', 'local', '--quiet'], { cwd: dir })).code).toBe(0);
+  });
+
+  it('envguard --version prints the CLI version', async () => {
+    const r = await run(['--version']);
+    expect(r.code).toBe(0);
+    expect(r.stdout).toMatch(/^\d+\.\d+\.\d+\n$/);
+  });
+});
