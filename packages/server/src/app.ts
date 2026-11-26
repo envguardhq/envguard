@@ -40,8 +40,9 @@ export interface AppOptions {
 const PUBLIC = new Set(['/api/v1/auth/login']);
 /** Send recipient: no account, the link is the credential (routes/send.ts, rate-limited per IP). */
 const PUBLIC_SEND = /^\/api\/v1\/s\/[^/]+\/(meta|open)$/;
+// 'wasm-unsafe-eval': libsodium (Send encryption in the browser) is WebAssembly; it allows compiling WASM, not JS eval
 const SECURITY = {
-  'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'Content-Security-Policy': "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
 };
