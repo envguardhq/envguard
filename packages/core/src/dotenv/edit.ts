@@ -158,3 +158,39 @@ export function appendBlock(doc: EnvDocument, block: { version: string; date: st
   }
   return renumber(doc, [...terminated(doc.nodes, eol), ...nodesOf(text)]);
 }
+
+const HEADER = /^#\s*envguard:\s+(\S+=\S*(?:\s+\S+=\S*)*)\s*$/;
+
+/** Index of the `# envguard: version=…` comment among the leading comments, or -1. */
+function headerIndex(doc: EnvDocument): number {
+  for (let i = 0; i < doc.nodes.length; i++) {
+    const n = doc.nodes[i] as EnvNode;
+    if (n.type === 'entry' || n.type === 'invalid') return -1;
+    if (n.type === 'comment' && HEADER.test(n.raw.trim())) return i;
+  }
+  return -1;
+}
+
+export type EnvHeader = Record<string, string> & { version?: string; synced?: string };
+
+/** Reads `# envguard: version=1.30.0 synced=…` placed before the first entry. */
+export function readHeader(doc: EnvDocument): EnvHeader | undefined {
+  const i = headerIndex(doc);
+  if (i === -1) return undefined;
+  const fields = HEADER.exec((doc.nodes[i] as EnvNode).raw.trim())?.[1] ?? '';
+  return Object.fromEntries(fields.split(/\s+/).map((pair) => pair.split(/=(.*)/s).slice(0, 2) as [string, string]));
+}
+
+/** Writes the header (merged with existing fields), in place or as the first line. */
+export function writeHeader(doc: EnvDocument, fields: EnvHeader): EnvDocument {
+  const merged: Record<string, string> = { version: '', synced: '', ...readHeader(doc), ...fields };
+  const text = Object.entries(merged)
+    .filter(([, v]) => v !== '')
+    .map(([k, v]) => `${k}=${v.replace(/\s+/g, '')}`)
+    .join(' ');
+  const i = headerIndex(doc);
+  const eol = i === -1 ? eolOf(doc) : endingOf((doc.nodes[i] as EnvNode).raw);
+  const node = nodesOf(`# envguard: ${text}${eol}`);
+  const nodes = i === -1 ? [...node, ...doc.nodes] : [...doc.nodes.slice(0, i), ...node, ...doc.nodes.slice(i + 1)];
+  return renumber(doc, nodes);
+}
