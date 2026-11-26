@@ -1,0 +1,30 @@
+{
+  "name": "@envguard/server",
+  "version": "0.0.0",
+  "description": "EnvGuard server: manifest registry, tokens, audit, snapshots (F3).",
+  "type": "module",
+  "bin": {
+    "envguard-server": "./dist/index.js"
+  },
+  "files": [
+    "dist",
+    "migrations"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "db:generate": "drizzle-kit generate"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.0",
+    "@types/pg": "^8.23.1",
+    "drizzle-kit": "^0.31.11"
+  },
+  "dependencies": {
+    "@envguard/core": "workspace:*",
+    "@hono/node-server": "^2.1.11",
+    "drizzle-orm": "^0.45.4",
+    "hono": "^4.13.22",
+    "pg": "^8.23.1"
+  }
+}
