@@ -142,14 +142,18 @@ describe('Send', () => {
     expect(await t.db.select().from(sends)).toHaveLength(0);
   });
 
-  it('private key: the server enforces 1 view and at most 24 h', async () => {
+  it('private key: the server enforces 1 view, at most 24 h and the extra password', async () => {
     const t = await world();
-    expect((await t.op('POST', '/api/v1/send?privateKey=1&views=2', CIPHER)).status).toBe(400);
-    expect((await t.op('POST', '/api/v1/send?privateKey=1&hours=25', CIPHER)).json.error).toMatch(/only once and expires within 24 hours/);
-    const ok = await t.op('POST', '/api/v1/send?privateKey=1&hours=24&views=1', CIPHER);
+    expect((await t.op('POST', '/api/v1/send?privateKey=1&password=1&views=2', CIPHER)).status).toBe(400);
+    expect((await t.op('POST', '/api/v1/send?privateKey=1&password=1&hours=25', CIPHER)).json.error).toMatch(/only once and expires within 24 hours/);
+    expect((await t.op('POST', '/api/v1/send?privateKey=1&hours=24&views=1', CIPHER)).json.error).toMatch(/needs an extra password/);
+    const ok = await t.op('POST', '/api/v1/send?privateKey=1&password=1&hours=24&views=1', CIPHER);
     expect(ok.status).toBe(201);
-    expect(ok.json.privateKey).toBe(true);
-    expect((await t.op('POST', '/api/v1/send?privateKey=1', CIPHER)).status).toBe(201); // defaults: 24 h, 1 view
+    expect(ok.json).toMatchObject({ privateKey: true, password: true });
+    expect((await t.op('POST', '/api/v1/send?privateKey=1&password=1', CIPHER)).status).toBe(201); // defaults: 24 h, 1 view
+    // meta tells the recipient's page to ask for the password; nothing else about it is stored
+    const m = await t.anon('GET', `/api/v1/s/${ok.json.id}/meta`);
+    expect(m.json.password).toBe(true);
   });
 
   it('validates settings, size and content type', async () => {

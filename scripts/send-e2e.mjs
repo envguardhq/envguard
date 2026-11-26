@@ -30,6 +30,8 @@ const server = join(repo, 'packages/server/dist/index.js');
 const dataDir = mkdtempSync(join(tmpdir(), 'envguard-send-e2e-'));
 const env = { ...process.env, DATABASE_URL: DB, ENVGUARD_DATA_DIR: dataDir };
 const SENTINEL = `SENTINEL-send-e2e-${Date.now().toString(36)}`;
+const SEND_PW = `heslo-telefonom-${Date.now().toString(36)}`;
+let locked2 = '';
 
 const step = (msg) => console.log(`✓ ${msg}`);
 const code = (secret) => new TOTP({ secret: Secret.fromBase32(secret) }).generate({ timestamp: Date.now() });
@@ -169,16 +171,28 @@ try {
   await page.locator('input[type=file]').setInputFiles({ name: 'tls.key', mimeType: 'application/octet-stream', buffer: keyFile });
   await page.getByText('tls.key').waitFor();
   await page.getByText('Obsahuje súkromný kľúč').waitFor();
+  // the extra password is forced for a private key
+  if (!(await page.getByLabel('Heslo navyše').isChecked()) || !(await page.getByLabel('Heslo navyše').isDisabled())) throw new Error('extra password not forced for a private key');
+  await page.getByLabel('Heslo pre príjemcu').fill(SEND_PW);
+  await page.getByLabel('Nové heslo znova').fill(SEND_PW);
   await page.getByRole('button', { name: 'Zašifrovať a vytvoriť odkaz' }).click();
   await page.waitForFunction((old) => document.querySelector('[data-testid=one-time-value]')?.textContent?.trim() !== old, link);
   const link2 = (await page.getByTestId('one-time-value').textContent()).trim();
-  const key2 = /#k=([A-Za-z0-9_-]{43})$/.exec(link2)?.[1];
-  if (!key2) throw new Error(`unexpected link ${link2}`);
+  locked2 = /#p=([A-Za-z0-9_-]{118})$/.exec(link2)?.[1];
+  if (!locked2) throw new Error(`unexpected link ${link2}`);
   const upload2 = requests.filter((r) => r.url.includes('/api/v1/send?')).at(-1);
-  if (!upload2 || !/hours=24&views=1&privateKey=1$/.test(upload2.url)) throw new Error(`private key upload settings: ${upload2?.url}`);
+  if (!upload2 || !/hours=24&views=1&privateKey=1&password=1$/.test(upload2.url)) throw new Error(`private key upload settings: ${upload2?.url}`);
   const recv2 = await newPage(recvCtx, 'recipient-3');
   current = recv2;
   await recv2.goto(link2);
+  // a wrong password is rejected in the browser and does not use up the link
+  await recv2.getByLabel('Heslo od odosielateľa').fill('zle heslo 000000');
+  await recv2.getByRole('button', { name: 'Zobraziť a stiahnuť' }).click();
+  await recv2.getByText('Nesprávne heslo').waitFor();
+  const id2 = /\/s\/([0-9a-f-]{36})#/.exec(link2)?.[1];
+  if (requests.some((r) => r.url.endsWith(`/api/v1/s/${id2}/open`))) throw new Error('a wrong password consumed the link');
+  await shot(recv2, 'wrong-password');
+  await recv2.getByLabel('Heslo od odosielateľa').fill(SEND_PW);
   const download = recv2.waitForEvent('download');
   await recv2.getByRole('button', { name: 'Zobraziť a stiahnuť' }).click();
   const dl = await download;
@@ -186,7 +200,7 @@ try {
   if (!readFileSync(await dl.path()).equals(keyFile)) throw new Error('downloaded bytes differ');
   await recv2.getByRole('link', { name: 'Stiahnuť tls.key' }).waitFor();
   await shot(recv2, 'downloaded');
-  step('private-key file: sent with hours=24 views=1 privateKey=1, downloaded as tls.key with identical bytes');
+  step('private-key file: extra password forced; sent with hours=24 views=1 privateKey=1 password=1; a wrong password is refused locally without using the link; the right one downloads tls.key with identical bytes');
 
   // audit: send.create and the anonymous send.open
   current = page;
@@ -206,14 +220,14 @@ try {
 
   // leaks
   for (const r of requests) {
-    for (const [name, s] of [['sentinel', SENTINEL], ['key', key], ['file key', key2]]) {
+    for (const [name, s] of [['sentinel', SENTINEL], ['key', key], ['locked key', locked2], ['send password', SEND_PW]]) {
       if (r.url.includes(s) || r.headers.includes(s) || r.body.includes(s)) throw new Error(`${name} sent to the server by ${r.who}: ${r.url}`);
     }
   }
   const upload = requests.find((r) => r.url.includes('/api/v1/send?') && r.body.length > 0);
   if (!upload) throw new Error('upload request not captured');
   if (!requests.some((r) => r.url.endsWith(`/api/v1/s/${id}/open`))) throw new Error('open request not captured');
-  for (const s of [SENTINEL, key, key2]) if (serverErr.includes(s)) throw new Error('a secret reached the server log');
+  for (const s of [SENTINEL, key, locked2, SEND_PW]) if (serverErr.includes(s)) throw new Error('a secret reached the server log');
   if (outside.length) throw new Error(`requests outside the server: ${outside.join(', ')}`);
   if (consoleErrors.length) throw new Error(`console errors: ${consoleErrors.join(' | ')}`);
   step(`${requests.length} requests checked: no sentinel or key in any URL, header or body; no CSP/console errors; clean server log`);

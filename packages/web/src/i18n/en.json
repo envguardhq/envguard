@@ -463,7 +463,7 @@
   "sendEncrypted": "encrypted in your browser",
   "sendTooLarge": "The file is larger than 10 MB.",
   "sendPkTitle": "Contains a private key",
-  "sendPkText": "1 open and max. 24 h expiry are switched on automatically.",
+  "sendPkText": "1 open, max. 24 h expiry and an extra password are required.",
   "sendPkCsr": "Safer: let the recipient generate a CSR and never send the key",
   "sendExpiry": "Link expires in",
   "sendH1": "1 h",
@@ -504,5 +504,13 @@
   "sendNotFoundText": "Check that you copied the whole link.",
   "sendNoKey": "The link has no key (the part after #). Copy the whole link – otherwise the content cannot be decrypted and the link would be used up for nothing.",
   "sendDecryptFailed": "Could not decrypt the content – the key in the link is incomplete or wrong.",
-  "sendPasswordUnsupported": "This link needs an extra password, which this version does not support yet."
+  "sendPwToggle": "Extra password",
+  "sendPwRequired": "required for a private key",
+  "sendPwLabel": "Password for the recipient",
+  "sendPwHint": "At least {n} characters. Send it over another channel (phone, SMS) – the link alone is then not enough.",
+  "sendPwShort": "The password needs at least {n} characters.",
+  "sendLinkNotePw": "The link is shown only now. Send the password over another channel than the link; the server knows neither.",
+  "sendPwAsk": "Password from the sender",
+  "sendPwAskHint": "Checked in your browser – a wrong password does not use up the link.",
+  "sendPwWrong": "Wrong password. The link is still valid – try again."
 }

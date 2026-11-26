@@ -75,6 +75,8 @@ const consoleErrors = [];
 page.on('console', (m) => m.type() === 'error' && !m.text().startsWith('Failed to load resource') && consoleErrors.push(m.text()));
 page.on('pageerror', (e) => consoleErrors.push(e.message));
 page.on('response', (r) => r.status() >= 500 && consoleErrors.push(`${r.status()} ${r.url()}`));
+const totpSetups = [];
+page.on('request', (r) => r.url().endsWith('/api/v1/auth/totp/setup') && totpSetups.push(new Date().toISOString()));
 const shot = async (name) => {
   await page.evaluate(() => document.fonts.ready);
   await page.screenshot({ path: join(shots, `team-${name}.png`), fullPage: true });
@@ -109,9 +111,14 @@ try {
   await page.getByTestId('totp-qr').locator('svg').waitFor();
   const totpSecret = (await page.getByTestId('totp-secret').textContent()).trim();
   await shot('setup-totp');
-  await page.getByLabel('Kód z aplikácie').fill(code(totpSecret));
+  const enableCode = code(totpSecret);
+  const codeAt = new Date().toISOString();
+  await page.getByLabel('Kód z aplikácie').fill(enableCode);
   await page.getByRole('button', { name: 'Zapnúť 2FA' }).click();
-  await page.getByTestId('project-shop-backend').waitFor();
+  await page.getByTestId('project-shop-backend').waitFor({ timeout: 10_000 }).catch(async () => {
+    const shown = (await page.getByTestId('totp-secret').textContent().catch(() => ''))?.trim();
+    throw new Error(`TOTP enable failed: setup requests ${JSON.stringify(totpSetups)}, secret read ${totpSecret}, secret now on page ${shown}, code generated at ${codeAt}`);
+  });
   secrets.add(totpSecret);
   step('new password + TOTP enrollment (QR shown, code accepted)');
   await checkLeaks('overview');
@@ -149,7 +156,7 @@ try {
   await page.getByLabel(/Kľúč mám uložený/).check();
   for (const label of await page.getByText(/^Skupina \d+$/).allTextContents()) {
     const n = Number(label.replace(/\D/g, ''));
-    await page.getByLabel(label).fill(groups[n - 1]);
+    await page.getByLabel(label, { exact: true }).fill(groups[n - 1]);
   }
   await page.getByRole('button', { name: 'Overiť a zapnúť vault' }).click();
   await page.getByText('Vault je zapnutý').first().waitFor();

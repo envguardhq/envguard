@@ -474,7 +474,7 @@
   "sendEncrypted": "zašifruje sa v prehliadači",
   "sendTooLarge": "Súbor je väčší ako 10 MB.",
   "sendPkTitle": "Obsahuje súkromný kľúč",
-  "sendPkText": "1 otvorenie a platnosť max. 24 h sú zapnuté automaticky.",
+  "sendPkText": "1 otvorenie, platnosť max. 24 h a heslo navyše sú povinné.",
   "sendPkCsr": "Bezpečnejšie: nech si príjemca vygeneruje CSR a kľúč vôbec neposielaj",
   "sendExpiry": "Platnosť odkazu",
   "sendH1": "1 h",
@@ -515,5 +515,13 @@
   "sendNotFoundText": "Skontrolujte, či ste skopírovali celý odkaz.",
   "sendNoKey": "Odkazu chýba kľúč (časť za #). Skopírujte celý odkaz – inak sa obsah nedá dešifrovať a odkaz by sa zbytočne spotreboval.",
   "sendDecryptFailed": "Obsah sa nepodarilo dešifrovať – kľúč v odkaze je neúplný alebo nesprávny.",
-  "sendPasswordUnsupported": "Tento odkaz vyžaduje heslo navyše, ktoré táto verzia ešte nepodporuje."
+  "sendPwToggle": "Heslo navyše",
+  "sendPwRequired": "povinné pri súkromnom kľúči",
+  "sendPwLabel": "Heslo pre príjemcu",
+  "sendPwHint": "Aspoň {n} znakov. Pošli ho iným kanálom (telefón, SMS) – samotný odkaz potom nestačí.",
+  "sendPwShort": "Heslo musí mať aspoň {n} znakov.",
+  "sendLinkNotePw": "Odkaz sa zobrazí len teraz. Heslo pošli príjemcovi iným kanálom než odkaz; server nepozná ani jedno.",
+  "sendPwAsk": "Heslo od odosielateľa",
+  "sendPwAskHint": "Overí sa vo vašom prehliadači – zlé heslo odkaz nespotrebuje.",
+  "sendPwWrong": "Nesprávne heslo. Odkaz ostáva platný – skúste znova."
 }

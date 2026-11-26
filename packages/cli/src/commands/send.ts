@@ -11,11 +11,11 @@ import { context } from '../context.js';
 import { ExitCode } from '../exit-codes.js';
 import { CliError, type Io } from '../io.js';
 import { registryOf } from '../registry.js';
-import { encryptSend, isPrivateKey } from '../send-crypto.js';
+import { encryptSend, isPrivateKey, lockKey, MIN_PASSWORD } from '../send-crypto.js';
 
 export const help = 'Share a file or secret via a one-time link';
 const MAX_BYTES = 10 * 1024 * 1024;
-const USAGE = 'Usage: envguard send <file> [--expires 1h…7d] [--views 1…10]';
+const USAGE = 'Usage: envguard send <file> [--expires 1h…7d] [--views 1…10] [--password]';
 
 function hoursOf(raw: string): number {
   const m = /^(\d{1,3})([hd])$/.exec(raw);
@@ -25,7 +25,7 @@ function hoursOf(raw: string): number {
 }
 
 export async function run(args: string[], io: Io): Promise<number> {
-  const { values, positionals } = parse(args, { expires: { type: 'string' }, views: { type: 'string' }, registry: { type: 'string' } }, { positionals: true });
+  const { values, positionals } = parse(args, { expires: { type: 'string' }, views: { type: 'string' }, registry: { type: 'string' }, password: { type: 'boolean' } }, { positionals: true });
   if (positionals.length !== 1) throw new CliError(ExitCode.Usage, USAGE);
   let hours = hoursOf(values.expires ?? '24h');
   let views = Number(values.views ?? 1);
@@ -49,10 +49,26 @@ export async function run(args: string[], io: Io): Promise<number> {
     hours = Math.min(hours, 24);
   }
 
+  // extra password: asked in the terminal only (never an argument or environment variable); required for a private key
+  let password: string | undefined;
+  if (values.password || pk) {
+    if (!io.isTTY || !io.prompter) {
+      throw new CliError(ExitCode.Usage, pk ? 'A private key needs an extra password – run envguard send in a terminal' : '--password needs a terminal to ask for the password');
+    }
+    if (pk && !values.password) io.stderr('Private key: an extra password is required (send it to the recipient over another channel).\n');
+    password = await io.prompter.text('Extra password for the link (send it over another channel, e.g. by phone)', {
+      secret: true,
+      validate: (v) => (v.length >= MIN_PASSWORD ? null : `At least ${MIN_PASSWORD} characters`),
+    });
+    const again = await io.prompter.text('The same password again', { secret: true, validate: () => null });
+    if (again !== password) throw new CliError(ExitCode.Usage, 'The passwords do not match – nothing was sent');
+  }
+
   const reg = registryOf(context(io, values.registry ? { registry: values.registry } : {}));
   if (!reg) throw new CliError(ExitCode.Usage, 'No EnvGuard server configured: set registry in ~/.envguardrc or ENVGUARD_REGISTRY');
   const { blob, key } = await encryptSend({ name: basename(file), type: '', data });
-  const q = new URLSearchParams({ hours: String(hours), views: String(views), ...(pk ? { privateKey: '1' } : {}) });
+  const fragment = password ? `p=${await lockKey(key, password)}` : `k=${key}`;
+  const q = new URLSearchParams({ hours: String(hours), views: String(views), ...(pk ? { privateKey: '1' } : {}), ...(password ? { password: '1' } : {}) });
   let res: Response;
   try {
     res = await reg.fetch(`${reg.url}/api/v1/send?${q}`, {
@@ -68,6 +84,6 @@ export async function run(args: string[], io: Io): Promise<number> {
   const msg = body.error ?? `HTTP ${res.status}`;
   if (res.status === 401 || res.status === 403) throw new CliError(ExitCode.AuthFailed, `Server refused the token: ${msg}`);
   if (!res.ok || !body.id) throw new CliError(res.status >= 500 ? ExitCode.TargetUnreachable : ExitCode.Usage, `Server: ${msg}`);
-  io.stdout(`${reg.url}/s/${body.id}#k=${key}\n`);
+  io.stdout(`${reg.url}/s/${body.id}#${fragment}\n`);
   return ExitCode.Ok;
 }

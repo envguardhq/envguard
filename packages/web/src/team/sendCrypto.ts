@@ -4,6 +4,11 @@
  * with the version byte as associated data. The 256-bit key travels only in the link fragment (#k=…, base64url),
  * which browsers never send to the server. Mirrored byte for byte in packages/cli/src/send-crypto.ts.
  * libsodium is loaded on first use, so local mode (envguard ui) never loads its WASM.
+ *
+ * Extra password (docs/ANALYSIS.md → „Heslo navyše“): the content key is wrapped once more and the link carries
+ * #p=<salt (16) ‖ nonce (24) ‖ XChaCha20-Poly1305(Argon2id(password, salt), content key)> instead of #k=<key>.
+ * Neither the password nor the derived key reaches the server; the link alone is not enough to open the content.
+ * The sumo build is needed for crypto_pwhash (Argon2id).
  */
 export interface SendPayload {
   name: string;
@@ -13,7 +18,7 @@ export interface SendPayload {
 
 const VERSION = 1;
 const sodium = async () => {
-  const s = (await import('libsodium-wrappers')).default;
+  const s = (await import('libsodium-wrappers-sumo')).default;
   await s.ready;
   return s;
 };
@@ -53,6 +58,50 @@ export async function decryptSend(blob: Uint8Array, key: string): Promise<SendPa
   return { name: typeof meta.n === 'string' ? meta.n : '', type: typeof meta.t === 'string' ? meta.t : '', data: plain.subarray(4 + len) };
 }
 
+const LOCK_AD = 'envguard-send-password-v1';
+export const MIN_PASSWORD = 10;
+
+async function passwordKey(s: Awaited<ReturnType<typeof sodium>>, password: string, salt: Uint8Array): Promise<Uint8Array> {
+  return s.crypto_pwhash(32, password, salt, s.crypto_pwhash_OPSLIMIT_INTERACTIVE, s.crypto_pwhash_MEMLIMIT_INTERACTIVE, s.crypto_pwhash_ALG_ARGON2ID13);
+}
+
+/** The content key (#k= value) wrapped with a key derived from the password – the #p= value of the link. */
+export async function lockKey(key: string, password: string): Promise<string> {
+  if (password.length < MIN_PASSWORD) throw new Error(`The password needs at least ${MIN_PASSWORD} characters`);
+  const s = await sodium();
+  const salt = s.randombytes_buf(s.crypto_pwhash_SALTBYTES);
+  const nonce = s.randombytes_buf(s.crypto_aead_xchacha20poly1305_ietf_NPUBBYTES);
+  const raw = s.from_base64(key, s.base64_variants.URLSAFE_NO_PADDING);
+  const wrapped = s.crypto_aead_xchacha20poly1305_ietf_encrypt(raw, LOCK_AD, null, nonce, await passwordKey(s, password, salt));
+  const out = new Uint8Array(salt.length + nonce.length + wrapped.length);
+  out.set(salt);
+  out.set(nonce, salt.length);
+  out.set(wrapped, salt.length + nonce.length);
+  return s.to_base64(out, s.base64_variants.URLSAFE_NO_PADDING);
+}
+
+/** #p= value + password → the content key. Throws `WrongPassword` – checked locally, before the link is consumed. */
+export async function unlockKey(locked: string, password: string): Promise<string> {
+  const s = await sodium();
+  let raw: Uint8Array;
+  try {
+    raw = s.from_base64(locked, s.base64_variants.URLSAFE_NO_PADDING);
+  } catch {
+    throw new Error('The link is incomplete');
+  }
+  const sb = s.crypto_pwhash_SALTBYTES;
+  const nb = s.crypto_aead_xchacha20poly1305_ietf_NPUBBYTES;
+  if (raw.length !== sb + nb + 32 + s.crypto_aead_xchacha20poly1305_ietf_ABYTES) throw new Error('The link is incomplete');
+  try {
+    const key = s.crypto_aead_xchacha20poly1305_ietf_decrypt(null, raw.subarray(sb + nb), LOCK_AD, raw.subarray(sb, sb + nb), await passwordKey(s, password, raw.subarray(0, sb)));
+    return s.to_base64(key, s.base64_variants.URLSAFE_NO_PADDING);
+  } catch {
+    const e = new Error('Wrong password');
+    e.name = 'WrongPassword';
+    throw e;
+  }
+}
+
 /** -----BEGIN [RSA |EC |ENCRYPTED |OPENSSH ]PRIVATE KEY----- or a .pfx/.p12 file (docs/ANALYSIS.md → Certifikáty). */
 export function isPrivateKey(name: string, data: Uint8Array): boolean {
   if (/\.(pfx|p12)$/i.test(name)) return true;
@@ -61,3 +110,5 @@ export function isPrivateKey(name: string, data: Uint8Array): boolean {
 
 /** The key from location.hash (#k=…), or null. */
 export const keyFromHash = (hash: string): string | null => /(?:^#|&)k=([A-Za-z0-9_-]{43})(?:&|$)/.exec(hash)?.[1] ?? null;
+/** The password-locked key from location.hash (#p=…, 88 bytes in base64url), or null. */
+export const lockedFromHash = (hash: string): string | null => /(?:^#|&)p=([A-Za-z0-9_-]{118})(?:&|$)/.exec(hash)?.[1] ?? null;

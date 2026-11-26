@@ -6,7 +6,8 @@
  * only POST /open does – atomically, in one UPDATE.
  * Who may send: a signed-in user with `send`, or a personal token (egp_) acting for the user who created it, as long as
  * that user is active and the role allows `send` (token scopes do not gate Send – it is not project data).
- * ponytail: the extra password (Argon2id) is not implemented yet (docs/ROADMAP.md F3v); `password` is only stored.
+ * Extra password: Argon2id in the sender's browser/CLI wraps the key in the link (#p=); the server only stores the flag
+ * and requires it for private keys.
  */
 import { and, desc, eq, gt, isNull, lt, lte, sql } from 'drizzle-orm';
 import type { Hono } from 'hono';
@@ -103,6 +104,8 @@ export function sendRoutes(app: Hono<Env>, ctx: AppCtx, blobs: BlobStore) {
     if (hours < 1 || hours > 168) throw fail(400, 'hours must be 1–168 (1 hour to 7 days)');
     if (views < 1 || views > 10) throw fail(400, 'views must be 1–10');
     if (privateKey && (views !== 1 || hours > 24)) throw fail(400, 'A private key can be opened only once and expires within 24 hours');
+    // the password itself never reaches the server (it wraps the key in the link); the flag makes the recipient's page ask
+    if (privateKey && !password) throw fail(400, 'A private key needs an extra password (sent to the recipient over another channel)');
     const bytes = new Uint8Array(await c.req.arrayBuffer());
     if (!bytes.length) throw fail(400, 'Empty body');
 

@@ -1,16 +1,16 @@
 /**
  * EnvGuard Send (docs/design/static/sk/Send.html): the sender screen (signed in) and the recipient page /s/<id>#k=…
  * (public). Encryption and decryption happen here, in the browser (sendCrypto.ts); the server sees only ciphertext.
- * ponytail: no extra password yet (Argon2id, docs/ROADMAP.md F3v) – links with password=true are refused here.
+ * Extra password: Argon2id wraps the key in the link (#p=…); the recipient's password is checked here before the link is consumed.
  */
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { initialLang, saveLang, translate, type Lang } from '../i18n.js';
 import { Badge, PageHeader, card } from '../ui.js';
 import { LangSwitch } from './Login.js';
 import { ago, api } from './api.js';
-import { decryptSend, encryptSend, isPrivateKey, keyFromHash, type SendPayload } from './sendCrypto.js';
+import { MIN_PASSWORD, decryptSend, encryptSend, isPrivateKey, keyFromHash, lockKey, lockedFromHash, unlockKey, type SendPayload } from './sendCrypto.js';
 import type { Screen, T } from './TeamApp.js';
-import { ErrorText, OneTime, Panel, Table, btn, td } from './ui.js';
+import { ErrorText, Field, OneTime, Panel, Table, btn, input, td } from './ui.js';
 
 const MAX_BYTES = 10 * 1024 * 1024;
 const HOURS = [
@@ -41,6 +41,9 @@ export function Send({ s }: { s: Screen }) {
   const [text, setText] = useState('');
   const [hours, setHours] = useState(24);
   const [views, setViews] = useState(1);
+  const [usePassword, setUsePassword] = useState(false);
+  const [pw, setPw] = useState('');
+  const [pw2, setPw2] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [link, setLink] = useState<string | null>(null);
@@ -55,6 +58,7 @@ export function Send({ s }: { s: Screen }) {
   const pk = payload ? isPrivateKey(payload.name, payload.data) : false;
   const effHours = pk ? Math.min(hours, 24) : hours;
   const effViews = pk ? 1 : views;
+  const withPassword = pk || usePassword;
 
   const pick = async (f: File | undefined) => {
     if (!f) return;
@@ -67,15 +71,20 @@ export function Send({ s }: { s: Screen }) {
   const submit = async () => {
     if (!payload) return;
     if (payload.data.length > MAX_BYTES) return setError(t('sendTooLarge'));
+    if (withPassword && pw.length < MIN_PASSWORD) return setError(t('sendPwShort', { n: MIN_PASSWORD }));
+    if (withPassword && pw !== pw2) return setError(t('passwordsDiffer'));
     setBusy(true);
     setError(null);
     try {
       const { blob, key } = await encryptSend(payload);
-      const q = new URLSearchParams({ hours: String(effHours), views: String(effViews), ...(pk ? { privateKey: '1' } : {}) });
+      const fragment = withPassword ? `p=${await lockKey(key, pw)}` : `k=${key}`;
+      const q = new URLSearchParams({ hours: String(effHours), views: String(effViews), ...(pk ? { privateKey: '1' } : {}), ...(withPassword ? { password: '1' } : {}) });
       const r = await api.post<{ id: string }>(`/api/v1/send?${q}`, blob);
-      setLink(`${location.origin}/s/${r.id}#k=${key}`);
+      setLink(`${location.origin}/s/${r.id}#${fragment}`);
       setFile(null);
       setText('');
+      setPw('');
+      setPw2('');
       setReload((x) => x + 1);
     } catch (e) {
       setError((e as Error).message);
@@ -165,11 +174,28 @@ export function Send({ s }: { s: Screen }) {
                 ))}
               </div>
             </fieldset>
+            <div className="flex flex-col gap-2.5">
+              <label className="flex items-center gap-2.5 text-sm font-semibold">
+                <input type="checkbox" className="w-[18px] h-[18px] accent-accent" checked={withPassword} disabled={pk} onChange={(e) => setUsePassword(e.target.checked)} />
+                {t('sendPwToggle')}
+                {pk && <Badge tone="changed">{t('sendPwRequired')}</Badge>}
+              </label>
+              {withPassword && (
+                <>
+                  <Field label={t('sendPwLabel')} hint={t('sendPwHint', { n: MIN_PASSWORD })}>
+                    <input className={input} type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} />
+                  </Field>
+                  <Field label={t('newPasswordAgain')}>
+                    <input className={input} type="password" autoComplete="new-password" value={pw2} onChange={(e) => setPw2(e.target.value)} />
+                  </Field>
+                </>
+              )}
+            </div>
             <ErrorText>{error}</ErrorText>
             <button type="button" className={btn.primary} disabled={busy || !payload} onClick={() => void submit()}>
               {busy ? t('sendBusy') : t('sendSubmit')}
             </button>
-            {link && <OneTime title={t('sendLinkTitle')} value={link} note={t('sendLinkNote')} copyLabel={t('copyValue')} copiedLabel={t('copied')} />}
+            {link && <OneTime title={t('sendLinkTitle')} value={link} note={link.includes('#p=') ? t('sendLinkNotePw') : t('sendLinkNote')} copyLabel={t('copyValue')} copiedLabel={t('copied')} />}
           </div>
         </Panel>
         <div className="flex flex-col gap-5 min-w-0">
@@ -224,6 +250,9 @@ export function SendRecipient() {
   };
   const id = location.pathname.split('/')[2] ?? '';
   const [key] = useState(() => keyFromHash(location.hash));
+  const [locked] = useState(() => lockedFromHash(location.hash));
+  const [pw, setPw] = useState('');
+  const [pwError, setPwError] = useState<string | null>(null);
   const [view, setView] = useState<View>({ kind: 'loading' });
   const [busy, setBusy] = useState(false);
 
@@ -243,9 +272,20 @@ export function SendRecipient() {
   }, [id]);
 
   const open = async () => {
-    if (!key) return;
+    if (!key && !locked) return;
     setBusy(true);
+    setPwError(null);
     try {
+      // with a password, unlock the key first – locally; a wrong password never consumes the link
+      let k = key;
+      if (locked) {
+        try {
+          k = await unlockKey(locked, pw);
+        } catch (e) {
+          return setPwError((e as Error).name === 'WrongPassword' ? t('sendPwWrong') : t('sendNoKey'));
+        }
+      }
+      if (!k) return;
       const res = await fetch(`/api/v1/s/${encodeURIComponent(id)}/open`, { method: 'POST', credentials: 'omit' });
       if (res.status === 410) return setView({ kind: 'gone', title: 'sendUsedTitle' });
       if (res.status === 404) return setView({ kind: 'gone', title: 'sendNotFoundTitle' });
@@ -253,7 +293,7 @@ export function SendRecipient() {
       const blob = new Uint8Array(await res.arrayBuffer());
       let payload: SendPayload;
       try {
-        payload = await decryptSend(blob, key);
+        payload = await decryptSend(blob, k);
       } catch {
         return setView({ kind: 'error', text: t('sendDecryptFailed') });
       }
@@ -288,9 +328,16 @@ export function SendRecipient() {
         <span className="text-xs font-semibold text-[#FBBF24] bg-[#3B2A0B] rounded-full px-3 py-1">
           {t('sendRecvLeft', { n: m.viewsLeft ?? 0, time: new Date(m.expiresAt ?? '').toLocaleString(lang) })}
         </span>
-        {!key && <p role="alert" className="m-0 text-sm text-[#F87171] text-center">{t('sendNoKey')}</p>}
-        {m.password && <p role="alert" className="m-0 text-sm text-[#F87171] text-center">{t('sendPasswordUnsupported')}</p>}
-        <button type="button" className={`${btn.primary} w-full`} disabled={busy || !key || m.password} onClick={() => void open()}>
+        {!key && !locked && <p role="alert" className="m-0 text-sm text-[#F87171] text-center">{t('sendNoKey')}</p>}
+        {locked && (
+          <label className="w-full flex flex-col gap-1.5 text-sm font-semibold">
+            {t('sendPwAsk')}
+            <input className="min-h-11 px-3.5 rounded-[10px] border border-navy-line bg-navy-2 text-[15px] text-white w-full box-border focus:outline-2 focus:outline-accent-2" type="password" autoComplete="off" value={pw} onChange={(e) => setPw(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void open()} />
+            <span className="text-xs font-normal text-side-dim">{t('sendPwAskHint')}</span>
+          </label>
+        )}
+        {pwError && <p role="alert" className="m-0 text-sm text-[#F87171] text-center">{pwError}</p>}
+        <button type="button" className={`${btn.primary} w-full`} disabled={busy || (!key && !locked) || (!!locked && !pw)} onClick={() => void open()}>
           {busy ? t('sendOpening') : t('sendOpen')}
         </button>
         <p className="m-0 text-xs text-side-dim text-center">{t('sendPreview')}</p>

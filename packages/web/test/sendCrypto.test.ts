@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decryptSend, encryptSend, isPrivateKey, keyFromHash } from '../src/team/sendCrypto.js';
+import { decryptSend, encryptSend, isPrivateKey, keyFromHash, lockKey, lockedFromHash, unlockKey } from '../src/team/sendCrypto.js';
 
 const enc = (s: string) => new TextEncoder().encode(s);
 const has = (hay: Uint8Array, needle: string) => Buffer.from(hay).includes(Buffer.from(needle));
@@ -54,4 +54,21 @@ describe('Send crypto (libsodium XChaCha20-Poly1305)', () => {
     expect(keyFromHash('#k=short')).toBeNull();
     expect(keyFromHash('')).toBeNull();
   });
+
+  it('extra password: #p= carries the key wrapped by Argon2id(password); only the right password unwraps it', async () => {
+    const { blob, key } = await encryptSend({ name: 'tls.key', type: '', data: enc('-----BEGIN PRIVATE KEY-----\nSENTINEL\n') });
+    const locked = await lockKey(key, 'tajne heslo 123');
+    expect(locked).toMatch(/^[A-Za-z0-9_-]{118}$/);
+    expect(locked).not.toContain(key);
+    expect(lockedFromHash(`#p=${locked}`)).toBe(locked);
+    expect(keyFromHash(`#p=${locked}`)).toBeNull();
+    // two locks of the same key differ (fresh salt and nonce)
+    expect(await lockKey(key, 'tajne heslo 123')).not.toBe(locked);
+    await expect(unlockKey(locked, 'tajne heslo 124')).rejects.toMatchObject({ name: 'WrongPassword' });
+    await expect(unlockKey(locked.slice(0, -4), 'tajne heslo 123')).rejects.toThrow(/incomplete/);
+    const k = await unlockKey(locked, 'tajne heslo 123');
+    expect(k).toBe(key);
+    expect(new TextDecoder().decode((await decryptSend(blob, k)).data)).toContain('SENTINEL');
+    await expect(lockKey(key, 'short')).rejects.toThrow(/at least 10/);
+  }, 20_000);
 });
