@@ -5,10 +5,12 @@
  * Flow: seed → first login (new password + TOTP) → Send a text with a sentinel → open the link in a NEW browser context
  * (no cookies) → reveal → text matches → a second visit shows "already used".
  * Checks: the sentinel and the #k= key never appear in any request URL, header or body; no CSP/console errors;
- * nothing secret in the server log; the blob is gone after the last view. Screenshots: tmp/shots/send-*.png.
+ * nothing secret in the server log; the blob is gone after the last view; a private-key file goes with 1 view / 24 h and
+ * downloads with its name; send.open shows in the audit log; the public rate limit is per client address.
+ * Screenshots: tmp/shots/send-*.png.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -44,7 +46,8 @@ const creds = { email: /admin +(\S+)/.exec(seed.stdout)?.[1], password: /passwor
 step('database envguard_send_e2e seeded');
 
 // --- server ------------------------------------------------------------------------------------------------------
-const srv = spawn(process.execPath, [server, 'serve', '--port', String(PORT)], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+// dual-stack (::) so the rate-limit check below can come from two client addresses (127.0.0.1 and ::1)
+const srv = spawn(process.execPath, [server, 'serve', '--port', String(PORT), '--host', '::'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
 let serverErr = '';
 srv.stderr.on('data', (b) => (serverErr += b));
 await new Promise((resolve, reject) => {
@@ -161,16 +164,56 @@ try {
   await page.getByText('použitý', { exact: true }).waitFor();
   step('sender list shows the send as used');
 
+  // a private-key file: forced 1 view / 24 h, downloaded under its own name
+  const keyFile = Buffer.from(`-----BEGIN PRIVATE KEY-----\n${SENTINEL}\n-----END PRIVATE KEY-----\n`);
+  await page.locator('input[type=file]').setInputFiles({ name: 'tls.key', mimeType: 'application/octet-stream', buffer: keyFile });
+  await page.getByText('tls.key').waitFor();
+  await page.getByText('Obsahuje súkromný kľúč').waitFor();
+  await page.getByRole('button', { name: 'Zašifrovať a vytvoriť odkaz' }).click();
+  await page.waitForFunction((old) => document.querySelector('[data-testid=one-time-value]')?.textContent?.trim() !== old, link);
+  const link2 = (await page.getByTestId('one-time-value').textContent()).trim();
+  const key2 = /#k=([A-Za-z0-9_-]{43})$/.exec(link2)?.[1];
+  if (!key2) throw new Error(`unexpected link ${link2}`);
+  const upload2 = requests.filter((r) => r.url.includes('/api/v1/send?')).at(-1);
+  if (!upload2 || !/hours=24&views=1&privateKey=1$/.test(upload2.url)) throw new Error(`private key upload settings: ${upload2?.url}`);
+  const recv2 = await newPage(recvCtx, 'recipient-3');
+  current = recv2;
+  await recv2.goto(link2);
+  const download = recv2.waitForEvent('download');
+  await recv2.getByRole('button', { name: 'Zobraziť a stiahnuť' }).click();
+  const dl = await download;
+  if (dl.suggestedFilename() !== 'tls.key') throw new Error(`download name ${dl.suggestedFilename()}`);
+  if (!readFileSync(await dl.path()).equals(keyFile)) throw new Error('downloaded bytes differ');
+  await recv2.getByRole('link', { name: 'Stiahnuť tls.key' }).waitFor();
+  await shot(recv2, 'downloaded');
+  step('private-key file: sent with hours=24 views=1 privateKey=1, downloaded as tls.key with identical bytes');
+
+  // audit: send.create and the anonymous send.open
+  current = page;
+  await page.getByRole('link', { name: 'Audit log' }).click();
+  await page.getByText('send.open').first().waitFor();
+  await page.getByText('send.create').first().waitFor();
+  await shot(page, 'audit');
+  step('audit log lists send.create and send.open');
+
+  // rate limit per client address on the public endpoints (real server, real sockets)
+  const meta = (host) => fetch(`http://${host}:${PORT}/api/v1/s/${id}/meta`).then((r) => r.status);
+  let limited = false;
+  for (let i = 0; i < 31 && !limited; i++) limited = (await meta('127.0.0.1')) === 429;
+  if (!limited) throw new Error('no 429 after 31 requests from 127.0.0.1');
+  if ((await meta('[::1]')) !== 200) throw new Error('::1 was limited together with 127.0.0.1 (one global bucket?)');
+  step('public endpoints: 429 for 127.0.0.1 after 30 requests/min while ::1 still gets 200');
+
   // leaks
   for (const r of requests) {
-    for (const [name, s] of [['sentinel', SENTINEL], ['key', key]]) {
+    for (const [name, s] of [['sentinel', SENTINEL], ['key', key], ['file key', key2]]) {
       if (r.url.includes(s) || r.headers.includes(s) || r.body.includes(s)) throw new Error(`${name} sent to the server by ${r.who}: ${r.url}`);
     }
   }
   const upload = requests.find((r) => r.url.includes('/api/v1/send?') && r.body.length > 0);
   if (!upload) throw new Error('upload request not captured');
   if (!requests.some((r) => r.url.endsWith(`/api/v1/s/${id}/open`))) throw new Error('open request not captured');
-  for (const s of [SENTINEL, key]) if (serverErr.includes(s)) throw new Error('a secret reached the server log');
+  for (const s of [SENTINEL, key, key2]) if (serverErr.includes(s)) throw new Error('a secret reached the server log');
   if (outside.length) throw new Error(`requests outside the server: ${outside.join(', ')}`);
   if (consoleErrors.length) throw new Error(`console errors: ${consoleErrors.join(' | ')}`);
   step(`${requests.length} requests checked: no sentinel or key in any URL, header or body; no CSP/console errors; clean server log`);

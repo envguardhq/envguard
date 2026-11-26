@@ -111,7 +111,11 @@ export function Send({ s }: { s: Screen }) {
               <span className="text-[15px] font-semibold">{t('sendDrop')}</span>
               <span className="text-[13px] text-ink-2">{t('sendDropSub')}</span>
               <span className="text-sm font-semibold text-accent mt-1">{t('sendChooseFile')}</span>
-              <input type="file" className="sr-only" aria-label={t('sendChooseFile')} onChange={(e) => void pick(e.target.files?.[0])} />
+              <input type="file" className="sr-only" aria-label={t('sendChooseFile')} onChange={(e) => {
+                  void pick(e.target.files?.[0]);
+                  e.target.value = ''; // the same file can be picked again after Remove
+                }}
+              />
             </label>
             {file ? (
               <div className="flex items-center gap-3 border border-line rounded-[12px] px-4 py-3">

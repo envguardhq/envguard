@@ -3,13 +3,11 @@
  * a test decrypts CLI output with the web module): version (1) ‖ nonce (24) ‖ XChaCha20-Poly1305(u32 BE meta length ‖
  * meta JSON {n, t} ‖ content), version byte as associated data. libsodium only (CLAUDE.md). The key goes only into #k=.
  */
-import sodium from 'libsodium-wrappers';
-
 const VERSION = 1;
 
 export async function encryptSend(p: { name: string; type: string; data: Uint8Array }): Promise<{ blob: Uint8Array; key: string }> {
-  await sodium.ready;
-  const s = sodium;
+  const s = (await import('libsodium-wrappers')).default; // loaded only by envguard send, not by every command
+  await s.ready;
   const meta = new TextEncoder().encode(JSON.stringify({ n: p.name, t: p.type }));
   const plain = new Uint8Array(4 + meta.length + p.data.length);
   new DataView(plain.buffer).setUint32(0, meta.length);
