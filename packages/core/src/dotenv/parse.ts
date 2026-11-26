@@ -93,41 +93,67 @@ function parseValue(rest: string): ParsedValue | null {
   };
 }
 
+/**
+ * A double-quoted value without a closing quote on its first line may continue
+ * on the following lines (PEM keys). Returns how many lines the entry spans and
+ * the logical text (lines joined with \n), or null when the quote never closes.
+ */
+function spanMultiline(lines: string[], start: number, rest: string): { span: number; rest: string } | null {
+  let text = rest;
+  for (let j = start + 1; j < lines.length; j++) {
+    text += '\n' + stripEol(lines[j] as string);
+    if (findClosingDouble(text, 1) !== -1) return { span: j - start + 1, rest: text };
+  }
+  return null;
+}
+
 export function parse(text: string): EnvDocument {
   const bom = text.startsWith(BOM);
   const body = bom ? text.slice(BOM.length) : text;
+  const lines = splitLines(body);
   const nodes: EnvNode[] = [];
 
-  splitLines(body).forEach((raw, index) => {
-    const line = index + 1;
+  for (let i = 0; i < lines.length; ) {
+    const raw = lines[i] as string;
+    const line = i + 1;
     const content = stripEol(raw);
     const trimmed = content.trim();
 
     if (trimmed === '') {
       nodes.push({ type: 'blank', raw });
-      return;
+      i++;
+      continue;
     }
     if (trimmed.startsWith('#')) {
       nodes.push({ type: 'comment', raw });
-      return;
+      i++;
+      continue;
     }
 
     const match = ENTRY.exec(content);
-    const parsed = match ? parseValue(match[3] ?? '') : null;
+    let rest = match?.[3] ?? '';
+    let span = 1;
+    if (match && rest.startsWith('"') && findClosingDouble(rest, 1) === -1) {
+      const multi = spanMultiline(lines, i, rest);
+      if (multi) ({ span, rest } = multi);
+    }
+    const parsed = match ? parseValue(rest) : null;
     if (!match || !parsed) {
       nodes.push({ type: 'invalid', raw, line });
-      return;
+      i++;
+      continue;
     }
 
     nodes.push({
       type: 'entry',
-      raw,
+      raw: lines.slice(i, i + span).join(''),
       line,
       key: match[2] as string,
       exported: Boolean(match[1]),
       ...parsed,
     });
-  });
+    i += span;
+  }
 
   return { bom, nodes };
 }

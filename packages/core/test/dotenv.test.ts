@@ -90,3 +90,33 @@ describe('quotes and escapes', () => {
     expect(serialize(parse(text))).toBe(text);
   });
 });
+
+describe('multi-line double-quoted values', () => {
+  const pem = 'A=1\nKEY="-----BEGIN PRIVATE KEY-----\nMIIabc\n-----END PRIVATE KEY-----"\nNEXT=2\n';
+
+  it('reads a PEM key spanning several lines as one entry', () => {
+    const doc = parse(pem);
+    expect(getValue(doc, 'KEY')).toBe('-----BEGIN PRIVATE KEY-----\nMIIabc\n-----END PRIVATE KEY-----');
+    expect(entry(pem, 'KEY')).toMatchObject({ line: 2, quote: 'double' });
+    expect(entry(pem, 'NEXT')).toMatchObject({ line: 5, value: '2' });
+    expect(doc.nodes).toHaveLength(3);
+  });
+
+  it('round-trips multi-line values with LF and CRLF', () => {
+    expect(serialize(parse(pem))).toBe(pem);
+    const crlf = pem.replace(/\n/g, '\r\n');
+    expect(serialize(parse(crlf))).toBe(crlf);
+    expect(getValue(parse(crlf), 'KEY')).toBe('-----BEGIN PRIVATE KEY-----\nMIIabc\n-----END PRIVATE KEY-----');
+  });
+
+  it('allows a comment after a multi-line value', () => {
+    expect(entry('K="a\nb" # pem\n', 'K')).toMatchObject({ value: 'a\nb', inlineComment: 'pem' });
+  });
+
+  it('marks only the opening line invalid when the quote never closes', () => {
+    const doc = parse('BROKEN="x\nA=1\nB=2\n');
+    expect(doc.nodes[0]).toMatchObject({ type: 'invalid', line: 1 });
+    expect(entry('BROKEN="x\nA=1\nB=2\n', 'A')).toMatchObject({ line: 2 });
+    expect(doc.nodes).toHaveLength(3);
+  });
+});
