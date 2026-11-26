@@ -6,6 +6,7 @@ import * as exportCmd from './commands/export.js';
 import * as codegen from './commands/codegen.js';
 import * as check from './commands/check.js';
 import * as sync from './commands/sync.js';
+import * as diff from './commands/diff.js';
 
 interface Command {
   help: string;
@@ -18,7 +19,7 @@ const COMMANDS: Record<string, Command> = {
   codegen,
   check,
   sync,
-  diff: { help: 'Compare versions or environments (secrets masked)' },
+  diff,
   config,
   send: { help: 'Share a file or secret via a one-time link' },
   login: { help: 'Sign in to the EnvGuard server' },
