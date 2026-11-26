@@ -1,7 +1,7 @@
 # EnvGuard – inštrukcie pre AI asistenta
 
 EnvGuard spravuje, porovnáva a migruje `.env` konfiguráciu medzi verziami aplikácie.
-Plná analýza: `docs/ANALYSIS.md`. Úlohy: `docs/ROADMAP.md`. Návrh UI: `docs/DESIGN.md` (statické HTML obrazoviek v `docs/design/static/`, snímky v `docs/design/screenshots/` – pri práci na webe sa ich drž).
+Plná analýza: `docs/ANALYSIS.md`. Úlohy: `docs/ROADMAP.md`. Nálezy z testovania (bugy, UX): `docs/QA.md`. Návrh UI: `docs/DESIGN.md` (statické HTML obrazoviek v `docs/design/static/`, snímky v `docs/design/screenshots/` – pri práci na webe sa ich drž).
 Pred väčšou zmenou si prečítaj príslušnú sekciu analýzy. Ak sa niečo v kóde rozchádza s analýzou, upozorni na to – neprepisuj rozhodnutia potichu.
 
 ## Jazyk
