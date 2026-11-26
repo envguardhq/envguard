@@ -4,6 +4,7 @@
  */
 import { isMap, isScalar, LineCounter, parseDocument, type Node, type Pair } from 'yaml';
 import type { Migration, VarSpec } from './types.js';
+import { validateValue } from './validate.js';
 
 export interface SchemaProblem {
   line: number;
@@ -150,6 +151,10 @@ function checkVar(name: string, keyNode: Node, node: Node | null, source: string
   const options = spec.options as string[] | undefined;
   if (kind === 'select' && options && spec.default !== undefined && !options.includes(String(spec.default))) {
     ok = error(fields.get('default')?.value, `${name}.default`, 'Default must be one of the options');
+  }
+  if (ok && spec.default !== undefined) {
+    const problem = validateValue({ ...(spec as unknown as VarSpec), required: true }, String(spec.default));
+    if (problem) ok = error(fields.get('default')?.value, `${name}.default`, `Invalid default: ${problem}`);
   }
   return ok ? (spec as unknown as VarSpec) : undefined;
 }
