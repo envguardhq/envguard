@@ -8,6 +8,7 @@ import * as codegen from './commands/codegen.js';
 import * as check from './commands/check.js';
 import * as sync from './commands/sync.js';
 import * as diff from './commands/diff.js';
+import * as send from './commands/send.js';
 import * as ui from './commands/ui.js';
 import * as login from './commands/login.js';
 
@@ -24,7 +25,7 @@ const COMMANDS: Record<string, Command> = {
   sync,
   diff,
   config,
-  send: { help: 'Share a file or secret via a one-time link' },
+  send,
   login,
   ui,
 };

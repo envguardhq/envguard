@@ -21,10 +21,12 @@ import { authRoutes } from './routes/auth.js';
 import { manageRoutes } from './routes/manage.js';
 import { passkeyRoutes } from './routes/passkeys.js';
 import { registryRoutes } from './routes/registry.js';
+import { sendRoutes } from './routes/send.js';
 import { snapshotRoutes } from './routes/snapshots.js';
 import { vaultRoutes } from './routes/vault.js';
 import { keyProviderFrom, type KeyProvider } from './vault/keys.js';
 import { Vault, VaultError } from './vault/vault.js';
+import type { BlobStore } from './blobstore.js';
 import { authenticate } from './tokens.js';
 
 export interface AppOptions {
@@ -39,11 +41,16 @@ export interface AppOptions {
   publicUrl?: string;
   /** Where the vault root key lives (file 0400 or ENVGUARD_ROOT_KEY). */
   keyProvider?: KeyProvider;
+  /** Send ciphertexts (FileBlobStore under ENVGUARD_DATA_DIR/send in `serve`). */
+  sendBlobs: BlobStore;
 }
 
 const PUBLIC = new Set(['/api/v1/auth/login', '/api/v1/auth/passkey/login/options', '/api/v1/auth/passkey/login/verify']);
+/** Send recipient: no account, the link is the credential (routes/send.ts, rate-limited per IP). */
+const PUBLIC_SEND = /^\/api\/v1\/s\/[^/]+\/(meta|open)$/;
+// 'wasm-unsafe-eval': libsodium (Send encryption in the browser) is WebAssembly; it allows compiling WASM, not JS eval
 const SECURITY = {
-  'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'Content-Security-Policy': "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
 };
@@ -120,7 +127,7 @@ export function createApp(opts: AppOptions) {
   });
 
   app.use('/api/v1/*', async (c, next) => {
-    if (PUBLIC.has(c.req.path)) return next();
+    if (PUBLIC.has(c.req.path) || PUBLIC_SEND.test(c.req.path)) return next();
     let principal: Principal | null = null;
     const bearer = c.req.header('authorization');
     if (bearer !== undefined) {
@@ -149,6 +156,7 @@ export function createApp(opts: AppOptions) {
   manageRoutes(app, ctx);
   snapshotRoutes(app, ctx);
   vaultRoutes(app, ctx, vault);
+  sendRoutes(app, ctx, opts.sendBlobs);
   app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404));
 
   // --- team web ----------------------------------------------------------------------------------------------------

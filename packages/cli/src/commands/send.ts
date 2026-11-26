@@ -1,0 +1,73 @@
+/**
+ * envguard send <file> [--expires 24h] [--views 1]: encrypts the file locally and prints a one-time link
+ * (docs/ANALYSIS.md → EnvGuard Send). Only the ciphertext goes to the server; the key is only in the link's #k=.
+ * Needs a personal token (egp_) in ENVGUARD_TOKEN / ~/.envguardrc: Send acts for the user who created the token.
+ * A private key (.pfx/.p12, BEGIN … PRIVATE KEY) is limited to 1 view and 24 h, like in the web.
+ */
+import { readFileSync, statSync } from 'node:fs';
+import { basename, resolve } from 'node:path';
+import { parse } from '../args.js';
+import { context } from '../context.js';
+import { ExitCode } from '../exit-codes.js';
+import { CliError, type Io } from '../io.js';
+import { registryOf } from '../registry.js';
+import { encryptSend, isPrivateKey } from '../send-crypto.js';
+
+export const help = 'Share a file or secret via a one-time link';
+const MAX_BYTES = 10 * 1024 * 1024;
+const USAGE = 'Usage: envguard send <file> [--expires 1h…7d] [--views 1…10]';
+
+function hoursOf(raw: string): number {
+  const m = /^(\d{1,3})([hd])$/.exec(raw);
+  const h = m ? Number(m[1]) * (m[2] === 'd' ? 24 : 1) : NaN;
+  if (!(h >= 1 && h <= 168)) throw new CliError(ExitCode.Usage, `--expires must be 1h to 7d, e.g. 24h or 3d (got ${raw})`);
+  return h;
+}
+
+export async function run(args: string[], io: Io): Promise<number> {
+  const { values, positionals } = parse(args, { expires: { type: 'string' }, views: { type: 'string' }, registry: { type: 'string' } }, { positionals: true });
+  if (positionals.length !== 1) throw new CliError(ExitCode.Usage, USAGE);
+  let hours = hoursOf(values.expires ?? '24h');
+  let views = Number(values.views ?? 1);
+  if (!Number.isInteger(views) || views < 1 || views > 10) throw new CliError(ExitCode.Usage, '--views must be a whole number from 1 to 10');
+
+  const file = resolve(io.cwd, positionals[0] as string);
+  let size: number;
+  try {
+    size = statSync(file).size;
+  } catch {
+    throw new CliError(ExitCode.Usage, `File not found: ${file}`);
+  }
+  if (size > MAX_BYTES) throw new CliError(ExitCode.Usage, `${basename(file)} is larger than 10 MB`);
+  const data = new Uint8Array(readFileSync(file));
+  if (!data.length) throw new CliError(ExitCode.Usage, `${basename(file)} is empty`);
+
+  const pk = isPrivateKey(file, data);
+  if (pk && (views > 1 || hours > 24)) {
+    io.stderr('Private key detected: limited to 1 view and 24 h. Safer: let the recipient generate the key and a CSR.\n');
+    views = 1;
+    hours = Math.min(hours, 24);
+  }
+
+  const reg = registryOf(context(io, values.registry ? { registry: values.registry } : {}));
+  if (!reg) throw new CliError(ExitCode.Usage, 'No EnvGuard server configured: set registry in ~/.envguardrc or ENVGUARD_REGISTRY');
+  const { blob, key } = await encryptSend({ name: basename(file), type: '', data });
+  const q = new URLSearchParams({ hours: String(hours), views: String(views), ...(pk ? { privateKey: '1' } : {}) });
+  let res: Response;
+  try {
+    res = await reg.fetch(`${reg.url}/api/v1/send?${q}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${reg.token}`, 'Content-Type': 'application/octet-stream' },
+      body: blob as Uint8Array<ArrayBuffer>,
+      signal: AbortSignal.timeout(60_000),
+    });
+  } catch (e) {
+    throw new CliError(ExitCode.TargetUnreachable, `Server ${reg.url} is not reachable (${(e as Error).name === 'TimeoutError' ? 'timeout' : ((e as { cause?: { code?: string } }).cause?.code ?? (e as Error).message)})`);
+  }
+  const body = (await res.json().catch(() => ({}))) as { id?: string; error?: string };
+  const msg = body.error ?? `HTTP ${res.status}`;
+  if (res.status === 401 || res.status === 403) throw new CliError(ExitCode.AuthFailed, `Server refused the token: ${msg}`);
+  if (!res.ok || !body.id) throw new CliError(res.status >= 500 ? ExitCode.TargetUnreachable : ExitCode.Usage, `Server: ${msg}`);
+  io.stdout(`${reg.url}/s/${body.id}#k=${key}\n`);
+  return ExitCode.Ok;
+}

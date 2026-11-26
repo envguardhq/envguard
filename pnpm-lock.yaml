@@ -209,6 +209,9 @@ importers:
       '@envguard/core':
         specifier: workspace:*
         version: link:../core
+      libsodium-wrappers:
+        specifier: 0.8.4
+        version: 0.8.4
       picocolors:
         specifier: ^1.1.1
         version: 1.1.1
@@ -285,6 +288,9 @@ importers:
       '@simplewebauthn/browser':
         specifier: ^14.0.0
         version: 14.0.0
+      libsodium-wrappers:
+        specifier: 0.8.4
+        version: 0.8.4
       react:
         specifier: ^19.3.1
         version: 19.3.1

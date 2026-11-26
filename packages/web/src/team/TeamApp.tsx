@@ -9,6 +9,7 @@ import { Account } from './Account.js';
 import { Audit } from './Audit.js';
 import { Login } from './Login.js';
 import { Overview } from './Overview.js';
+import { Send, SendRecipient } from './Send.js';
 import { Setup } from './Setup.js';
 import { System } from './System.js';
 import { TeamDiff } from './TeamDiff.js';
@@ -45,11 +46,17 @@ const ROUTES: { id: string; href: string; label: Key; permission?: string }[] = 
   { id: 'audit', href: '/audit', label: 'navAudit', permission: 'audit:read' },
   { id: 'tokens', href: '/tokens', label: 'navTokens', permission: 'tokens:manage' },
   { id: 'users', href: '/users', label: 'navUsers', permission: 'users:manage' },
+  { id: 'send', href: '/send', label: 'sendNav', permission: 'send' },
   { id: 'system', href: '/system', label: 'navSystem', permission: 'system:manage' },
 ];
 const routeOf = (path: string) => (path.startsWith('/account') ? 'account' : (ROUTES.find((r) => r.href !== '/' && path.startsWith(r.href))?.id ?? 'overview'));
 
+/** /s/<id>#k=… is the public Send recipient page: rendered before (and without) the login. */
 export function TeamApp() {
+  return location.pathname.startsWith('/s/') ? <SendRecipient /> : <SignedIn />;
+}
+
+function SignedIn() {
   const [lang, setLangState] = useState<Lang>(initialLang);
   const t = useCallback<T>((key, params) => translate(lang, key, params), [lang]);
   const [me, setMe] = useState<Me | null | 'anonymous'>(null);
@@ -130,6 +137,7 @@ export function TeamApp() {
   else if (route === 'users') content = <Users s={screen} />;
   else if (route === 'system') content = <System s={screen} />;
   else if (route === 'account') content = <Account s={screen} />;
+  else if (route === 'send') content = <Send s={screen} />;
   else content = <Overview s={screen} />;
 
   const footer = (

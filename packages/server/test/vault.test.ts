@@ -92,7 +92,7 @@ describe('vault gate: the root key backup comes first', () => {
     await t.b.req('PUT', '/api/v1/projects/shop/vault/value', { env: 'prod', path: 'payments/gateway', value: SECRET });
     unlinkSync(t.keyFile);
     // "restart": a new app on the same database
-    const app2 = createApp({ db: t.db, sql: t.pg, now: () => t.clock.now, keyProvider: new FileKeyProvider(t.keyFile) });
+    const app2 = createApp({ db: t.db, sql: t.pg, now: () => t.clock.now, keyProvider: new FileKeyProvider(t.keyFile), sendBlobs: t.sendBlobs });
     const b2 = browser({ ...t, app: app2 });
     later(t);
     await b2.login(t.a.email, t.a.password, code(t.a.secret, t.clock.now));

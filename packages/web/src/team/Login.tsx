@@ -5,7 +5,7 @@ import { ApiFailure, api } from './api.js';
 import type { T } from './TeamApp.js';
 import { ErrorText, Field, btn, input } from './ui.js';
 
-function LangSwitch({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
+export function LangSwitch({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
   return (
     <div className="flex gap-0.5 bg-[#F2F4F7] rounded-lg p-[3px]">
       {(['sk', 'en'] as const).map((l) => (

@@ -7,12 +7,13 @@
  *   seed-demo [--manifest f.json]…            empty database only: admin, project, manifests, tokens (printed once)
  *   recover < recovery-key.txt              writes a verified vault root key (never overwrites another)
  *   serve [--port 8080] [--host 127.0.0.1] [--web dir]   migrate, prepare audit partitions, serve the API and the web
- * Configuration: DATABASE_URL. Exit codes: 0 OK, 1 error, 2 usage.
+ * Configuration: DATABASE_URL; ENVGUARD_DATA_DIR for files (Send ciphertexts in <dir>/send, default ./data). Exit codes: 0 OK, 1 error, 2 usage.
  */
 import { readFileSync } from 'node:fs';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
 import { createProject, defaultOrganization, findProject } from './admin.js';
 import { createApp } from './app.js';
+import { FileBlobStore } from './blobstore.js';
 import { dropAuditPartitionsBefore, ensureAuditPartitions } from './db/audit-partitions.js';
 import type { Db } from './db/client.js';
 import { MigrationError, migrate, type SqlClient } from './db/migrate.js';
@@ -22,6 +23,7 @@ import { auditEvents, manifests, projects, SCOPES, users, type Scope } from './d
 import { checkManifest } from './routes/registry.js';
 import { keyProviderFrom } from './vault/keys.js';
 import { Vault, VaultError } from './vault/vault.js';
+import { cleanupSends } from './routes/send.js';
 import { createToken, type TokenType } from './tokens.js';
 
 export interface Connection {
@@ -270,18 +272,20 @@ export async function main(argv: string[], io: ServerIo): Promise<number> {
         } finally {
           client.release();
         }
+        const sendBlobs = new FileBlobStore(io.env.ENVGUARD_DATA_DIR, 'send');
         const maintain = async () => {
           const now = io.now();
           await ensureAuditPartitions(conn.sql, now);
           const dropped = await dropAuditPartitionsBefore(conn.sql, new Date(now.getTime() - AUDIT_DAYS * 86_400_000));
           if (dropped.length) io.stderr(`Audit retention (${AUDIT_DAYS} days): dropped ${dropped.join(', ')}\n`);
+          await cleanupSends(conn.db, sendBlobs, now);
         };
         await maintain();
-        const timer = setInterval(() => maintain().catch((e: Error) => io.stderr(`envguard-server: audit maintenance failed: ${e.message}\n`)), 86_400_000);
+        const timer = setInterval(() => maintain().catch((e: Error) => io.stderr(`envguard-server: maintenance failed: ${e.message}\n`)), 86_400_000);
         timer.unref();
         const webDir = values.web ?? io.env.ENVGUARD_WEB_DIR ?? io.defaultWebDir;
         const keyProvider = keyProviderFrom(io.env, io.cwd);
-        const app = createApp({ db: conn.db, sql: conn.sql, now: io.now, log: (l) => io.stderr(`${l}\n`), keyProvider, ...(webDir ? { webDir } : {}), ...(io.env.ENVGUARD_PUBLIC_URL ? { publicUrl: io.env.ENVGUARD_PUBLIC_URL } : {}) });
+        const app = createApp({ db: conn.db, sql: conn.sql, now: io.now, log: (l) => io.stderr(`${l}\n`), keyProvider, sendBlobs, ...(webDir ? { webDir } : {}), ...(io.env.ENVGUARD_PUBLIC_URL ? { publicUrl: io.env.ENVGUARD_PUBLIC_URL } : {}) });
         io.stderr(`Vault root key: ${keyProvider.describe()}\n`);
         await io.listen(app, port, host, (u) => io.stdout(`envguard-server listening on ${u}\n`));
         clearInterval(timer);

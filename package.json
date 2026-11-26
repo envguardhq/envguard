@@ -17,7 +17,8 @@
     "local:seed": "node scripts/local.mjs seed",
     "local:serve": "node scripts/local.mjs serve",
     "local:reset": "node scripts/local.mjs reset",
-    "team:e2e": "node scripts/team-e2e.mjs"
+    "team:e2e": "node scripts/team-e2e.mjs",
+    "send:e2e": "node scripts/send-e2e.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.0.0",

@@ -92,7 +92,7 @@ try {
   await page.getByLabel('E-mail').fill(creds.email);
   await page.getByLabel('Heslo', { exact: true }).fill(creds.password);
   await shot('login');
-  await page.getByRole('button', { name: 'Prihlásiť sa' }).click();
+  await page.getByRole('button', { name: 'Prihlásiť sa', exact: true }).click();
   await page.getByText('Krok 1 z 2').waitFor();
   const cookie = (await context.cookies()).find((c) => c.name === '__Host-eg_session');
   if (!cookie || !cookie.secure || !cookie.httpOnly || cookie.sameSite !== 'Lax') throw new Error(`session cookie not accepted as expected: ${JSON.stringify(cookie)}`);
