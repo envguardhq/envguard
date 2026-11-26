@@ -1,0 +1,51 @@
+@import 'tailwindcss';
+@import '@fontsource/inter/400.css';
+@import '@fontsource/inter/500.css';
+@import '@fontsource/inter/600.css';
+@import '@fontsource/inter/700.css';
+@import '@fontsource/jetbrains-mono/400.css';
+@import '@fontsource/jetbrains-mono/500.css';
+@import '@fontsource/jetbrains-mono/600.css';
+@import '@fontsource/space-grotesk/500.css';
+@import '@fontsource/space-grotesk/600.css';
+@import '@fontsource/space-grotesk/700.css';
+
+/* Design tokens from docs/DESIGN.md and docs/design/static/*.html */
+@theme {
+  --font-sans: Inter, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --font-display: 'Space Grotesk', sans-serif;
+  --color-navy: #0b1220;
+  --color-navy-2: #141c2e;
+  --color-navy-line: #243049;
+  --color-navy-active: #1e2a44;
+  --color-navy-hover: #1b2436;
+  --color-side: #c9d1dd;
+  --color-side-dim: #8e9ab0;
+  --color-page: #f6f7f9;
+  --color-line: #e4e7ec;
+  --color-line-2: #eef0f3;
+  --color-ink: #0b1220;
+  --color-ink-2: #5b6474;
+  --color-accent: #4f46e5;
+  --color-accent-2: #6366f1;
+  --color-added: #067647;
+  --color-added-bg: #ecfdf3;
+  --color-changed: #b54708;
+  --color-changed-bg: #fffaeb;
+  --color-renamed: #3538cd;
+  --color-renamed-bg: #eef4ff;
+  --color-removed: #b42318;
+  --color-removed-bg: #fef3f2;
+  --color-secret: #5925dc;
+  --color-secret-bg: #f4f3ff;
+  --color-neutral: #344054;
+  --color-neutral-bg: #f2f4f7;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  color: var(--color-ink);
+  background: var(--color-page);
+}

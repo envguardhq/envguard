@@ -1,0 +1,51 @@
+import { useCallback, useEffect, useState } from 'react';
+import { api, takeToken } from './api.js';
+import { initialLang, saveLang, translate, type Key, type Lang } from './i18n.js';
+import { Layout, type Page } from './Layout.js';
+import type { Info } from './types.js';
+import { Message } from './ui.js';
+
+const pageOf = (path: string): Page => (path.startsWith('/inspector') ? 'inspector' : 'diff');
+
+export function App() {
+  const [lang, setLangState] = useState<Lang>(initialLang);
+  const [page, setPage] = useState<Page>(() => pageOf(location.pathname));
+  const [token] = useState(takeToken);
+  const [info, setInfo] = useState<Info | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const t = useCallback((key: Key, params?: Record<string, string | number>) => translate(lang, key, params), [lang]);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
+  useEffect(() => {
+    const onPop = () => setPage(pageOf(location.pathname));
+    addEventListener('popstate', onPop);
+    return () => removeEventListener('popstate', onPop);
+  }, []);
+  useEffect(() => {
+    if (token) api.get<Info>('/api/info').then(setInfo, (e: Error) => setError(e.message));
+  }, [token]);
+
+  const setLang = (l: Lang) => {
+    saveLang(l);
+    setLangState(l);
+  };
+  const go = (p: Page) => {
+    history.pushState(null, '', p === 'diff' ? '/' : '/inspector');
+    setPage(p);
+  };
+
+  let content;
+  if (!token) content = <Message title={t('errorTitle')} text={t('tokenMissing')} />;
+  else if (error) content = <Message title={t('errorTitle')} text={error} />;
+  else if (!info) content = <p className="text-ink-2">{t('loading')}</p>;
+  else if (!info.latest) content = <Message title={t('errorTitle')} text={t('noManifest')} />;
+  else content = <p className="text-ink-2">{page}</p>;
+
+  return (
+    <Layout t={t} lang={lang} setLang={setLang} page={page} go={go} project={info?.project ?? null}>
+      {content}
+    </Layout>
+  );
+}
