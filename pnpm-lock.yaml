@@ -203,6 +203,9 @@ importers:
       '@envguard/core':
         specifier: workspace:*
         version: link:../core
+      picocolors:
+        specifier: ^1.1.1
+        version: 1.1.1
 
   packages/core:
     dependencies:

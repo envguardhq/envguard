@@ -4,6 +4,7 @@ import * as config from './commands/config.js';
 import * as init from './commands/init.js';
 import * as exportCmd from './commands/export.js';
 import * as codegen from './commands/codegen.js';
+import * as check from './commands/check.js';
 
 interface Command {
   help: string;
@@ -14,7 +15,7 @@ const COMMANDS: Record<string, Command> = {
   init,
   export: exportCmd,
   codegen,
-  check: { help: 'Check a target .env against a manifest (exit codes for scripts)' },
+  check,
   sync: { help: 'Bring a target .env up to date (interactive or --answers)' },
   diff: { help: 'Compare versions or environments (secrets masked)' },
   config,

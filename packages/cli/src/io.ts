@@ -1,3 +1,4 @@
+import type { SshRunner } from './drivers/ssh.js';
 import type { ExitCode } from './exit-codes.js';
 
 /** Everything a command may touch outside its arguments. index.ts wires the real process; tests pass fakes. */
@@ -10,15 +11,16 @@ export interface Io {
   stderr: (text: string) => void;
   isTTY: boolean;
   now: () => Date;
+  /** tests replace the system ssh */
+  sshRunner?: SshRunner;
 }
 
 /** An expected failure with a defined exit code. The message is English and never contains a value. */
 export class CliError extends Error {
-  constructor(
-    public readonly code: ExitCode,
-    message: string,
-  ) {
+  readonly code: ExitCode;
+  constructor(code: ExitCode, message: string) {
     super(message);
     this.name = 'CliError';
+    this.code = code;
   }
 }

@@ -6,13 +6,16 @@
   "bin": {
     "envguard": "./dist/index.js"
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "dev": "node --experimental-strip-types src/index.ts"
   },
   "dependencies": {
-    "@envguard/core": "workspace:*"
+    "@envguard/core": "workspace:*",
+    "picocolors": "^1.1.1"
   }
 }
