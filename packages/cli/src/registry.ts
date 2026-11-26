@@ -1,0 +1,89 @@
+/**
+ * Talking to envguard-server (the registry). URL from `registry` and token from `token` in the .envguardrc cascade
+ * (~/.envguardrc, ENVGUARD_REGISTRY / ENVGUARD_TOKEN, --registry). The token never appears in output or errors.
+ * Exit codes: unreachable → 6, 401/403 → 8, manifest/version not found → 7.
+ */
+import { hostname } from 'node:os';
+import { createFingerprinter, entriesOf, getValue, parseManifest, type EnvDocument, type Manifest } from '@envguard/core';
+import type { Context } from './context.js';
+import { ExitCode } from './exit-codes.js';
+import { CliError } from './io.js';
+
+export interface Registry {
+  url: string;
+  token: string;
+  fetch: typeof fetch;
+}
+
+/** The configured registry, or undefined when there is no URL. A URL without a token is a usage error. */
+export function registryOf(ctx: Context): Registry | undefined {
+  const url = ctx.config.values.get('registry')?.value;
+  if (!url) return undefined;
+  if (!/^https?:\/\//.test(url)) throw new CliError(ExitCode.Usage, `registry must be an http(s) URL (got ${url})`);
+  const token = ctx.config.values.get('token')?.value;
+  if (!token) throw new CliError(ExitCode.AuthFailed, 'No token for the registry: run envguard login, or set ENVGUARD_TOKEN');
+  return { url: url.replace(/\/+$/, ''), token, fetch: ctx.io.fetch ?? globalThis.fetch };
+}
+
+export async function call<T>(reg: Registry, method: string, path: string, body?: unknown): Promise<T> {
+  let res: Response;
+  try {
+    res = await reg.fetch(`${reg.url}${path}`, {
+      method,
+      headers: { Authorization: `Bearer ${reg.token}`, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+      ...(body !== undefined ? { body: typeof body === 'string' ? body : JSON.stringify(body) } : {}),
+      signal: AbortSignal.timeout(30_000),
+    });
+  } catch (e) {
+    throw new CliError(ExitCode.TargetUnreachable, `Registry ${reg.url} is not reachable (${(e as Error).name === 'TimeoutError' ? 'timeout' : ((e as { cause?: { code?: string } }).cause?.code ?? (e as Error).message)})`);
+  }
+  const text = await res.text();
+  let data: unknown;
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    data = {};
+  }
+  const error = (data as { error?: unknown }).error;
+  const msg = typeof error === 'string' ? error : `HTTP ${res.status}`;
+  if (res.status === 401 || res.status === 403) throw new CliError(ExitCode.AuthFailed, `Registry refused the token: ${msg}`);
+  if (res.status === 404) throw new CliError(ExitCode.ManifestNotFound, `Registry: ${msg}`);
+  if (!res.ok) throw new CliError(res.status >= 500 ? ExitCode.TargetUnreachable : ExitCode.Usage, `Registry: ${msg}`);
+  return (path.includes('/manifests/') && method === 'GET' ? text : data) as T;
+}
+
+const p = (project: string) => `/api/v1/projects/${encodeURIComponent(project)}`;
+
+/** A manifest from the registry; without a version the newest one. */
+export async function fetchManifest(reg: Registry, project: string, version?: string): Promise<Manifest> {
+  let v = version;
+  if (!v) {
+    const list = await call<{ versions: { version: string }[] }>(reg, 'GET', `${p(project)}/manifests`);
+    v = list.versions.at(-1)?.version;
+    if (!v) throw new CliError(ExitCode.ManifestNotFound, `Registry has no manifest for ${project} yet (envguard export --publish)`);
+  }
+  const text = await call<string>(reg, 'GET', `${p(project)}/manifests/${encodeURIComponent(v)}`);
+  return parseManifest(text);
+}
+
+export async function publishManifest(reg: Registry, project: string, text: string): Promise<{ created: boolean; version: string }> {
+  return call(reg, 'POST', `${p(project)}/manifests`, text);
+}
+
+/** Sends key + state + HMAC fingerprint (project key, computed here) – never a value. */
+export async function reportSnapshot(reg: Registry, project: string, env: string, doc: EnvDocument, manifest: Manifest): Promise<number> {
+  const { key } = await call<{ key: string }>(reg, 'GET', `${p(project)}/fingerprint-key`);
+  const fp = await createFingerprinter(Uint8Array.from(Buffer.from(key, 'hex')));
+  const values = new Map([...entriesOf(doc).keys()].map((k) => [k, getValue(doc, k)]));
+  const keys = [...new Set([...Object.keys(manifest.vars), ...values.keys()])].filter((k) => /^[A-Za-z_][A-Za-z0-9_.]{0,199}$/.test(k)).sort();
+  const items = await Promise.all(
+    keys.map(async (k) => {
+      const v = values.get(k);
+      if (v === undefined) return { key: k, state: 'missing' };
+      if (v === '') return { key: k, state: 'empty' };
+      return { key: k, state: 'set', fingerprint: await fp(v) };
+    }),
+  );
+  await call(reg, 'POST', `${p(project)}/envs/${encodeURIComponent(env)}/snapshots`, { version: manifest.version, host: hostname(), items });
+  return items.length;
+}

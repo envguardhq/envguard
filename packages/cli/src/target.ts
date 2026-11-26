@@ -8,6 +8,7 @@ import { FileDriver } from './drivers/file.js';
 import { SshDriver } from './drivers/ssh.js';
 import type { EnvStoreDriver } from './drivers/types.js';
 import { ExitCode } from './exit-codes.js';
+import { fetchManifest, registryOf } from './registry.js';
 import { CliError } from './io.js';
 
 export interface Target {
@@ -56,18 +57,30 @@ export function openTarget(ctx: Context, name: string): Target {
   throw new CliError(ExitCode.Usage, `profile.${name}.driver must be file or ssh (got ${driver})`);
 }
 
-/** The local manifest file (registry support comes with the server in F3). Exit 7 when missing or not the requested version. */
-export function loadManifest(ctx: Context, flag: string | undefined, to?: string): Manifest {
+/**
+ * The manifest for a command. --manifest → that file. Otherwise the local manifest file when it is the requested
+ * version (or no version was asked for); else, with a registry configured, the version from the registry
+ * (newest when no --to). Exit 7 when it is nowhere.
+ */
+export async function loadManifest(ctx: Context, flag: string | undefined, to?: string): Promise<Manifest> {
   const file = configPath(ctx, flag, 'manifest', 'env.manifest.json');
-  if (!existsSync(file)) throw new CliError(ExitCode.ManifestNotFound, `Manifest not found: ${file} (run envguard export)`);
-  let m: Manifest;
-  try {
-    m = parseManifest(readFileSync(file, 'utf8'));
-  } catch (e) {
-    throw new CliError(ExitCode.ManifestNotFound, `${file}: ${(e as Error).message}`);
+  let local: Manifest | undefined;
+  if (existsSync(file)) {
+    try {
+      local = parseManifest(readFileSync(file, 'utf8'));
+    } catch (e) {
+      throw new CliError(ExitCode.ManifestNotFound, `${file}: ${(e as Error).message}`);
+    }
   }
-  if (to !== undefined && compareVersions(m.version, to) !== 0) {
-    throw new CliError(ExitCode.ManifestNotFound, `Version ${to} not found: ${file} is version ${m.version}`);
+  if (local && (to === undefined || compareVersions(local.version, to) === 0)) return local;
+  const reg = flag ? undefined : registryOf(ctx);
+  if (reg) {
+    const project = ctx.config.values.get('project')?.value ?? local?.project;
+    if (!project) throw new CliError(ExitCode.Usage, 'Set project = <name> in .envguardrc to fetch manifests from the registry');
+    const m = await fetchManifest(reg, project, to);
+    ctx.io.stderr(`Using manifest ${m.version} from ${reg.url}\n`);
+    return m;
   }
-  return m;
+  if (!local) throw new CliError(ExitCode.ManifestNotFound, `Manifest not found: ${file} (run envguard export, or configure a registry)`);
+  throw new CliError(ExitCode.ManifestNotFound, `Version ${to} not found: ${file} is version ${local.version} (configure a registry to fetch other versions)`);
 }

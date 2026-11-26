@@ -14,6 +14,8 @@ export interface Io {
   now: () => Date;
   /** tests replace the system ssh */
   sshRunner?: SshRunner;
+  /** HTTP to the registry; tests pass the server app's fetch */
+  fetch?: typeof fetch;
   /** interactive questions (only used on a TTY) */
   prompter?: Prompter;
 }

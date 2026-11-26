@@ -103,7 +103,7 @@ export async function run(args: string[], io: Io): Promise<number> {
   const ctx = context(io, { profile: opts.profile, registry: opts.registry });
   const name = profileName(ctx);
   const target = openTarget(ctx, name);
-  const manifest = loadManifest(ctx, opts.manifest, opts.to);
+  const manifest = await loadManifest(ctx, opts.manifest, opts.to);
   const { text } = await target.driver.read();
   const doc = parseEnv(text);
   const result = checkEnv(manifest, doc, {

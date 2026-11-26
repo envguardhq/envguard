@@ -8,21 +8,26 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import pc from 'picocolors';
-import { compareEnvs, createFingerprinter, diffManifests, parse as parseEnv, parseManifest, type CompareItem, type Manifest, type SideValue } from '@envguard/core';
+import { compareEnvs, createFingerprinter, diffManifests, isVersion, parse as parseEnv, parseManifest, type CompareItem, type Manifest, type SideValue } from '@envguard/core';
 import { parse } from '../args.js';
 import { context, type Context } from '../context.js';
 import { ExitCode } from '../exit-codes.js';
 import { CliError, type Io } from '../io.js';
+import { fetchManifest, registryOf } from '../registry.js';
 import { loadManifest, openTarget } from '../target.js';
 
 export const help = 'Compare versions or environments (secrets masked)';
 
 const v = (version: string) => (version.startsWith('v') ? version : `v${version}`);
 
-function manifestFile(ctx: Context, value: string): Manifest {
+/** A manifest file, or – when no such file exists and the value is a version – that version from the registry. */
+async function manifestFile(ctx: Context, value: string): Promise<Manifest> {
   const file = resolve(ctx.io.cwd, value);
   if (!existsSync(file)) {
-    throw new CliError(ExitCode.ManifestNotFound, `Manifest not found: ${value} (pass a manifest file – fetching versions from the registry comes with the server)`);
+    const reg = isVersion(value) ? registryOf(ctx) : undefined;
+    const project = ctx.config.values.get('project')?.value;
+    if (reg && project) return fetchManifest(reg, project, value);
+    throw new CliError(ExitCode.ManifestNotFound, `Manifest not found: ${value} (pass a manifest file, or a version with a registry configured)`);
   }
   try {
     return parseManifest(readFileSync(file, 'utf8'));
@@ -94,8 +99,8 @@ export async function run(args: string[], io: Io): Promise<number> {
   const ctx = context(io);
   if (opts.from !== undefined) {
     if (positionals.length) throw new CliError(ExitCode.Usage, 'Use either --from/--to (versions) or profile names, not both');
-    const to = opts.to !== undefined ? manifestFile(ctx, opts.to) : loadManifest(ctx, opts.manifest);
-    return releaseDiff(io, manifestFile(ctx, opts.from), to, Boolean(opts.json));
+    const to = opts.to !== undefined ? await manifestFile(ctx, opts.to) : await loadManifest(ctx, opts.manifest);
+    return releaseDiff(io, await manifestFile(ctx, opts.from), to, Boolean(opts.json));
   }
   if (positionals.length === 0 || positionals.length > 2) {
     throw new CliError(ExitCode.Usage, 'Usage: envguard diff --from old.json [--to new.json] | envguard diff <profile> | envguard diff <profileA> <profileB>');
@@ -103,7 +108,7 @@ export async function run(args: string[], io: Io): Promise<number> {
   const [left, right] = positionals.length === 1 ? ['local', positionals[0] as string] : (positionals as [string, string]);
   let manifest: Manifest | undefined;
   try {
-    manifest = loadManifest(ctx, opts.manifest);
+    manifest = await loadManifest(ctx, opts.manifest);
   } catch (e) {
     if (opts.manifest) throw e;
     manifest = undefined; // no project manifest yet: every value is treated as sensitive

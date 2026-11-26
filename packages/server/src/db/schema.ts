@@ -188,3 +188,30 @@ export const sessions = pgTable(
     check('sessions_token_hash_hex', sql`${t.tokenHash} ~ '^[0-9a-f]{64}$'`),
   ],
 );
+
+/**
+ * Last known state of an environment, reported by the CLI after sync/check (env:report).
+ * Per key only a state and an HMAC fingerprint (project fingerprint_key, computed by the CLI) – never a value.
+ */
+export const snapshots = pgTable(
+  'snapshots',
+  {
+    organizationId: uuid('organization_id').notNull(),
+    id: id(),
+    projectId: uuid('project_id').notNull(),
+    env: text('env').notNull(),
+    version: text('version'),
+    /** [{ key, state: set|empty|missing, fingerprint? }] */
+    items: jsonb('items').notNull(),
+    host: text('host'),
+    reportedByTokenId: uuid('reported_by_token_id'),
+    reportedByUserId: uuid('reported_by_user_id'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.organizationId, t.id] }),
+    foreignKey({ columns: [t.organizationId, t.projectId], foreignColumns: [projects.organizationId, projects.id] }),
+    index('snapshots_org_project_env_time').on(t.organizationId, t.projectId, t.env, t.createdAt),
+    check('snapshots_env', sql`${t.env} ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'`),
+  ],
+);

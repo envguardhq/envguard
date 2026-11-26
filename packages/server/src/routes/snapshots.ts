@@ -1,0 +1,125 @@
+/**
+ * Environment snapshots (docs/ANALYSIS.md → Centrálny server; Bezpečnosť → Odtlačky).
+ * The CLI fetches the project's fingerprint_key (env:report, audited), computes HMAC fingerprints locally and sends
+ * only key + state + fingerprint. A request carrying a value is refused. A token bound to an env only reports/reads it.
+ */
+import { and, desc, eq } from 'drizzle-orm';
+import type { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import { isVersion } from '@envguard/core';
+import { projects, snapshots } from '../db/schema.js';
+import { fail, type AppCtx, type Ctx, type Env } from '../http.js';
+
+const ENV = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const KEY = /^[A-Za-z_][A-Za-z0-9_.]{0,199}$/;
+const STATES = ['set', 'empty', 'missing'] as const;
+export interface SnapshotItem {
+  key: string;
+  state: (typeof STATES)[number];
+  fingerprint?: string;
+}
+
+function parseItems(raw: unknown): SnapshotItem[] {
+  if (!Array.isArray(raw) || raw.length > 2000) throw fail(400, 'items must be an array (max 2000)');
+  const seen = new Set<string>();
+  return raw.map((x, i) => {
+    if (!x || typeof x !== 'object' || Array.isArray(x)) throw fail(400, `items[${i}] must be an object`);
+    const o = x as Record<string, unknown>;
+    const extra = Object.keys(o).filter((k) => !['key', 'state', 'fingerprint'].includes(k));
+    // never accept anything that could be a value
+    if (extra.length) throw fail(400, `items[${i}]: only key, state and fingerprint are accepted (got ${extra.join(', ')})`);
+    if (typeof o.key !== 'string' || !KEY.test(o.key)) throw fail(400, `items[${i}].key is not a variable name`);
+    if (seen.has(o.key)) throw fail(400, `items[${i}]: duplicate key ${o.key}`);
+    seen.add(o.key);
+    if (!STATES.includes(o.state as SnapshotItem['state'])) throw fail(400, `items[${i}].state must be ${STATES.join(', ')}`);
+    if (o.fingerprint !== undefined && (o.state !== 'set' || typeof o.fingerprint !== 'string' || !/^[0-9a-f]{8}$/.test(o.fingerprint))) {
+      throw fail(400, `items[${i}].fingerprint must be 8 hex characters, only for state set`);
+    }
+    return { key: o.key, state: o.state as SnapshotItem['state'], ...(o.fingerprint ? { fingerprint: o.fingerprint as string } : {}) };
+  });
+}
+
+export function snapshotRoutes(app: Hono<Env>, ctx: AppCtx) {
+  const { db } = ctx;
+
+  const envOf = (c: Ctx, binding: string | null) => {
+    const env = c.req.param('env') ?? '';
+    if (!ENV.test(env)) throw fail(400, 'Environment name: letters, digits, . _ -');
+    if (binding && binding !== env) throw fail(403, `Token is valid only for environment ${binding}`);
+    return env;
+  };
+
+  app.get('/api/v1/projects/:p/fingerprint-key', async (c) => {
+    const p = await ctx.project(c, 'env:report');
+    const [row] = await db.select({ key: projects.fingerprintKey }).from(projects).where(and(eq(projects.organizationId, p.organizationId), eq(projects.id, p.id)));
+    await ctx.audit({ organizationId: p.organizationId, ...ctx.actor(c), action: 'fingerprint_key.read', projectId: p.id, env: p.principal.env });
+    return c.json({ key: row?.key });
+  });
+
+  app.post('/api/v1/projects/:p/envs/:env/snapshots', bodyLimit({ maxSize: 512 * 1024, onError: () => { throw fail(413, 'Snapshot larger than 512 KB'); } }), async (c) => {
+    const p = await ctx.project(c, 'env:report');
+    const env = envOf(c, p.principal.env);
+    const b = (await c.req.json().catch(() => undefined)) as Record<string, unknown> | undefined;
+    if (!b || typeof b !== 'object' || Array.isArray(b)) throw fail(400, 'Body must be a JSON object');
+    const version = b.version === undefined || b.version === null ? null : String(b.version);
+    if (version !== null && !isVersion(version)) throw fail(400, 'version must be a version such as 1.30.0');
+    const host = b.host === undefined ? null : String(b.host).slice(0, 200);
+    const items = parseItems(b.items);
+    const at = ctx.now();
+    await ctx.prepareAudit(at);
+    const id = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .insert(snapshots)
+        .values({
+          organizationId: p.organizationId,
+          projectId: p.id,
+          env,
+          version,
+          items,
+          host,
+          reportedByTokenId: p.principal.kind === 'token' ? p.principal.id : null,
+          reportedByUserId: p.principal.kind === 'user' ? p.principal.id : null,
+          createdAt: at,
+        })
+        .returning({ id: snapshots.id });
+      await ctx.audit({ organizationId: p.organizationId, occurredAt: at, ...ctx.actor(c), action: 'snapshot', projectId: p.id, env, toVersion: version, host }, tx);
+      return row?.id;
+    });
+    return c.json({ id, env, version, items: items.length }, 201);
+  });
+
+  const latest = async (organizationId: string, projectId: string, env: string) => {
+    const [row] = await db
+      .select({ id: snapshots.id, env: snapshots.env, version: snapshots.version, items: snapshots.items, host: snapshots.host, createdAt: snapshots.createdAt })
+      .from(snapshots)
+      .where(and(eq(snapshots.organizationId, organizationId), eq(snapshots.projectId, projectId), eq(snapshots.env, env)))
+      .orderBy(desc(snapshots.createdAt), desc(snapshots.id))
+      .limit(1);
+    return row;
+  };
+
+  app.get('/api/v1/projects/:p/envs/:env/snapshots/latest', async (c) => {
+    const p = await ctx.project(c, 'env:read');
+    const row = await latest(p.organizationId, p.id, envOf(c, p.principal.env));
+    if (!row) throw fail(404, 'No snapshot for this environment yet');
+    return c.json(row);
+  });
+
+  /** Environments with their latest snapshot summary (overview, inspector). */
+  app.get('/api/v1/projects/:p/envs', async (c) => {
+    const p = await ctx.project(c, 'env:read');
+    const rows = await db
+      .selectDistinctOn([snapshots.env], { env: snapshots.env, version: snapshots.version, items: snapshots.items, host: snapshots.host, createdAt: snapshots.createdAt })
+      .from(snapshots)
+      .where(and(eq(snapshots.organizationId, p.organizationId), eq(snapshots.projectId, p.id)))
+      .orderBy(snapshots.env, desc(snapshots.createdAt));
+    const visible = p.principal.env ? rows.filter((r) => r.env === p.principal.env) : rows;
+    return c.json({
+      project: p.slug,
+      envs: visible.map((r) => {
+        const items = r.items as SnapshotItem[];
+        return { env: r.env, version: r.version, host: r.host, reportedAt: r.createdAt, keys: items.length, missing: items.filter((i) => i.state === 'missing').map((i) => i.key) };
+      }),
+    });
+  });
+}

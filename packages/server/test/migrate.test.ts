@@ -54,22 +54,22 @@ describe('migrate', () => {
 
   it('refuses a new migration that sorts before an applied one', async () => {
     const dir = copyMigrations();
-    writeFileSync(join(dir, '0002_b.sql'), 'create table b (organization_id uuid not null);');
+    writeFileSync(join(dir, '9998_b.sql'), 'create table b (organization_id uuid not null);');
     const pg = await freshPg();
     await migrate(pg, { dir });
-    writeFileSync(join(dir, '0001_a.sql'), 'create table a (organization_id uuid not null);');
-    await expect(migrate(pg, { dir })).rejects.toThrow(/0001_a\.sql.*before 0002_b\.sql/);
+    writeFileSync(join(dir, '9997_a.sql'), 'create table a (organization_id uuid not null);');
+    await expect(migrate(pg, { dir })).rejects.toThrow(/9997_a\.sql.*before 9998_b\.sql/);
   });
 
   it('a failing migration is rolled back completely and not recorded', async () => {
     const dir = copyMigrations();
-    writeFileSync(join(dir, '0001_bad.sql'), 'create table half (organization_id uuid not null);\n--> statement-breakpoint\nselect * from no_such_table;');
+    writeFileSync(join(dir, '9999_bad.sql'), 'create table half (organization_id uuid not null);\n--> statement-breakpoint\nselect * from no_such_table;');
     const pg = await freshPg();
-    await expect(migrate(pg, { dir })).rejects.toThrow(/0001_bad\.sql/);
-    expect(await exists(pg, 'manifests')).toBe(true); // 0000 committed on its own
+    await expect(migrate(pg, { dir })).rejects.toThrow(/9999_bad\.sql/);
+    expect(await exists(pg, 'manifests')).toBe(true); // the real migrations committed on their own
     expect(await exists(pg, 'half')).toBe(false);
-    const rows = await pg.query<{ name: string }>('select name from envguard_migrations');
-    expect(rows.rows.map((r) => r.name)).toEqual(['0000_init.sql']);
+    const rows = await pg.query<{ name: string }>('select name from envguard_migrations order by name');
+    expect(rows.rows.map((r) => r.name)).toEqual(readMigrations().map((m) => m.name)); // 9999_bad not recorded
     const locks = await pg.query(`select 1 from pg_locks where locktype = 'advisory'`);
     expect(locks.rows).toEqual([]); // the lock is released after a failure
   });

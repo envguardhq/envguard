@@ -20,6 +20,7 @@ import { ApiError, fail, type AppCtx, type Env } from './http.js';
 import { authRoutes } from './routes/auth.js';
 import { manageRoutes } from './routes/manage.js';
 import { registryRoutes } from './routes/registry.js';
+import { snapshotRoutes } from './routes/snapshots.js';
 import { authenticate } from './tokens.js';
 
 export interface AppOptions {
@@ -135,6 +136,7 @@ export function createApp(opts: AppOptions) {
   authRoutes(app, ctx);
   registryRoutes(app, ctx);
   manageRoutes(app, ctx);
+  snapshotRoutes(app, ctx);
   app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404));
 
   // --- team web ----------------------------------------------------------------------------------------------------

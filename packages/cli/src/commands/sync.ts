@@ -68,7 +68,7 @@ export async function run(args: string[], io: Io): Promise<number> {
   const ctx = context(io, { profile: opts.profile, registry: opts.registry });
   const name = profileName(ctx);
   const target = openTarget(ctx, name);
-  const manifest = loadManifest(ctx, opts.manifest, opts.to);
+  const manifest = await loadManifest(ctx, opts.manifest, opts.to);
   const env = opts.env ?? target.env;
   const defaults = (opts.defaults as 'write' | 'skip' | undefined) ?? target.defaults;
   const prompter = io.isTTY && !opts['non-interactive'] ? io.prompter : undefined;

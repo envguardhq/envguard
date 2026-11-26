@@ -90,6 +90,18 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     return c.json({ events: await listAudit(c, u.organizationId, p?.id) });
   });
 
+  /** Who the caller is (used by `envguard login` to check a token). No secrets. */
+  app.get('/api/v1/whoami', async (c) => {
+    const pr = c.get('principal');
+    if (pr.kind === 'user') return c.json({ kind: 'user', email: pr.user?.email, role: pr.user?.role });
+    const [row] = await db
+      .select({ name: tokens.name, type: tokens.type, scopes: tokens.scopes, env: tokens.env, expiresAt: tokens.expiresAt, project: projects.slug })
+      .from(tokens)
+      .leftJoin(projects, and(eq(projects.organizationId, tokens.organizationId), eq(projects.id, tokens.projectId)))
+      .where(and(eq(tokens.organizationId, pr.organizationId), eq(tokens.id, pr.id)));
+    return c.json({ kind: 'token', ...row });
+  });
+
   // --- projects --------------------------------------------------------------------------------------------------
   app.get('/api/v1/projects', async (c) => {
     const u = ctx.user(c, 'manifest:read');
