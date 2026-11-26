@@ -1,0 +1,148 @@
+/**
+ * The ssh driver is tested without any server: the runner executes the very same script
+ * locally with `sh -s` (and `/bin/dash` when present). Nothing ever connects anywhere.
+ */
+import { spawnSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync, statSync, chmodSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { FileDriver } from '../src/drivers/file.js';
+import { SshDriver, type SshRunner } from '../src/drivers/ssh.js';
+import { ABSENT_ETAG } from '../src/drivers/types.js';
+import { CliError } from '../src/io.js';
+import { tmpTree } from './helpers.js';
+
+const SECRET = 'sentinel-ssh-9d1c';
+const shells = ['/bin/sh', '/bin/dash'].filter((s) => existsSync(s));
+
+/** Runs the script locally; records argv and stdin so tests can inspect them. */
+function localRunner(shell: string, calls: { args: string[]; stdin: string }[] = []): SshRunner {
+  return async (args, stdin) => {
+    calls.push({ args, stdin });
+    const r = spawnSync(shell, ['-s'], { input: stdin });
+    return { code: r.status ?? 255, stdout: r.stdout, stderr: r.stderr.toString() };
+  };
+}
+
+let tick = 0;
+const now = () => new Date(Date.UTC(2026, 10, 26, 1, 0, tick++));
+
+describe.each(shells)('ssh driver script under %s', (shell) => {
+  const make = (path: string, calls?: { args: string[]; stdin: string }[]) =>
+    new SshDriver({ host: 'deploy@app1.example.com', path, runner: localRunner(shell, calls), now });
+
+  it('reads a missing file as empty and an existing one byte for byte', async () => {
+    const dir = tmpTree({ 'x.env': '\uFEFFA=1\r\nB="m\nl"' });
+    expect(await make(join(dir, 'none.env')).read()).toEqual({ text: '', etag: ABSENT_ETAG, exists: false });
+    const r = await make(join(dir, 'x.env')).read();
+    expect(r.text).toBe('\uFEFFA=1\r\nB="m\nl"');
+    expect(r.etag).toBe((await new FileDriver(join(dir, 'x.env'), { now }).read()).etag);
+  });
+
+  it('writes atomically with backup, keeps mode and leaves no temp file', async () => {
+    const dir = tmpTree({ '.env': "A='it''s'\n" });
+    chmodSync(join(dir, '.env'), 0o640);
+    const d = make(join(dir, '.env'));
+    const text = `A='x'\\''y'\nS=${SECRET}\nT="tab\\t\nnl"\nNO_NL=$HOME \`id\` $(id)`;
+    const { backupPath, etag } = await d.write(text, { ifEtag: (await d.read()).etag, backup: true });
+    expect(readFileSync(join(dir, '.env'), 'utf8')).toBe(text);
+    expect(statSync(join(dir, '.env')).mode & 0o777).toBe(0o640);
+    expect(readFileSync(backupPath as string, 'utf8')).toBe("A='it''s'\n");
+    expect(statSync(backupPath as string).mode & 0o777).toBe(0o640);
+    expect(readdirSync(dir).sort()).toEqual(['.env', (backupPath as string).split('/').pop()].sort());
+    expect((await d.read()).etag).toBe(etag);
+  });
+
+  it('creates a new file with 0600', async () => {
+    const dir = tmpTree();
+    const d = make(join(dir, '.env'));
+    await d.write('A=1\n', { ifEtag: ABSENT_ETAG, backup: true });
+    expect(statSync(join(dir, '.env')).mode & 0o777).toBe(0o600);
+  });
+
+  it('refuses when the file changed, also between read and write', async () => {
+    const dir = tmpTree({ '.env': 'A=1\n' });
+    const d = make(join(dir, '.env'));
+    const { etag } = await d.read();
+    writeFileSync(join(dir, '.env'), 'A=other\n');
+    await expect(d.write('A=2\n', { ifEtag: etag, backup: true })).rejects.toThrow(/changed since it was read/);
+    // the remote check compares bytes under the lock as well
+    const script = d.writeScript('A=2\n', 'A=1\n', true);
+    const r = spawnSync(shell, ['-s'], { input: `set -u\nf='${join(dir, '.env')}'\nlock="$f.lock.d"\n${script}` });
+    expect(r.status).toBe(22);
+    expect(readFileSync(join(dir, '.env'), 'utf8')).toBe('A=other\n');
+  });
+
+  it('keeps 5 backups and never reuses a pruned name', async () => {
+    const dir = tmpTree({ '.env': 'A=0\n', '.env.bak.mine': 'keep' });
+    const d = new SshDriver({ host: 'h', path: join(dir, '.env'), runner: localRunner(shell), now: () => new Date('2026-11-26T01:00:00Z') });
+    for (let i = 1; i <= 7; i++) await d.write(`A=${i}\n`, { ifEtag: (await d.read()).etag, backup: true });
+    const backups = await d.listBackups();
+    expect(backups.map((b) => b.split('/').pop())).toEqual([
+      '.env.bak.20261126T010000Z-6', '.env.bak.20261126T010000Z-5', '.env.bak.20261126T010000Z-4', '.env.bak.20261126T010000Z-3', '.env.bak.20261126T010000Z-2',
+    ]);
+    expect(existsSync(join(dir, '.env.bak.mine'))).toBe(true);
+    await d.restore(backups[1] as string);
+    expect(readFileSync(join(dir, '.env'), 'utf8')).toBe('A=5\n');
+  });
+
+  it('refuses a symlinked .env loudly', async () => {
+    const dir = tmpTree({ 'shared.env': 'A=1\n' });
+    symlinkSync(join(dir, 'shared.env'), join(dir, '.env'));
+    const d = make(join(dir, '.env'));
+    await expect(d.write('A=2\n', { ifEtag: (await d.read()).etag, backup: true })).rejects.toThrow(/is a symlink/);
+    expect(readFileSync(join(dir, 'shared.env'), 'utf8')).toBe('A=1\n');
+  });
+
+  it('shares the lock with the file driver in both directions', async () => {
+    const dir = tmpTree({ '.env': 'A=1\n' });
+    const file = new FileDriver(join(dir, '.env'), { now, lockTimeoutMs: 150 });
+    const ssh = make(join(dir, '.env'));
+    const release = await file.lock();
+    await expect(ssh.write('A=2\n', { ifEtag: (await ssh.read()).etag, backup: false })).rejects.toSatisfy(
+      (e) => e instanceof CliError && e.code === 6 && /locked/.test(e.message),
+    );
+    await release();
+    const sshRelease = await ssh.lock();
+    await expect(file.lock()).rejects.toSatisfy((e) => e instanceof CliError && e.code === 6);
+    // the holder itself can still write
+    await ssh.write('A=3\n', { ifEtag: (await ssh.read()).etag, backup: false });
+    await sshRelease();
+    expect(existsSync(join(dir, '.env.lock.d'))).toBe(false);
+    expect(readFileSync(join(dir, '.env'), 'utf8')).toBe('A=3\n');
+  });
+});
+
+describe('ssh driver safety', () => {
+  it('sends values only on stdin and never weakens host key checking', async () => {
+    const dir = tmpTree({ '.env': 'A=1\n' });
+    const calls: { args: string[]; stdin: string }[] = [];
+    const d = new SshDriver({ host: 'deploy@app1.example.com', path: join(dir, '.env'), sudo: 'shop', runner: localRunner('/bin/sh', calls), now });
+    await d.write(`S=${SECRET}\n`, { ifEtag: (await d.read()).etag, backup: true });
+    for (const c of calls) {
+      expect(c.args).toEqual(['--', 'deploy@app1.example.com', 'sudo -n -u shop sh -s']);
+      expect(c.args.join(' ')).not.toMatch(/StrictHostKeyChecking|UserKnownHostsFile/);
+      expect(c.args.join(' ')).not.toContain(SECRET);
+    }
+    expect(calls.some((c) => c.stdin.includes(SECRET))).toBe(true);
+  });
+
+  it('rejects hosts that look like ssh options and odd sudo users', () => {
+    expect(() => new SshDriver({ host: '-oProxyCommand=touch /tmp/x', path: '/srv/.env', now })).toThrow(/Invalid ssh host/);
+    expect(() => new SshDriver({ host: 'a b', path: '/srv/.env', now })).toThrow(/Invalid ssh host/);
+    expect(() => new SshDriver({ host: 'h', path: 'relative/.env', now })).toThrow(/must be absolute/);
+    expect(() => new SshDriver({ host: 'h', path: '/srv/.env', sudo: 'x; rm -rf /', now })).toThrow(/Invalid sudo user/);
+  });
+
+  it('maps ssh failures to exit 6 and does not relay remote stderr', async () => {
+    const fail = (code: number, stderr: string): SshRunner => async () => ({ code, stdout: Buffer.alloc(0), stderr });
+    const unreachable = new SshDriver({ host: 'h', path: '/srv/.env', runner: fail(255, 'ssh: connect to host h port 22: Connection refused\n'), now });
+    await expect(unreachable.read()).rejects.toSatisfy((e) => e instanceof CliError && e.code === 6 && /Connection refused/.test(e.message));
+    const remote = new SshDriver({ host: 'h', path: '/srv/.env', runner: fail(2, `sh: 5: Syntax error near ${SECRET}`), now });
+    await expect(remote.read()).rejects.toSatisfy((e) => e instanceof CliError && e.code === 6 && !e.message.includes(SECRET));
+  });
+
+  it('describes the target', () => {
+    expect(new SshDriver({ host: 'deploy@app1', path: '/srv/shop/.env', sudo: 'shop', now }).describe()).toBe('ssh://deploy@app1:/srv/shop/.env (sudo -u shop)');
+  });
+});
