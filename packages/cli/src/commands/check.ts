@@ -4,7 +4,7 @@
  * When values are invalid and something is missing at the same time, 4 wins (sync fixes both).
  */
 import pc from 'picocolors';
-import { checkEnv, parse as parseEnv, warnings as envWarnings, type CheckItem, type CheckResult, type Manifest } from '@envguard/core';
+import { checkAction, checkEnv, parse as parseEnv, warnings as envWarnings, type CheckItem, type CheckResult, type Manifest } from '@envguard/core';
 import { parse } from '../args.js';
 import { context } from '../context.js';
 import { ExitCode } from '../exit-codes.js';
@@ -43,8 +43,9 @@ function hint(item: CheckItem, manifest: Manifest): string {
   const spec = manifest.vars[item.key];
   const kind = item.kind ?? '';
   if (item.status === 'invalid') return `${kind} · ${item.line ? `line ${item.line}: ` : ''}${item.message}`;
-  if (item.autoFix) return `${kind} · will be generated`;
-  if (spec?.source) return `${kind} · external key`;
+  const action = checkAction(item, spec);
+  if (action === 'auto') return `${kind} · will be generated`;
+  if (action === 'external') return `${kind} · external key`;
   if (kind === 'select') return `${kind} · needs a decision`;
   if (item.hasDefault) return `${kind} · default available`;
   return `${kind} · needs a value`;

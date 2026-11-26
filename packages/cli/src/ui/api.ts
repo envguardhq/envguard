@@ -1,12 +1,26 @@
 /** JSON API for the local UI. Builds on the same core functions and drivers as the CLI. */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { compareVersions, parseManifest, type Manifest } from '@envguard/core';
+import {
+  changeAction, checkEnv, compareEnvs, compareVersions, createFingerprinter, diffManifests, parse as parseEnv, parseManifest, readHeader,
+  traceMigrations, type Manifest,
+} from '@envguard/core';
 import { profileNames } from '../config.js';
 import { configPath, type Context } from '../context.js';
+import { ExitCode } from '../exit-codes.js';
+import { CliError } from '../io.js';
+import { exitCodeOf } from '../commands/check.js';
 import { openTarget } from '../target.js';
 import { VERSION } from '../version.js';
 import { ApiError, type ApiHandler } from './server.js';
+
+const HTTP: Partial<Record<number, number>> = {
+  [ExitCode.Usage]: 400,
+  [ExitCode.InvalidValues]: 400,
+  [ExitCode.SyncRequired]: 409,
+  [ExitCode.ManifestNotFound]: 404,
+  [ExitCode.TargetUnreachable]: 502,
+};
 
 export interface UiOptions {
   /** directories with older manifests (Release Diff); default: <project>/history */
@@ -40,7 +54,67 @@ export function createApi(ctx: Context, opts: UiOptions = {}): ApiHandler {
       return { name, target: t.driver.describe(), confirm: t.confirm, env: t.env };
     });
 
-  return async ({ method, path }) => {
+  const manifestFor = (version: string | null): Manifest => {
+    const all = listManifests(ctx, opts);
+    const m = version ? all.find((x) => compareVersions(x.version, version) === 0) : all[all.length - 1];
+    if (!m) throw new ApiError(404, version ? `Manifest ${version} not found` : 'No manifest found – run envguard export');
+    return m;
+  };
+
+  const releaseDiff = (fromVersion: string | null, toVersion: string | null) => {
+    const to = manifestFor(toVersion);
+    const from = manifestFor(fromVersion);
+    const diff = diffManifests(from, to);
+    const changes = diff.changes.map((ch) => {
+      const spec = ch.type === 'removed' ? from.vars[ch.key] : to.vars[ch.key];
+      return { ...ch, action: changeAction(ch, to.vars[ch.key]), spec: spec ?? null };
+    });
+    const count = (a: string) => changes.filter((c) => c.action === a).length;
+    return { ...diff, changes, actions: { auto: count('auto'), decision: count('decision'), external: count('external'), none: count('none') } };
+  };
+
+  /** Reads both targets; secrets only as SET + a fingerprint with a one-time key for this comparison. */
+  const compare = async (leftName: string, rightName: string) => {
+    const manifest = manifestFor(null);
+    const left = openTarget(ctx, leftName);
+    const right = openTarget(ctx, rightName);
+    const [l, r] = await Promise.all([left.driver.read(), right.driver.read()]);
+    const [ld, rd] = [parseEnv(l.text), parseEnv(r.text)];
+    const items = await compareEnvs(ld, rd, { manifest, fingerprint: await createFingerprinter() });
+    const removed = traceMigrations(items.map((i) => i.key), manifest.migrations).removed;
+    const check = checkEnv(manifest, rd, { env: right.env, defaults: right.defaults });
+    const side = (t: typeof left, read: typeof l, doc: typeof ld) => ({
+      profile: t.name, target: t.driver.describe(), exists: read.exists, version: readHeader(doc)?.version ?? null, confirm: t.confirm,
+    });
+    return {
+      manifestVersion: manifest.version,
+      left: side(left, l, ld),
+      right: side(right, r, rd),
+      items: items.map((i) => ({
+        ...i,
+        since: manifest.vars[i.key]?.since ?? null,
+        removedSince: removed.get(i.key)?.since ?? null,
+      })),
+      rightCheck: {
+        exitCode: exitCodeOf(check, false),
+        summary: check.summary,
+        needsInput: check.needsInput,
+        missing: check.items.filter((i) => i.status === 'missing').map((i) => i.key),
+        renamed: check.items.filter((i) => i.status === 'rename').map((i) => ({ from: i.from, to: i.key })),
+        deprecated: check.items.filter((i) => i.status === 'deprecated').map((i) => i.key),
+        invalid: check.items.filter((i) => i.status === 'invalid').map((i) => i.key),
+      },
+    };
+  };
+
+  const handle: ApiHandler = async ({ method, path, query }) => {
+    if (method === 'GET' && path === '/api/release-diff') return { body: releaseDiff(query.get('from'), query.get('to')) };
+    if (method === 'GET' && path === '/api/compare') {
+      const leftName = query.get('left') ?? 'local';
+      const rightName = query.get('right');
+      if (!rightName) throw new ApiError(400, 'Missing ?right=<profile>');
+      return { body: await compare(leftName, rightName) };
+    }
     if (method === 'GET' && path === '/api/info') {
       const manifests = listManifests(ctx, opts);
       const latest = manifests[manifests.length - 1];
@@ -55,5 +129,14 @@ export function createApi(ctx: Context, opts: UiOptions = {}): ApiHandler {
       };
     }
     throw new ApiError(404, `Unknown API endpoint: ${method} ${path}`);
+  };
+
+  return async (req) => {
+    try {
+      return await handle(req);
+    } catch (e) {
+      if (e instanceof CliError) throw new ApiError(HTTP[e.code] ?? 500, e.message);
+      throw e;
+    }
   };
 }

@@ -56,11 +56,11 @@ export async function serve(dir: string, sshRunner?: SshRunner) {
   const s = server;
   const get = async (path: string) => {
     const r = await fetch(`http://127.0.0.1:${s.port}${path}`, { headers: { 'x-envguard-token': s.token } });
-    return { status: r.status, body: await r.json(), text: '' };
+    return { status: r.status, body: (await r.json()) as any };
   };
   const post = async (path: string, body: unknown) => {
     const r = await fetch(`http://127.0.0.1:${s.port}${path}`, { method: 'POST', headers: { 'x-envguard-token': s.token, 'content-type': 'application/json' }, body: JSON.stringify(body) });
-    return { status: r.status, body: await r.json() };
+    return { status: r.status, body: (await r.json()) as any };
   };
   return { get, post };
 }
@@ -93,5 +93,51 @@ describe('envguard ui command', () => {
     const r = await run(['ui', '--no-open']);
     expect(r.code).toBe(1);
     expect(r.stderr).toContain('Web UI files not found');
+  });
+});
+
+describe('GET /api/release-diff', () => {
+  it('returns the diff with operator actions and specs (latest by default)', async () => {
+    const dir = await uiProject();
+    const { get } = await serve(dir);
+    const r = await get('/api/release-diff?from=1.2.0');
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ project: 'shop-backend', fromVersion: '1.2.0', toVersion: '1.30.0', actions: { auto: 2, decision: 1, external: 1, none: 1 } });
+    const byKey = Object.fromEntries(r.body.changes.map((c: { key: string }) => [c.key, c]));
+    expect(byKey.APP_KEY).toMatchObject({ type: 'changed', action: 'none' });
+    expect(byKey.MAILER).toMatchObject({ type: 'added', action: 'decision', spec: { options: ['smtp', 'ses'], default: 'smtp', label: 'How e-mails are sent' } });
+    expect(byKey.PAYMENT_API_KEY).toMatchObject({ action: 'external' });
+    expect(byKey.SMTP_HOST).toMatchObject({ type: 'renamed', from: 'MAIL_HOST', action: 'auto' });
+    expect(byKey.LEGACY_CACHE).toMatchObject({ type: 'removed', reason: 'Replaced by Redis', action: 'auto', spec: { kind: 'url' } });
+    expect((await get('/api/release-diff?from=9.9.9')).status).toBe(404);
+  });
+});
+
+describe('GET /api/compare', () => {
+  it('compares local with a profile: secrets only as SET + fingerprint, never the value', async () => {
+    const dir = await uiProject();
+    const calls: number[] = [];
+    const { get } = await serve(dir, localSh(calls));
+    const r = await get('/api/compare?left=local&right=prod');
+    expect(r.status).toBe(200);
+    expect(JSON.stringify(r.body)).not.toContain(SENTINEL);
+    expect(r.body.left).toEqual({ profile: 'local', target: `file://${join(dir, '.env')}`, exists: true, version: '1.30.0', confirm: false });
+    expect(r.body.right).toMatchObject({ profile: 'prod', version: '1.2.0', confirm: true });
+    const byKey = Object.fromEntries(r.body.items.map((i: { key: string }) => [i.key, i]));
+    expect(byKey.APP_KEY).toMatchObject({ sensitive: true, same: true, left: { state: 'set', fingerprint: expect.stringMatching(/^[0-9a-f]{8}$/) } });
+    expect(byKey.APP_KEY.left.fingerprint).toBe(byKey.APP_KEY.right.fingerprint);
+    expect(byKey.APP_ENV).toMatchObject({ sensitive: false, left: { value: 'local' }, right: { value: 'production' } });
+    expect(byKey.LEGACY_CACHE).toMatchObject({ removedSince: '1.30.0', left: { state: 'missing' } });
+    expect(r.body.rightCheck).toMatchObject({ exitCode: 3, missing: ['MAILER', 'PAYMENT_API_KEY'], renamed: [{ from: 'MAIL_HOST', to: 'SMTP_HOST' }], deprecated: ['LEGACY_CACHE'] });
+    expect(calls.length).toBeGreaterThan(0);
+  });
+
+  it('maps CLI errors to HTTP statuses without values', async () => {
+    const dir = await uiProject();
+    const down: SshRunner = async () => ({ code: 255, stdout: Buffer.alloc(0), stderr: 'ssh: connect to host app1: Connection refused' });
+    const { get } = await serve(dir, down);
+    expect((await get('/api/compare?right=prod')).status).toBe(502);
+    expect((await get('/api/compare?right=nope')).status).toBe(400);
+    expect((await get('/api/compare')).status).toBe(400);
   });
 });
