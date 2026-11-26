@@ -8,7 +8,7 @@ import { basename, resolve } from 'node:path';
 import { readFileSync } from 'node:fs';
 import pc from 'picocolors';
 import {
-  applySync, checkEnv, createFingerprinter, generateSecret, isSensitive, maskUrlPassword, parse as parseEnv, planSync,
+  applySync, checkEnv, createFingerprinter, generateSecret, getValue, isSensitive, maskUrlPassword, parse as parseEnv, planSync,
   readHeader, resolveSpec, serialize, set, UnsafeEditError, validateValue, warnings as envWarnings,
   type GenerateSpec, type Manifest, type SyncPlan, type VarSpec,
 } from '@envguard/core';
@@ -105,7 +105,12 @@ export async function run(args: string[], io: Io): Promise<number> {
   }
 
   const values: Record<string, string> = {};
-  for (const g of plan.generate) values[g.key] = given[g.key] ?? generateSecret(g.spec.generate as GenerateSpec);
+  for (const g of plan.generate) {
+    values[g.key] = given[g.key] ?? generateSecret(g.spec.generate as GenerateSpec);
+    if (given[g.key] === undefined && validateValue(g.spec, values[g.key] as string)) {
+      throw new CliError(ExitCode.Usage, `Schema problem: ${g.key} generate ${g.spec.generate} does not satisfy its own pattern/min/max – fix env.schema.yaml or pass --set ${g.key}=…`);
+    }
+  }
   const missing: string[] = [];
   for (const a of plan.ask) {
     if (given[a.key] !== undefined) values[a.key] = given[a.key] as string;
@@ -118,17 +123,26 @@ export async function run(args: string[], io: Io): Promise<number> {
     else if (opts['accept-defaults']) values[u.key] = u.to;
     else if (prompter && (await prompter.confirm(`${u.key}: the default changed to ${u.to} – update the value?`, true))) values[u.key] = u.to;
   }
-  if (missing.length) {
+  const needsInput = () =>
     io.stderr(`error: needs input: ${missing.join(', ')} (use --set KEY=VALUE, --answers file.json or --accept-defaults, or run in a terminal)\n`);
+  if (missing.length && !opts['dry-run']) {
+    needsInput();
     return ExitCode.SyncRequired;
   }
   const planned = new Set([...plan.generate, ...plan.ask, ...plan.updateDefaults].map((i) => i.key));
-  const extra = Object.entries(given).filter(([k]) => !planned.has(k));
 
-  let next;
+  let next = doc;
+  let extra: [string, string][] = [];
   try {
-    next = applySync(doc, plan, values, { version: manifest.version, date: io.now().toISOString().slice(0, 10), synced: `${io.now().toISOString().slice(0, 16)}Z` });
-    for (const [k, val] of extra) next = set(next, k, val);
+    if (!missing.length) {
+      next = applySync(doc, plan, values, { version: manifest.version, date: io.now().toISOString().slice(0, 10), synced: `${io.now().toISOString().slice(0, 16)}Z` });
+      // --set/--answers for keys sync would not touch: only real changes count (no rewrite, no extra backup)
+      extra = Object.entries(given).filter(([k, val]) => !planned.has(k) && getValue(next, k) !== val);
+      for (const [k, val] of extra) {
+        const def = manifest.vars[k]?.default;
+        next = set(next, k, val, { markDefault: def !== undefined && String(def) === val && defaults === 'write' });
+      }
+    }
   } catch (e) {
     if (e instanceof UnsafeEditError) {
       // report the line in the file as it is now, not in the edited copy
@@ -150,13 +164,21 @@ export async function run(args: string[], io: Io): Promise<number> {
   for (const g of plan.generate) {
     out(`${c.green('◇')}  ${g.key}  ${given[g.key] !== undefined ? 'given' : `generated ${g.spec.generate}`} · ${await show(g.key, values[g.key] as string)}`);
   }
-  for (const a of plan.ask) out(`${c.green('◇')}  ${a.key}  ${await show(a.key, values[a.key] as string)}${a.reason === 'invalid' ? ' (was invalid)' : ''}`);
+  for (const a of plan.ask) {
+    if (values[a.key] === undefined) out(`${c.yellow('◻')}  ${a.key}  needs input`);
+    else out(`${c.green('◇')}  ${a.key}  ${await show(a.key, values[a.key] as string)}${a.reason === 'invalid' ? ' (was invalid)' : ''}`);
+  }
   for (const u of plan.updateDefaults) {
     if (values[u.key] !== undefined) out(`${c.green('◇')}  ${u.key}  ${await show(u.key, values[u.key] as string)} (default updated)`);
   }
   for (const [k, val] of extra) out(`${c.green('◇')}  ${k}  ${await show(k, val)}`);
   for (const line of plan.invalidLines) out(`${c.yellow('▲')}  line ${line} kept unchanged`);
 
+  if (missing.length) {
+    out(`${c.yellow('└')}  Dry run – nothing was written`);
+    needsInput();
+    return ExitCode.SyncRequired;
+  }
   const text = serialize(next);
   const actions = plan.renames.length + (plan.removedAction === 'keep' ? 0 : plan.removals.length) + Object.keys(values).length + extra.length;
   const changed = text !== current.text && (actions > 0 || readHeader(doc)?.version !== manifest.version);
@@ -170,13 +192,13 @@ export async function run(args: string[], io: Io): Promise<number> {
     return ExitCode.Ok;
   }
 
-  if (target.confirm) {
+  if (target.confirm && opts.confirm !== name) {
     if (prompter) {
       await prompter.text(`Profile ${name} requires confirmation – type ${name} to write ${where}`, { validate: (s) => (s === name ? null : `Type ${name} to confirm`) });
     } else if (opts.confirm !== name) {
       throw new CliError(ExitCode.Usage, `Profile ${name} requires confirmation: pass --confirm ${name}`);
     }
-  } else if (prompter && !(await prompter.confirm(`Write changes to ${where}?`, true))) {
+  } else if (!target.confirm && prompter && !(await prompter.confirm(`Write changes to ${where}?`, true))) {
     throw new CliError(ExitCode.Unexpected, 'Cancelled – nothing was written');
   }
 
@@ -198,9 +220,9 @@ async function ask(prompter: NonNullable<Io['prompter']>, key: string, spec: Var
   }
   const placeholder = spec.placeholder ?? spec.hint ?? (spec.pattern ? `must match ${spec.pattern}` : undefined);
   return prompter.text(title, {
-    ...(initial !== undefined && spec.kind !== 'secret' ? { initial } : {}),
+    ...(initial !== undefined && !isSensitive(spec) ? { initial } : {}),
     ...(placeholder ? { placeholder } : {}),
-    secret: spec.kind === 'secret',
+    secret: isSensitive(spec),
     validate: (s) => validateValue(spec, s),
   });
 }

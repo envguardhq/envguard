@@ -11,7 +11,7 @@ export async function run(args: string[], io: Io): Promise<number> {
     json: { type: 'boolean' },
     profile: { type: 'string' },
     registry: { type: 'string' },
-  });
+  }, { positionals: true });
   if (positionals[0] !== 'list') throw new CliError(ExitCode.Usage, 'Usage: envguard config list [--show-origin] [--json]');
   const { values, warnings } = loadConfig(io, { profile: opts.profile, registry: opts.registry });
   for (const w of warnings) io.stderr(`warning: ${w}\n`);

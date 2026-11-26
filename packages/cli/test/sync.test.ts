@@ -211,3 +211,71 @@ describe('envguard sync – interactive (scripted prompter)', () => {
     expect(r.code).toBe(3);
   });
 });
+
+describe('envguard sync – review fixes', () => {
+  it('rejects stray positional arguments like `sync prod` (exit 2)', async () => {
+    const dir = await project();
+    const r = await run(['sync', 'prod'], { cwd: dir });
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain('did you mean --profile prod?');
+    expect((await run(['check', 'prod'], { cwd: dir })).code).toBe(2);
+  });
+
+  it('a repeated deploy with the same --answers changes nothing and makes no backup', async () => {
+    const dir = await project();
+    writeFileSync(join(dir, 'a.json'), JSON.stringify({ MAILER: 'ses', SMTP_PORT: 25, APP_KEY: 'k', SMTP_HOST: 'mail.example.com', DATABASE_URL: `postgres://shop:${SENTINEL}@db/shop` }));
+    expect((await run(['sync', '--answers', 'a.json'], { cwd: dir })).code).toBe(0);
+    const before = read(dir);
+    const backups = readdirSync(dir).filter((f) => f.includes('.bak.'));
+    const again = await run(['sync', '--answers', 'a.json'], { cwd: dir, now: () => new Date('2026-11-26T05:00:00Z') });
+    expect(again.code).toBe(0);
+    expect(again.stdout).toContain('Already up to date');
+    expect(read(dir)).toBe(before);
+    expect(readdirSync(dir).filter((f) => f.includes('.bak.'))).toEqual(backups);
+  });
+
+  it('--set on a default-marked key drops the marker, so --accept-defaults will not revert it', async () => {
+    const dir = await project('APP_KEY=k\nMAILER=smtp\nSMTP_HOST=h\n# envguard:default\nSMTP_PORT=587\nDATABASE_URL=https://x\n');
+    expect((await run(['sync', '--set', 'SMTP_PORT=2525'], { cwd: dir })).code).toBe(0);
+    expect(read(dir)).toContain('SMTP_HOST=h\nSMTP_PORT=2525\n');
+    expect((await run(['sync', '--accept-defaults'], { cwd: dir })).code).toBe(0);
+    expect(getValue(parse(read(dir)), 'SMTP_PORT')).toBe('2525');
+  });
+
+  it.each(['local', 'prod'])('first sync without a .env (%s) creates it with 0600 and no backup', async (profile) => {
+    const dir = await project();
+    const { rmSync, statSync } = await import('node:fs');
+    const file = profile === 'local' ? join(dir, '.env') : join(dir, 'srv/.env');
+    rmSync(file);
+    const r = await run(['sync', '--profile', profile, '--accept-defaults', '--set', 'SMTP_HOST=h', '--set', 'DATABASE_URL=https://db', '--confirm', profile], { cwd: dir, sshRunner: localSh });
+    expect(r.code).toBe(0);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(r.stdout).not.toContain('Backup created');
+    expect((await run(['check', '--profile', profile, '--quiet'], { cwd: dir, sshRunner: localSh })).code).toBe(0);
+  });
+
+  it('--dry-run without answers shows the plan, marks what needs input and exits 3', async () => {
+    const dir = await project();
+    const r = await run(['sync', '--dry-run'], { cwd: dir });
+    expect(r.code).toBe(3);
+    expect(r.stdout).toContain('MAIL_HOST → SMTP_HOST  value carried over');
+    expect(r.stdout).toContain('◻  MAILER  needs input');
+    expect(r.stderr).toContain('needs input: MAILER, SMTP_PORT');
+    expect(read(dir)).toBe(oldEnv);
+  });
+
+  it('a generate spec that contradicts its own pattern is a schema problem (exit 2)', async () => {
+    const dir = tmpTree({ 'env.schema.yaml': 'APP_KEY:\n  kind: secret\n  generate: base64:32\n  pattern: "^base64:"\n', '.env': '' });
+    writeFileSync(join(dir, '.envguardrc'), '[profile.local]\npath = ./.env\n');
+    expect((await run(['export', '--version', '1.0.0'], { cwd: dir })).code).toBe(0);
+    const r = await run(['sync'], { cwd: dir });
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain('APP_KEY generate base64:32 does not satisfy its own pattern');
+  });
+
+  it('on a terminal a matching --confirm skips the typed confirmation', async () => {
+    const dir = await project();
+    const r = await run(['sync', '--profile', 'prod', '--accept-defaults', '--removed', 'comment', '--confirm', 'prod'], { cwd: dir, isTTY: true, sshRunner: localSh, prompter: scripted([]) });
+    expect(r.code).toBe(0);
+  });
+});
