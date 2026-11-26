@@ -1,0 +1,40 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { loadSchema } from '../src/index.js';
+
+const example = readFileSync(join(import.meta.dirname, '../../../examples/shop-backend/env.schema.yaml'), 'utf8');
+
+describe('loadSchema', () => {
+  it('loads the example schema', () => {
+    const { schema, errors } = loadSchema(example);
+    expect(errors).toEqual([]);
+    expect(Object.keys(schema.vars)).toEqual([
+      'APP_KEY', 'APP_ENV', 'DATABASE_URL', 'LOG_LEVEL', 'MAILER', 'QUEUE_DRIVER', 'SMTP_HOST', 'SMTP_PORT', 'SESSION_TTL', 'SENTRY_DSN', 'PAYMENT_API_KEY',
+    ]);
+    expect(schema.vars.APP_KEY).toEqual({ kind: 'secret', generate: 'base64:32', label: 'Application encryption key' });
+    expect(schema.vars.SMTP_PORT).toEqual({ kind: 'port', default: 587 });
+    expect(schema.vars.MAILER?.since).toBe('1.30.0');
+  });
+
+  it('uses YAML 1.2: yes/no/on stay strings', () => {
+    const { schema } = loadSchema('A:\n  kind: select\n  options: [yes, no, on, off]\n  default: no\n');
+    expect(schema.vars.A).toEqual({ kind: 'select', options: ['yes', 'no', 'on', 'off'], default: 'no' });
+  });
+
+  it('reports YAML syntax errors with line and column', () => {
+    const { errors } = loadSchema('A:\n  kind: string\n B: [unclosed\n');
+    expect(errors.length).toBeGreaterThan(0);
+    expect(errors[0]).toMatchObject({ line: expect.any(Number), col: expect.any(Number) });
+    expect(errors[0]?.line).toBeGreaterThanOrEqual(3);
+  });
+
+  it('reports duplicate variable names', () => {
+    const { errors } = loadSchema('A:\n  kind: string\nA:\n  kind: url\n');
+    expect(errors[0]).toMatchObject({ line: 3 });
+  });
+
+  it('treats an empty file as an empty schema', () => {
+    expect(loadSchema('')).toEqual({ schema: { vars: {}, migrations: [] }, errors: [], warnings: [] });
+  });
+});
