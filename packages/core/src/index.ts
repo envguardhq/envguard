@@ -6,3 +6,4 @@ export type { Kind, GenerateSpec, VarSpec, VarOverrides, Migration, Manifest } f
 export { loadSchema } from './schema/load.js';
 export type { Schema, SchemaProblem, LoadResult } from './schema/load.js';
 export { validateValue, resolveSpec } from './schema/validate.js';
+export { compareVersions, isVersion } from './semver.js';
