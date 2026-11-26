@@ -96,7 +96,7 @@ function serveStatic(res: ServerResponse, root: string, path: string): void {
   send(res, 200, readFileSync(target), TYPES[extname(target)] ?? 'application/octet-stream');
 }
 
-export async function startUi(opts: { staticDir: string; api: ApiHandler; port?: number; token?: string }): Promise<UiServer> {
+export async function startUi(opts: { staticDir: string; api: ApiHandler; port?: number; token?: string; log?: (line: string) => void }): Promise<UiServer> {
   const token = opts.token ?? randomBytes(32).toString('base64url');
   let host = '';
 
@@ -116,9 +116,11 @@ export async function startUi(opts: { staticDir: string; api: ApiHandler; port?:
       const out = await opts.api({ method: req.method ?? 'GET', path: url.pathname, query: url.searchParams, body });
       json(res, out.status ?? 200, out.body);
     } catch (e) {
-      // messages come from CliError/ApiError and never contain values
-      const status = e instanceof ApiError ? e.status : 500;
-      if (!res.headersSent) json(res, status, { error: (e as Error).message });
+      if (res.headersSent) return;
+      // ApiError messages come from our own checks and never contain values
+      if (e instanceof ApiError) return json(res, e.status, { error: e.message });
+      opts.log?.(`envguard ui: internal error: ${(e as Error).name}: ${(e as Error).message}`);
+      json(res, 500, { error: 'Internal error – details are in the envguard ui terminal' });
     }
   });
 
@@ -133,6 +135,10 @@ export async function startUi(opts: { staticDir: string; api: ApiHandler; port?:
     url: `http://${host}/#token=${token}`,
     token,
     port,
-    close: () => new Promise((resolve) => server.close(() => resolve())),
+    close: () =>
+      new Promise((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections(); // an open browser tab keeps connections alive – do not wait for it
+      }),
   };
 }

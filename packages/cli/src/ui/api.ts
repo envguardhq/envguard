@@ -3,14 +3,17 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   changeAction, checkEnv, resolveSpec, compareEnvs, compareVersions, createFingerprinter, diffManifests, parse as parseEnv, parseManifest, readHeader,
-  traceMigrations, type Manifest,
+  isSensitive, traceMigrations, validateValue, type Manifest,
 } from '@envguard/core';
 import { profileNames } from '../config.js';
 import { configPath, type Context } from '../context.js';
 import { ExitCode } from '../exit-codes.js';
 import { CliError } from '../io.js';
 import { exitCodeOf } from '../commands/check.js';
-import { openTarget } from '../target.js';
+import { buildSync, generatedValues, prepareSync, writeSync, type PreparedSync, type Removed, type SyncSettings } from '../sync-core.js';
+import { randomBytes } from 'node:crypto';
+import { basename } from 'node:path';
+import { openTarget, type Target } from '../target.js';
 import { VERSION } from '../version.js';
 import { ApiError, type ApiHandler } from './server.js';
 
@@ -53,7 +56,26 @@ export function displayTarget(ctx: Context, target: string): string {
   return target.startsWith(prefix) ? `file:./${target.slice(prefix.length)}` : target;
 }
 
-export function createApi(ctx: Context, opts: UiOptions = {}): ApiHandler {
+interface StoredPlan {
+  target: Target;
+  manifest: Manifest;
+  prepared: PreparedSync;
+  settings: SyncSettings;
+  created: number;
+}
+const PLAN_TTL_MS = 10 * 60 * 1000;
+const MAX_PLANS = 20;
+
+export type UiApi = ApiHandler & { dispose(): void };
+
+export function createApi(ctx: Context, opts: UiOptions = {}): UiApi {
+  /** Sync plans hold the file content (with secrets) – random ids, short TTL, small cap, cleared on dispose(). */
+  const plans = new Map<string, StoredPlan>();
+  const prune = () => {
+    const now = Date.now();
+    for (const [id, p] of plans) if (now - p.created > PLAN_TTL_MS) plans.delete(id);
+    while (plans.size >= MAX_PLANS) plans.delete(plans.keys().next().value as string);
+  };
   const profiles = () =>
     profileNames(ctx.config.values).map((name) => {
       try {
@@ -126,7 +148,92 @@ export function createApi(ctx: Context, opts: UiOptions = {}): ApiHandler {
     };
   };
 
-  const handle: ApiHandler = async ({ method, path, query }) => {
+  const syncPlan = async (profile: unknown) => {
+    if (typeof profile !== 'string') throw new ApiError(400, 'Missing profile');
+    const target = openTarget(ctx, profile);
+    const manifest = manifestFor(null);
+    const settings: SyncSettings = { env: target.env, defaults: target.defaults };
+    const prepared = await prepareSync(target, manifest, settings);
+    prune();
+    const planId = randomBytes(16).toString('base64url');
+    plans.set(planId, { target, manifest, prepared, settings, created: Date.now() });
+    const { plan, doc } = prepared;
+    const pending = plan.renames.length + plan.removals.length + plan.generate.length + plan.ask.length + plan.updateDefaults.length;
+    return {
+      planId,
+      profile,
+      target: displayTarget(ctx, target.driver.describe()),
+      confirm: target.confirm,
+      fromVersion: plan.fromVersion ?? null,
+      toVersion: plan.toVersion,
+      upToDate: pending === 0 && readHeader(doc)?.version === manifest.version,
+      renames: plan.renames,
+      removals: plan.removals,
+      removedAction: plan.removedAction,
+      generate: plan.generate.map((g) => ({ key: g.key, generate: g.spec.generate, label: g.spec.label ?? null })),
+      ask: plan.ask.map((a) => ({
+        key: a.key, kind: a.spec.kind, reason: a.reason, message: a.message ?? null, label: a.spec.label ?? null, hint: a.spec.hint ?? null,
+        placeholder: a.spec.placeholder ?? null, options: a.spec.options ?? null, pattern: a.spec.pattern ?? null,
+        default: isSensitive(a.spec) ? null : (a.default ?? null), sensitive: isSensitive(a.spec),
+      })),
+      updateDefaults: plan.updateDefaults,
+      invalidLines: plan.invalidLines,
+    };
+  };
+
+  const syncApply = async (body: unknown) => {
+    const b = (body ?? {}) as { planId?: unknown; answers?: unknown; updateDefaults?: unknown; removed?: unknown; confirm?: unknown };
+    const stored = typeof b.planId === 'string' ? plans.get(b.planId) : undefined;
+    if (!stored || Date.now() - stored.created > PLAN_TTL_MS) throw new ApiError(410, 'This sync plan expired – load it again');
+    const { plan } = stored.prepared;
+    const answers = (b.answers ?? {}) as Record<string, unknown>;
+    if (typeof answers !== 'object' || Array.isArray(answers)) throw new ApiError(400, 'answers must be an object');
+    const asked = new Map(plan.ask.map((a) => [a.key, a]));
+    for (const [k, val] of Object.entries(answers)) {
+      if (!asked.has(k)) throw new ApiError(400, `Unknown answer: ${k}`);
+      if (typeof val !== 'string') throw new ApiError(400, `Answer for ${k} must be a string`);
+    }
+    const missing = plan.ask.filter((a) => answers[a.key] === undefined).map((a) => a.key);
+    if (missing.length) throw new ApiError(400, `Needs input: ${missing.join(', ')}`);
+    for (const a of plan.ask) {
+      const problem = validateValue(a.spec, answers[a.key] as string);
+      if (problem) throw new ApiError(400, `Invalid value for ${a.key}: ${problem}`);
+    }
+    const updates = Array.isArray(b.updateDefaults) ? b.updateDefaults : [];
+    const offered = new Map(plan.updateDefaults.map((u) => [u.key, u.to]));
+    if (updates.some((k) => typeof k !== 'string' || !offered.has(k))) throw new ApiError(400, 'updateDefaults may only list keys offered by the plan');
+    if (b.removed !== undefined && !['comment', 'remove', 'keep'].includes(b.removed as string)) throw new ApiError(400, 'removed must be comment, remove or keep');
+    const name = stored.target.name;
+    if (stored.target.confirm && b.confirm !== name) throw new ApiError(400, `Profile ${name} requires confirmation: type ${name}`);
+
+    plans.delete(b.planId as string); // one write per plan
+    if (b.removed) plan.removedAction = b.removed as Removed;
+    const values: Record<string, string> = { ...generatedValues(plan, {}) };
+    for (const a of plan.ask) values[a.key] = answers[a.key] as string;
+    for (const k of updates as string[]) values[k] = offered.get(k) as string;
+    const where = stored.target.driver.describe();
+    const built = buildSync(stored.prepared, stored.manifest, values, {}, stored.settings, ctx.io.now(), where);
+    if (!built.changed) return { ok: true, written: false };
+    const result = await writeSync(stored.target, stored.prepared, built.text, stored.manifest, stored.settings);
+    return {
+      ok: true,
+      written: true,
+      backup: result.backupPath ? basename(result.backupPath) : null,
+      check: { exitCode: result.code, summary: result.check.summary },
+    };
+  };
+
+  const handle: ApiHandler = async ({ method, path, query, body }) => {
+    if (method === 'POST' && path === '/api/sync/plan') return { body: await syncPlan((body as { profile?: unknown } | undefined)?.profile) };
+    if (method === 'POST' && path === '/api/sync/apply') {
+      try {
+        return { body: await syncApply(body) };
+      } catch (e) {
+        // the file changed since the plan, or the edit would be unsafe: ask for a fresh plan
+        if (e instanceof CliError && e.code === ExitCode.Unexpected) throw new ApiError(409, e.message);
+        throw e;
+      }
+    }
     if (method === 'GET' && path === '/api/release-diff') return { body: releaseDiff(query.get('from'), query.get('to'), query.get('profile')) };
     if (method === 'GET' && path === '/api/compare') {
       const leftName = query.get('left') ?? 'local';
@@ -150,7 +257,7 @@ export function createApi(ctx: Context, opts: UiOptions = {}): ApiHandler {
     throw new ApiError(404, `Unknown API endpoint: ${method} ${path}`);
   };
 
-  return async (req) => {
+  const api: ApiHandler = async (req) => {
     try {
       return await handle(req);
     } catch (e) {
@@ -158,4 +265,5 @@ export function createApi(ctx: Context, opts: UiOptions = {}): ApiHandler {
       throw e;
     }
   };
+  return Object.assign(api, { dispose: () => plans.clear() });
 }

@@ -36,17 +36,15 @@ export async function run(args: string[], io: Io): Promise<number> {
   const port = opts.port !== undefined ? Number(opts.port) : 0;
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new CliError(ExitCode.Usage, '--port must be 0-65535');
   const ctx = context(io, { profile: opts.profile });
-  const server = await startUi({
-    staticDir: WEB_DIR,
-    port,
-    api: createApi(ctx, opts.manifests ? { manifestDirs: opts.manifests.map((d) => resolve(io.cwd, d)) } : {}),
-  });
+  const api = createApi(ctx, opts.manifests ? { manifestDirs: opts.manifests.map((d) => resolve(io.cwd, d)) } : {});
+  const server = await startUi({ staticDir: WEB_DIR, port, api, log: (line) => io.stderr(`${line}\n`) });
   io.stdout(`EnvGuard UI: ${server.url}\nListening on 127.0.0.1 only. Press Ctrl+C to stop.\n`);
   if (io.isTTY && !opts['no-open']) openBrowser(server.url, io.platform);
   await new Promise<void>((done) => {
     process.once('SIGINT', done);
     process.once('SIGTERM', done);
   });
+  api.dispose();
   await server.close();
   return ExitCode.Ok;
 }

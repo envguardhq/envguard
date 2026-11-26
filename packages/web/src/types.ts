@@ -48,3 +48,39 @@ export interface CompareResponse {
     invalid: string[];
   };
 }
+
+export interface SyncPlanView {
+  planId: string;
+  profile: string;
+  target: string;
+  confirm: boolean;
+  fromVersion: string | null;
+  toVersion: string;
+  upToDate: boolean;
+  renames: { from: string; to: string; since: string }[];
+  removals: { key: string; since: string; reason?: string }[];
+  removedAction: 'comment' | 'remove' | 'keep';
+  generate: { key: string; generate: string; label: string | null }[];
+  ask: {
+    key: string;
+    kind: string;
+    reason: 'missing' | 'invalid';
+    message: string | null;
+    label: string | null;
+    hint: string | null;
+    placeholder: string | null;
+    options: string[] | null;
+    pattern: string | null;
+    default: string | null;
+    sensitive: boolean;
+  }[];
+  updateDefaults: { key: string; to: string }[];
+  invalidLines: number[];
+}
+
+export interface SyncResult {
+  ok: true;
+  written: boolean;
+  backup?: string | null;
+  check?: { exitCode: number };
+}

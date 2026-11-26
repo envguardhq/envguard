@@ -4,10 +4,12 @@
  * 1. builds demo data in tmp/demo from examples/shop-backend (file profiles only – never ssh anywhere)
  * 2. starts the real CLI: node packages/cli/dist/index.js ui --no-open
  * 3. Playwright (Chromium, headless, 1440 px, SK) – every request outside 127.0.0.1 is blocked and fails the run
- * 4. saves tmp/shots/{Main,Inspector}.png, checks that no secret value reached the page, stops the server (exit 0)
+ * 4. saves tmp/shots/{Main,Inspector}.png, checks that no secret value reached the page
+ * 5. runs a sync on the demo prod profile through the dialog (SyncDialog.png) and checks the written file and backup
+ * 6. stops the server with SIGINT while the page is still open (must exit 0)
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
@@ -95,13 +97,13 @@ await page.route('**/*', (route) => {
 await page.addInitScript(() => localStorage.setItem('envguard.lang', 'sk'));
 mkdirSync(shots, { recursive: true });
 
-async function shot(name, ready) {
+async function shot(name, ready, fullPage = true) {
   await page.waitForSelector(ready, { timeout: 10_000 });
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(150);
   const html = await page.content();
   if (html.includes(SENTINEL)) throw new Error(`${name}: a secret value reached the page`);
-  await page.screenshot({ path: join(shots, `${name}.png`), fullPage: true });
+  await page.screenshot({ path: join(shots, `${name}.png`), fullPage });
   console.log(`saved tmp/shots/${name}.png`);
 }
 
@@ -111,14 +113,34 @@ try {
   await shot('Main', 'text=Zmeny premenných');
   await page.click('text=Environment Inspector');
   await shot('Inspector', '[data-ready="inspector"]');
+
+  // sync from the UI on the demo prod profile (a plain file – nothing leaves this machine)
+  await page.click('text=Spustiť sync na prod');
+  await page.waitForSelector('[role="dialog"] form');
+  await page.fill('[role="dialog"] label:has-text("SENTRY_DSN") input', 'https://public@sentry.example.com/42');
+  await page.fill('[role="dialog"] label:has-text("Na potvrdenie") input', 'prod');
+  await shot('SyncDialog', '[role="dialog"] form', false); // fixed overlay: viewport only
+  await page.click('[role="dialog"] button[type="submit"]');
+  await page.waitForSelector('text=Zapísané', { timeout: 10_000 });
+  await page.click('[role="dialog"] >> text=Zavrieť');
+  await page.waitForSelector('text=Prod je aktuálny pre v1.30.0', { timeout: 10_000 });
+  await shot('InspectorAfterSync', '[data-ready="inspector"]');
+  const prod = readFileSync(join(demo, 'prod.env'), 'utf8');
+  if (!prod.startsWith('# envguard: version=1.30.0') || !prod.includes('SMTP_HOST=smtp.example.com') || !prod.includes('# LEGACY_CACHE=')) {
+    throw new Error('prod.env was not synced as expected');
+  }
+  if (!readdirSync(demo).some((f) => f.startsWith('prod.env.bak.'))) throw new Error('no backup of prod.env');
+  console.log('sync from the UI: prod.env written, backup created, Inspector shows up to date');
   if (blocked.length) throw new Error(`requests outside 127.0.0.1 were attempted: ${blocked.join(', ')}`);
 } catch (e) {
   failed = true;
   console.error(String(e));
 } finally {
+  server.kill('SIGINT'); // page still open: keep-alive connections must not block the shutdown
+  const timer = setTimeout(() => server.kill('SIGKILL'), 5000);
   await browser.close();
-  server.kill('SIGINT');
-  const code = await new Promise((r) => server.on('exit', r));
+  const code = server.exitCode ?? (await new Promise((r) => server.on('exit', r)));
+  clearTimeout(timer);
   if (code !== 0) {
     console.error(`envguard ui exited with ${code} after SIGINT`);
     failed = true;

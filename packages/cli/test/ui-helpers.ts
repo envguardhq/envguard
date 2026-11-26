@@ -52,8 +52,13 @@ afterEach(async () => {
   server = undefined;
 });
 
+/** Everything the server wrote to stderr in the current test. */
+export const serverLog: string[] = [];
+
 export async function serve(dir: string, sshRunner?: SshRunner) {
-  server = await startUi({ staticDir: tmpTree({ 'index.html': 'x' }), api: createApi(context(ioFor(dir, sshRunner))) });
+  serverLog.length = 0;
+  const io = { ...ioFor(dir, sshRunner), stderr: (t: string) => void serverLog.push(t) };
+  server = await startUi({ staticDir: tmpTree({ 'index.html': 'x' }), api: createApi(context(io)), log: (l) => serverLog.push(l) });
   const s = server;
   const get = async (path: string) => {
     const r = await fetch(`http://127.0.0.1:${s.port}${path}`, { headers: { 'x-envguard-token': s.token } });

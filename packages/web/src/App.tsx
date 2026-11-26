@@ -5,6 +5,7 @@ import { Layout, type Page } from './Layout.js';
 import { targetProfile } from './model.js';
 import { ReleaseDiff } from './ReleaseDiff.js';
 import { Inspector } from './Inspector.js';
+import { SyncDialog } from './SyncDialog.js';
 import type { Info } from './types.js';
 import { Message } from './ui.js';
 
@@ -16,6 +17,8 @@ export function App() {
   const [token] = useState(takeToken);
   const [info, setInfo] = useState<Info | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const t = useCallback((key: Key, params?: Record<string, string | number>) => translate(lang, key, params), [lang]);
 
   useEffect(() => {
@@ -45,11 +48,22 @@ export function App() {
   else if (!info) content = <p className="text-ink-2">{t('loading')}</p>;
   else if (!info.latest) content = <Message title={t('errorTitle')} text={t('noManifest')} />;
   else if (page === 'diff') content = <ReleaseDiff info={info} t={t} profile={targetProfile(info.profiles)} />;
-  else content = <Inspector info={info} t={t} initialRight={targetProfile(info.profiles)} onSync={() => {}} reloadKey={0} />;
+  else content = <Inspector info={info} t={t} initialRight={targetProfile(info.profiles)} onSync={setSyncing} reloadKey={reloadKey} />;
 
   return (
     <Layout t={t} lang={lang} setLang={setLang} page={page} go={go} project={info?.project ?? null}>
       {content}
+      {syncing && (
+        <SyncDialog
+          profile={syncing}
+          t={t}
+          onClose={() => setSyncing(null)}
+          onDone={() => {
+            setSyncing(null);
+            setReloadKey((k) => k + 1);
+          }}
+        />
+      )}
     </Layout>
   );
 }
