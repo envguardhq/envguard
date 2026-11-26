@@ -17,15 +17,17 @@ export class ApiFailure extends Error {
   }
 }
 
+/** A Uint8Array body goes as application/octet-stream (Send ciphertext), anything else as JSON. */
 export async function call<T>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, body?: unknown): Promise<T> {
+  const raw = body instanceof Uint8Array;
   const res = await fetch(path, {
     method,
     credentials: 'same-origin',
     headers: {
       ...(method !== 'GET' ? { 'X-CSRF-Token': csrf } : {}),
-      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...(body !== undefined ? { 'Content-Type': raw ? 'application/octet-stream' : 'application/json' } : {}),
     },
-    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    ...(body !== undefined ? { body: raw ? (body as Uint8Array<ArrayBuffer>) : JSON.stringify(body) } : {}),
   });
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok) throw new ApiFailure(res.status, typeof data.error === 'string' ? data.error : res.statusText, data);
