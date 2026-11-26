@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getValue, parse, serialize } from '../src/index.js';
+import { getValue, parse, serialize, warnings } from '../src/index.js';
 
 const samples: Record<string, string> = {
   empty: '',
@@ -178,5 +178,29 @@ describe('interpolation is kept verbatim', () => {
     const doc = parse('BASE=https://shop.sk\n' + text);
     expect(getValue(doc, 'K')).toBe(value);
     expect(getValue(doc, 'BASE')).toBe('https://shop.sk');
+  });
+});
+
+describe('duplicate keys', () => {
+  const text = 'A=1\nB=x\nA=2\n# c\nA=3\n';
+
+  it('uses the last occurrence', () => {
+    expect(getValue(parse(text), 'A')).toBe('3');
+  });
+
+  it('warns about every repeated occurrence with line numbers', () => {
+    expect(warnings(parse(text))).toEqual([
+      { code: 'duplicate-key', key: 'A', line: 3, message: 'Duplicate key A on line 3 (first defined on line 1); the last occurrence wins' },
+      { code: 'duplicate-key', key: 'A', line: 5, message: 'Duplicate key A on line 5 (first defined on line 1); the last occurrence wins' },
+    ]);
+  });
+
+  it('never puts values into warning messages', () => {
+    const w = warnings(parse('SECRET=hunter2-sentinel\nSECRET=other-sentinel\n'));
+    expect(JSON.stringify(w)).not.toMatch(/sentinel/);
+  });
+
+  it('returns no warnings for a clean file', () => {
+    expect(warnings(parse('A=1\nB=2\n'))).toEqual([]);
   });
 });

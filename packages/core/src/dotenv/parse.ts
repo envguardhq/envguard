@@ -173,3 +173,32 @@ export function getValue(doc: EnvDocument, key: string): string | undefined {
   }
   return value;
 }
+
+export interface EnvWarning {
+  code: 'duplicate-key' | 'invalid-line';
+  line: number;
+  key?: string;
+  /** Human-readable, English, never contains a value. */
+  message: string;
+}
+
+/** Problems worth telling the operator about. Messages never include values. */
+export function warnings(doc: EnvDocument): EnvWarning[] {
+  const firstLine = new Map<string, number>();
+  const out: EnvWarning[] = [];
+  for (const node of doc.nodes) {
+    if (node.type !== 'entry') continue;
+    const first = firstLine.get(node.key);
+    if (first === undefined) {
+      firstLine.set(node.key, node.line);
+      continue;
+    }
+    out.push({
+      code: 'duplicate-key',
+      key: node.key,
+      line: node.line,
+      message: `Duplicate key ${node.key} on line ${node.line} (first defined on line ${first}); the last occurrence wins`,
+    });
+  }
+  return out;
+}
