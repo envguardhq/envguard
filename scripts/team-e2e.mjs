@@ -6,7 +6,7 @@
  * → users → audit → system → EN. Screenshots go to tmp/shots/team-*.png. Exit 1 on any failure.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -138,6 +138,36 @@ try {
   secrets.add(tokenValue);
   step('token for staging created after 2FA confirmation, shown once');
 
+  // vault: backup gate in System → enable for the project → store the payment key → reveal (2FA window from the token step)
+  const VAULT_VALUE = 'sk_live_e2e_vault_value_42';
+  await page.getByRole('link', { name: 'Systém' }).click();
+  await page.getByRole('button', { name: /Nastaviť zálohu kľúča/ }).click();
+  await page.getByRole('button', { name: 'Vygenerovať koreňový kľúč' }).click();
+  const bundle = (await page.getByTestId('recovery-bundle').textContent()).trim();
+  const groups = bundle.split('-').slice(1);
+  await shot('vault-setup');
+  await page.getByLabel(/Kľúč mám uložený/).check();
+  for (const label of await page.getByText(/^Skupina \d+$/).allTextContents()) {
+    const n = Number(label.replace(/\D/g, ''));
+    await page.getByLabel(label).fill(groups[n - 1]);
+  }
+  await page.getByRole('button', { name: 'Overiť a zapnúť vault' }).click();
+  await page.getByText('Vault je zapnutý').first().waitFor();
+  secrets.add(bundle);
+  step('vault backup gate: recovery key shown once, 2 groups retyped, vault enabled');
+  await page.getByRole('button', { name: 'Otvoriť vault' }).click();
+  await page.getByRole('button', { name: 'Zapnúť vault pre projekt' }).click();
+  await page.getByText(/payments\/gateway/).first().click(); // suggested from the manifest (source: vault:payments/gateway)
+  await page.getByTestId('vault-input').fill(VAULT_VALUE);
+  await page.getByRole('button', { name: 'Uložiť do vaultu' }).click();
+  await page.getByTestId('vault-value').waitFor();
+  if ((await page.getByTestId('vault-value').textContent()).includes(VAULT_VALUE)) throw new Error('vault value shown without reveal');
+  await page.getByRole('button', { name: 'Zobraziť' }).click();
+  await page.getByTestId('vault-value').getByText(VAULT_VALUE).waitFor();
+  await shot('vault');
+  await page.getByRole('button', { name: /Skryť/ }).click();
+  step('vault: project enabled, value stored, shown only after Show (audited)');
+
   // the real CLI against this server: prod with the seeded deploy token, staging with the token from the UI
   const work = join(repo, 'tmp/e2e/shop-backend');
   rmSync(join(repo, 'tmp/e2e'), { recursive: true, force: true });
@@ -151,14 +181,20 @@ try {
   writeFileSync(join(work, '.envguardrc'), `project = shop-backend\nmanifest = ./env.manifest.json\n\n[profile.prod]\npath = ./prod.env\nenv = prod\n\n[profile.staging]\npath = ./staging.env\nenv = staging\n`);
   const cli = (args, token) => spawnSync(process.execPath, [join(repo, 'packages/cli/dist/index.js'), ...args], { cwd: work, encoding: 'utf8', env: { ...process.env, HOME: join(repo, 'tmp/e2e'), ENVGUARD_REGISTRY: URL0, ENVGUARD_TOKEN: token, NO_COLOR: '1' } });
   for (const [env, token] of [['prod', creds.deploy], ['staging', tokenValue]]) {
-    const r = cli(['sync', '--profile', env, '--to', '1.30.0', '--accept-defaults', '--non-interactive', '--confirm', env, '--set', 'SENTRY_DSN=https://k@sentry.example.com/1', '--set', `PAYMENT_API_KEY=sk_live_${SENTINEL}`], token);
+    // prod gets PAYMENT_API_KEY from the vault (deploy token: vault:read for prod); staging has no vault value → given here
+    const extra = env === 'staging' ? ['--set', `PAYMENT_API_KEY=sk_live_${SENTINEL}`] : [];
+    const r = cli(['sync', '--profile', env, '--to', '1.30.0', '--accept-defaults', '--non-interactive', '--confirm', env, '--set', 'SENTRY_DSN=https://k@sentry.example.com/1', ...extra], token);
     const out = r.stdout + r.stderr;
-    for (const x of secrets) if (x && out.includes(x)) throw new Error(`CLI output for ${env} contains a secret`);
+    for (const x of [...secrets, VAULT_VALUE]) if (x && out.includes(x)) throw new Error(`CLI output for ${env} contains a secret`);
     if (r.status !== 0 || !/Snapshot sent/.test(r.stdout)) throw new Error(`CLI sync ${env} → ${r.status}\n${out}`);
+    if (env === 'prod' && (!/PAYMENT_API_KEY {2}from vault payments\/gateway/.test(r.stdout) || !readFileSync(join(work, 'prod.env'), 'utf8').includes(`PAYMENT_API_KEY=${VAULT_VALUE}`))) {
+      throw new Error(`prod did not get the key from the vault\n${out}`);
+    }
   }
+  secrets.add(VAULT_VALUE);
   const denied = cli(['sync', '--profile', 'staging', '--to', '1.30.0', '--accept-defaults', '--non-interactive', '--confirm', 'staging', '--dry-run'], creds.deploy);
   if (denied.status !== 0) throw new Error(`dry run with the prod token failed: ${denied.stderr}`);
-  step('CLI: manifest 1.30.0 from the registry, sync prod + staging, snapshots sent (fingerprints only)');
+  step('CLI: manifest from the registry; prod sync takes PAYMENT_API_KEY from the vault; staging sync; snapshots sent');
 
   await page.getByRole('link', { name: 'Environment Inspector' }).click();
   await page.getByText('DATABASE_URL').first().waitFor();

@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Badge, Message, PageHeader } from '../ui.js';
 import { api } from './api.js';
 import type { Screen } from './TeamApp.js';
-import { Panel } from './ui.js';
+import { Panel, btn, input } from './ui.js';
 
 interface SystemInfo {
   version: string;
@@ -51,6 +51,7 @@ export function System({ s }: { s: Screen }) {
             <Row label={t('reauthWindow')}>5 min</Row>
           </div>
         </Panel>
+        <VaultCard s={s} />
         <Panel title={<span className="flex items-center gap-2">{t('licence')} <Badge tone="neutral">Community</Badge></span>}>
           <div className="px-5 pb-4">
             <Row label={t('edition')}>Community</Row>
@@ -59,5 +60,76 @@ export function System({ s }: { s: Screen }) {
         </Panel>
       </div>
     </>
+  );
+}
+
+interface VaultInfo {
+  state: 'disabled' | 'locked' | 'ready';
+  problem: string | null;
+  provider: string;
+  encryption: string;
+  backupMethod: string | null;
+  confirmedAt: string | null;
+  lastRecoveryTestAt: string | null;
+  projects: { slug: string; enabled: boolean }[];
+}
+
+function VaultCard({ s }: { s: Screen }) {
+  const { t, lang, go } = s;
+  const [v, setV] = useState<VaultInfo | null>(null);
+  const [bundle, setBundle] = useState('');
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [reload, setReload] = useState(0);
+  useEffect(() => {
+    api.get<VaultInfo>('/api/v1/vault').then(setV, () => {});
+  }, [reload]);
+  if (!v) return null;
+  const fmt = (x: string | null) => (x ? new Intl.DateTimeFormat(lang, { dateStyle: 'medium' }).format(new Date(x)) : '—');
+  const tone = v.state === 'ready' ? 'added' : v.state === 'locked' ? 'removed' : 'neutral';
+  return (
+    <Panel title={<span className="flex items-center gap-2">Vault <Badge tone={tone}>{t(`vaultState_${v.state}` as never)}</Badge></span>}>
+      <div className="px-5 pb-5 flex flex-col">
+        <Row label={t('vaultRootKey')}>{v.provider}</Row>
+        <Row label={t('vaultEncryptionLabel')}><span className="font-mono text-[13px]">{v.encryption}</span></Row>
+        <Row label={t('vaultBackup')}>{v.backupMethod ? `${t('vsA')} · ${fmt(v.confirmedAt)}` : '—'}</Row>
+        <Row label={t('vaultLastTest')}>{fmt(v.lastRecoveryTestAt)}</Row>
+        {v.state === 'disabled' && (
+          <div className="mt-3 bg-changed-bg border border-[#FEDF89] rounded-[12px] p-4 text-sm text-changed flex flex-col gap-2 items-start">
+            <strong>{t('vaultNoBackup')}</strong>
+            <button type="button" className={btn.link} onClick={() => go('/vault/setup')}>{t('vaultSetupLink')} →</button>
+          </div>
+        )}
+        {v.state === 'locked' && <p className="m-0 mt-3 text-sm text-removed">{v.problem}</p>}
+        {v.state !== 'disabled' && (
+          <form
+            className="mt-3 flex flex-col gap-2"
+            autoComplete="off"
+            onSubmit={(e) => {
+              e.preventDefault();
+              api.post('/api/v1/vault/recovery-test', { bundle }).then(
+                () => {
+                  setBundle('');
+                  setMsg({ ok: true, text: t('vaultTestOk') });
+                  setReload((x) => x + 1);
+                },
+                (err: Error) => setMsg({ ok: false, text: err.message }),
+              );
+            }}
+          >
+            <span className="text-sm font-semibold">{t('vaultTest')}</span>
+            <div className="flex gap-2">
+              <input className={`${input} font-mono`} type="password" placeholder="EGRK1-…" value={bundle} onChange={(e) => setBundle(e.target.value)} aria-label={t('vaultTest')} />
+              <button type="submit" className={btn.secondary}>{t('vaultTestRun')}</button>
+            </div>
+            {msg && <span className={`text-sm ${msg.ok ? 'text-added' : 'text-removed'}`}>{msg.text}</span>}
+          </form>
+        )}
+        <span className="mt-4 text-sm font-semibold">{t('vaultProjects')}</span>
+        {v.projects.map((p) => (
+          <Row key={p.slug} label={p.slug}>{p.enabled ? '✓' : '—'}</Row>
+        ))}
+        <span className="mt-3 text-xs text-ink-2">{t('vaultRotationLater')}</span>
+      </div>
+    </Panel>
   );
 }
