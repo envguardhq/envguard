@@ -25,7 +25,7 @@ export interface AuthToken {
 
 export async function createToken(
   db: Db,
-  input: { organizationId: string; type: TokenType; name: string; scopes: Scope[]; projectId?: string; env?: string; expiresAt?: Date },
+  input: { organizationId: string; type: TokenType; name: string; scopes: Scope[]; projectId?: string; env?: string; expiresAt?: Date; createdByUserId?: string },
 ): Promise<{ id: string; token: string }> {
   if (input.type === 'deploy' && (!input.projectId || !input.expiresAt)) throw new Error('A deploy token needs a project and an expiry');
   if (!input.scopes.length) throw new Error('A token needs at least one scope');
@@ -41,6 +41,7 @@ export async function createToken(
       projectId: input.projectId ?? null,
       env: input.env ?? null,
       expiresAt: input.expiresAt ?? null,
+      createdByUserId: input.createdByUserId ?? null,
     })
     .returning({ id: tokens.id });
   return { id: (row as { id: string }).id, token };

@@ -1,0 +1,286 @@
+/** Team web API: audit log, projects, users, tokens, system. Values of secrets never pass through here. */
+import { and, desc, eq, gte, inArray, lt, sql, type SQL } from 'drizzle-orm';
+import type { Hono } from 'hono';
+import { ROLE_PERMISSIONS, hashPassword, revokeSessions, temporaryPassword } from '../auth.js';
+import { createProject, findProject } from '../admin.js';
+import { AUDIT_ACTIONS, ROLES, SCOPES, auditEvents, manifests, projects, tokens, users, type Role, type Scope } from '../db/schema.js';
+import { fail, isUniqueViolation, type AppCtx, type Ctx, type Env } from '../http.js';
+import { createToken, type TokenType } from '../tokens.js';
+import { compareVersions } from '@envguard/core';
+import { VERSION } from '../version.js';
+
+const SLUG = /^[a-z0-9][a-z0-9._-]{0,99}$/;
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+async function body(c: Ctx): Promise<Record<string, unknown>> {
+  const data = await c.req.json().catch(() => undefined);
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw fail(400, 'Body must be a JSON object');
+  return data as Record<string, unknown>;
+}
+const str = (v: unknown, name: string, max = 200): string => {
+  if (typeof v !== 'string' || !v.trim() || v.length > max) throw fail(400, `${name} must be a non-empty string (max ${max})`);
+  return v.trim();
+};
+
+export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
+  const { db } = ctx;
+
+  async function listAudit(c: Ctx, organizationId: string, projectId?: string) {
+    const where: SQL[] = [eq(auditEvents.organizationId, organizationId)];
+    if (projectId) where.push(eq(auditEvents.projectId, projectId));
+    const action = c.req.query('action');
+    if (action !== undefined && action !== '') {
+      if (!(AUDIT_ACTIONS as readonly string[]).includes(action)) throw fail(400, `Unknown action (one of ${AUDIT_ACTIONS.join(', ')})`);
+      where.push(eq(auditEvents.action, action));
+    }
+    for (const [name, op] of [['since', gte], ['until', lt]] as const) {
+      const v = c.req.query(name);
+      if (v === undefined || v === '') continue;
+      const d = new Date(v);
+      if (Number.isNaN(d.getTime())) throw fail(400, `${name} must be an ISO date`);
+      where.push(op(auditEvents.occurredAt, d));
+    }
+    const limit = Math.min(Math.max(Number(c.req.query('limit') ?? 100) || 100, 1), 500);
+    const events = await db
+      .select({
+        id: auditEvents.id,
+        occurredAt: auditEvents.occurredAt,
+        actorType: auditEvents.actorType,
+        actorId: auditEvents.actorId,
+        action: auditEvents.action,
+        targetId: auditEvents.targetId,
+        projectId: auditEvents.projectId,
+        env: auditEvents.env,
+        key: auditEvents.key,
+        fromVersion: auditEvents.fromVersion,
+        toVersion: auditEvents.toVersion,
+        host: auditEvents.host,
+      })
+      .from(auditEvents)
+      .where(and(...where))
+      .orderBy(desc(auditEvents.occurredAt), desc(auditEvents.id))
+      .limit(limit);
+    // readable names for the web: users by e-mail, tokens by name, projects by slug
+    const ids = [...new Set(events.flatMap((e) => [e.actorId, e.targetId]).filter((x): x is string => !!x))];
+    const pids = [...new Set(events.map((e) => e.projectId).filter((x): x is string => !!x))];
+    const [us, ts, ps] = await Promise.all([
+      ids.length ? db.select({ id: users.id, label: users.email }).from(users).where(and(eq(users.organizationId, organizationId), inArray(users.id, ids))) : [],
+      ids.length ? db.select({ id: tokens.id, label: tokens.name }).from(tokens).where(and(eq(tokens.organizationId, organizationId), inArray(tokens.id, ids))) : [],
+      pids.length ? db.select({ id: projects.id, label: projects.slug }).from(projects).where(and(eq(projects.organizationId, organizationId), inArray(projects.id, pids))) : [],
+    ]);
+    const label = new Map([...us, ...ts, ...ps].map((r) => [r.id, r.label]));
+    return events.map(({ projectId: pid, ...e }) => ({
+      ...e,
+      actorLabel: e.actorId ? (label.get(e.actorId) ?? null) : null,
+      targetLabel: e.targetId ? (label.get(e.targetId) ?? null) : null,
+      project: pid ? (label.get(pid) ?? null) : null,
+    }));
+  }
+
+  app.get('/api/v1/projects/:p/audit', async (c) => {
+    const p = await ctx.project(c, 'audit:read');
+    return c.json({ project: p.slug, events: await listAudit(c, p.organizationId, p.id) });
+  });
+
+  app.get('/api/v1/audit', async (c) => {
+    const u = ctx.user(c, 'audit:read');
+    const slug = c.req.query('project');
+    const p = slug ? await findProject(db, u.organizationId, slug) : undefined;
+    if (slug && !p) throw fail(404, 'Project not found');
+    return c.json({ events: await listAudit(c, u.organizationId, p?.id) });
+  });
+
+  // --- projects --------------------------------------------------------------------------------------------------
+  app.get('/api/v1/projects', async (c) => {
+    const u = ctx.user(c, 'manifest:read');
+    const rows = await db
+      .select({ id: projects.id, slug: projects.slug, name: projects.name, createdAt: projects.createdAt })
+      .from(projects)
+      .where(eq(projects.organizationId, u.organizationId))
+      .orderBy(projects.slug);
+    const versions = await db
+      .select({ projectId: manifests.projectId, version: manifests.version, publishedAt: manifests.publishedAt })
+      .from(manifests)
+      .where(eq(manifests.organizationId, u.organizationId));
+    return c.json({
+      projects: rows.map(({ id, ...p }) => {
+        const vs = versions.filter((v) => v.projectId === id).sort((a, b) => compareVersions(a.version, b.version));
+        return { ...p, versions: vs.length, latestVersion: vs.at(-1)?.version ?? null, lastPublishedAt: vs.at(-1)?.publishedAt ?? null };
+      }),
+    });
+  });
+
+  app.post('/api/v1/projects', async (c) => {
+    const u = ctx.user(c, 'project:create');
+    const b = await body(c);
+    const slug = str(b.slug, 'slug', 100);
+    if (!SLUG.test(slug)) throw fail(400, 'slug: lowercase letters, digits, . _ - (as project in env.schema.yaml)');
+    const name = b.name === undefined ? slug : str(b.name, 'name');
+    if (await findProject(db, u.organizationId, slug)) throw fail(409, `Project ${slug} already exists`);
+    const p = await createProject(db, { slug, name, organizationId: u.organizationId });
+    await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'project.create', projectId: p.id });
+    return c.json({ slug, name }, 201);
+  });
+
+  // --- users -----------------------------------------------------------------------------------------------------
+  const userView = (r: typeof users.$inferSelect) => ({
+    id: r.id,
+    email: r.email,
+    name: r.name,
+    role: r.role,
+    totp: r.totpEnabledAt !== null,
+    mustChangePassword: r.mustChangePassword,
+    disabled: r.disabledAt !== null,
+    lastLoginAt: r.lastLoginAt,
+    createdAt: r.createdAt,
+  });
+
+  app.get('/api/v1/users', async (c) => {
+    const u = ctx.user(c, 'users:manage');
+    const rows = await db.select().from(users).where(eq(users.organizationId, u.organizationId)).orderBy(users.email);
+    return c.json({ users: rows.map(userView), roles: ROLES.map((r) => ({ role: r, permissions: ROLE_PERMISSIONS[r] })) });
+  });
+
+  app.post('/api/v1/users', async (c) => {
+    const u = ctx.user(c, 'users:manage');
+    ctx.requireReauth(c);
+    const b = await body(c);
+    const email = str(b.email, 'email').toLowerCase();
+    if (!EMAIL.test(email)) throw fail(400, 'email is not an e-mail address');
+    const role = b.role as Role;
+    if (!ROLES.includes(role)) throw fail(400, `role must be one of ${ROLES.join(', ')}`);
+    const password = temporaryPassword();
+    let row;
+    try {
+      [row] = await db
+        .insert(users)
+        .values({ organizationId: u.organizationId, email, name: b.name === undefined ? email : str(b.name, 'name'), role, passwordHash: await hashPassword(password), mustChangePassword: true })
+        .returning();
+    } catch (e) {
+      if (isUniqueViolation(e)) throw fail(409, 'A user with this e-mail already exists');
+      throw e;
+    }
+    if (!row) throw new Error('insert returned nothing');
+    await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'user.create', targetId: row.id });
+    // the temporary password is shown once; it must be changed (and TOTP set up) at the first login
+    return c.json({ user: userView(row), temporaryPassword: password }, 201);
+  });
+
+  app.patch('/api/v1/users/:id', async (c) => {
+    const u = ctx.user(c, 'users:manage');
+    ctx.requireReauth(c);
+    const b = await body(c);
+    const id = c.req.param('id');
+    const [target] = await db.select().from(users).where(and(eq(users.organizationId, u.organizationId), eq(users.id, id)));
+    if (!target) throw fail(404, 'User not found');
+    const set: Partial<typeof users.$inferInsert> = {};
+    if (b.role !== undefined) {
+      if (!ROLES.includes(b.role as Role)) throw fail(400, `role must be one of ${ROLES.join(', ')}`);
+      if (id === u.id && b.role !== 'admin') throw fail(400, 'You cannot take the admin role from yourself');
+      set.role = b.role as Role;
+    }
+    if (b.disabled !== undefined) {
+      if (typeof b.disabled !== 'boolean') throw fail(400, 'disabled must be true or false');
+      if (id === u.id && b.disabled) throw fail(400, 'You cannot disable yourself');
+      set.disabledAt = b.disabled ? ctx.now() : null;
+    }
+    let password: string | undefined;
+    if (b.resetPassword === true) {
+      password = temporaryPassword();
+      set.passwordHash = await hashPassword(password);
+      set.mustChangePassword = true;
+    }
+    if (b.resetTotp === true) Object.assign(set, { totpSecret: null, totpEnabledAt: null, totpLastStep: null });
+    if (!Object.keys(set).length) throw fail(400, 'Nothing to change (role, disabled, resetPassword, resetTotp)');
+    const [row] = await db.update(users).set(set).where(and(eq(users.organizationId, u.organizationId), eq(users.id, id))).returning();
+    if (set.disabledAt || password || b.resetTotp === true) await revokeSessions(db, u.organizationId, id, ctx.now());
+    await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'user.update', targetId: id });
+    return c.json({ user: userView(row as typeof users.$inferSelect), ...(password ? { temporaryPassword: password } : {}) });
+  });
+
+  // --- tokens ----------------------------------------------------------------------------------------------------
+  app.get('/api/v1/tokens', async (c) => {
+    const u = ctx.user(c, 'tokens:manage');
+    const rows = await db
+      .select({
+        id: tokens.id,
+        type: tokens.type,
+        name: tokens.name,
+        scopes: tokens.scopes,
+        project: projects.slug,
+        env: tokens.env,
+        expiresAt: tokens.expiresAt,
+        lastUsedAt: tokens.lastUsedAt,
+        revokedAt: tokens.revokedAt,
+        createdAt: tokens.createdAt,
+        createdBy: users.email,
+      })
+      .from(tokens)
+      .leftJoin(projects, and(eq(projects.organizationId, tokens.organizationId), eq(projects.id, tokens.projectId)))
+      .leftJoin(users, and(eq(users.organizationId, tokens.organizationId), eq(users.id, tokens.createdByUserId)))
+      .where(eq(tokens.organizationId, u.organizationId))
+      .orderBy(desc(tokens.createdAt));
+    return c.json({ tokens: rows, scopes: SCOPES });
+  });
+
+  app.post('/api/v1/tokens', async (c) => {
+    const u = ctx.user(c, 'tokens:manage');
+    ctx.requireReauth(c);
+    const b = await body(c);
+    const type = (b.type ?? 'deploy') as TokenType;
+    if (type !== 'deploy' && type !== 'pat') throw fail(400, 'type must be deploy or pat');
+    const scopes = b.scopes;
+    if (!Array.isArray(scopes) || !scopes.length || scopes.some((s) => !(SCOPES as readonly string[]).includes(s as string))) {
+      throw fail(400, `scopes: a non-empty list from ${SCOPES.join(', ')}`);
+    }
+    // a user cannot hand out more than they may do themselves
+    const beyond = (scopes as string[]).filter((s) => !u.permissions.has(s));
+    if (beyond.length) throw fail(403, `Your role cannot grant ${beyond.join(', ')}`);
+    const days = Number(b.expiresDays ?? 90);
+    if (!Number.isInteger(days) || days < 1 || days > 3650) throw fail(400, 'expiresDays must be 1–3650');
+    const slug = b.project === undefined || b.project === null || b.project === '' ? undefined : str(b.project, 'project');
+    const p = slug ? await findProject(db, u.organizationId, slug) : undefined;
+    if (slug && !p) throw fail(404, 'Project not found');
+    if (type === 'deploy' && !p) throw fail(400, 'A deploy token needs a project');
+    const env = b.env === undefined || b.env === null || b.env === '' ? undefined : str(b.env, 'env', 64);
+    const now = ctx.now();
+    const t = await createToken(db, {
+      organizationId: u.organizationId,
+      type,
+      name: str(b.name ?? `${type} ${slug ?? ''}`.trim(), 'name'),
+      scopes: scopes as Scope[],
+      expiresAt: new Date(now.getTime() + days * 86_400_000),
+      createdByUserId: u.id,
+      ...(p ? { projectId: p.id } : {}),
+      ...(env ? { env } : {}),
+    });
+    await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'token.create', targetId: t.id, projectId: p?.id ?? null, env: env ?? null });
+    return c.json({ id: t.id, token: t.token }, 201);
+  });
+
+  app.delete('/api/v1/tokens/:id', async (c) => {
+    const u = ctx.user(c, 'tokens:manage');
+    const id = c.req.param('id');
+    const [row] = await db
+      .update(tokens)
+      .set({ revokedAt: ctx.now() })
+      .where(and(eq(tokens.organizationId, u.organizationId), eq(tokens.id, id), sql`${tokens.revokedAt} is null`))
+      .returning({ id: tokens.id, projectId: tokens.projectId });
+    if (!row) throw fail(404, 'Token not found or already revoked');
+    await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'token.revoke', targetId: id, projectId: row.projectId });
+    return c.json({ revoked: true });
+  });
+
+  // --- system ----------------------------------------------------------------------------------------------------
+  app.get('/api/v1/system', async (c) => {
+    ctx.user(c, 'system:manage');
+    const pg = await ctx.sql.query<{ v: string }>('show server_version');
+    const migrations = await ctx.sql.query<{ name: string; applied_at: string }>('select name, applied_at from envguard_migrations order by name');
+    return c.json({
+      version: VERSION,
+      edition: 'community',
+      database: { postgres: pg.rows[0]?.v ?? null, migrations: migrations.rows.map((m) => ({ name: m.name, appliedAt: m.applied_at })) },
+      audit: { retentionDays: 90 },
+    });
+  });
+}

@@ -5,12 +5,22 @@
  * cannot express PARTITION BY, so that clause is hand-written in the migration (see migrations/).
  */
 import { sql } from 'drizzle-orm';
-import { check, foreignKey, index, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { boolean, check, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { uuidv7 } from '../ids.js';
 
 export const TOKEN_TYPES = ['pat', 'deploy'] as const;
-export const SCOPES = ['manifest:publish', 'manifest:read', 'env:report', 'env:read', 'audit:read'] as const;
-export const AUDIT_ACTIONS = ['publish', 'sync', 'generate', 'rename', 'remove', 'token.create', 'token.revoke'] as const;
+export const SCOPES = ['manifest:publish', 'manifest:read', 'env:report', 'env:read', 'audit:read', 'vault:read'] as const;
+export const ROLES = ['admin', 'maintainer', 'operator', 'viewer'] as const;
+export const AUDIT_ACTIONS = [
+  'publish', 'sync', 'generate', 'rename', 'remove',
+  'token.create', 'token.revoke',
+  'login', 'login.failed', 'logout', 'reauth', 'totp.enroll', 'password.change',
+  'user.create', 'user.update', 'project.create',
+  'snapshot', 'fingerprint_key.read',
+  'vault.setup', 'vault.recover', 'vault.recovery_test', 'vault.write', 'vault.reveal', 'vault.read', 'vault.rollback',
+  'send.create', 'send.open', 'send.revoke',
+] as const;
+export type Role = (typeof ROLES)[number];
 export type Scope = (typeof SCOPES)[number];
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
@@ -58,6 +68,7 @@ export const tokens = pgTable(
     expiresAt: timestamp('expires_at', { withTimezone: true }),
     lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    createdByUserId: uuid('created_by_user_id'),
     createdAt: createdAt(),
   },
   (t) => [
@@ -115,7 +126,65 @@ export const auditEvents = pgTable(
   (t) => [
     primaryKey({ columns: [t.organizationId, t.occurredAt, t.id] }),
     index('audit_events_org_project_time').on(t.organizationId, t.projectId, t.occurredAt),
-    check('audit_events_actor_type', sql`${t.actorType} in ('user', 'token', 'system')`),
+    check('audit_events_actor_type', sql`${t.actorType} in ('user', 'token', 'system', 'anonymous')`),
     check('audit_events_action', sql`${t.action} in (${list(AUDIT_ACTIONS)})`),
+  ],
+);
+
+export const users = pgTable(
+  'users',
+  {
+    organizationId: uuid('organization_id').notNull().references(() => organizations.id),
+    id: id(),
+    /** Stored lower-case; login is by e-mail. */
+    email: text('email').notNull(),
+    name: text('name').notNull(),
+    role: text('role').notNull(),
+    /** argon2id (PHC string). Never leaves the server. */
+    passwordHash: text('password_hash').notNull(),
+    mustChangePassword: boolean('must_change_password').notNull().default(false),
+    /** Base32 TOTP secret; set during enrollment, active once totp_enabled_at is set. Never leaves the server after enrollment. */
+    totpSecret: text('totp_secret'),
+    totpEnabledAt: timestamp('totp_enabled_at', { withTimezone: true }),
+    /** Last accepted TOTP time step – a code is never accepted twice. */
+    totpLastStep: integer('totp_last_step'),
+    failedLogins: integer('failed_logins').notNull().default(0),
+    lockedUntil: timestamp('locked_until', { withTimezone: true }),
+    disabledAt: timestamp('disabled_at', { withTimezone: true }),
+    lastLoginAt: timestamp('last_login_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.organizationId, t.id] }),
+    // global on purpose: login finds the user (and so the organization) by e-mail
+    uniqueIndex('users_email').on(t.email),
+    check('users_role', sql`${t.role} in (${list(ROLES)})`),
+    check('users_email_lower', sql`${t.email} = lower(${t.email})`),
+  ],
+);
+
+export const sessions = pgTable(
+  'sessions',
+  {
+    organizationId: uuid('organization_id').notNull(),
+    id: id(),
+    userId: uuid('user_id').notNull(),
+    /** SHA-256 (hex) of the cookie value; the cookie value itself is never stored. */
+    tokenHash: text('token_hash').notNull(),
+    csrfToken: text('csrf_token').notNull(),
+    createdAt: createdAt(),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    reauthAt: timestamp('reauth_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    ip: text('ip'),
+    userAgent: text('user_agent'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.organizationId, t.id] }),
+    foreignKey({ columns: [t.organizationId, t.userId], foreignColumns: [users.organizationId, users.id] }),
+    uniqueIndex('sessions_token_hash').on(t.tokenHash),
+    index('sessions_org_user').on(t.organizationId, t.userId),
+    check('sessions_token_hash_hex', sql`${t.tokenHash} ~ '^[0-9a-f]{64}$'`),
   ],
 );

@@ -82,8 +82,9 @@ describe('migrate', () => {
       from pg_index i join pg_class c on c.oid = i.indrelid join pg_namespace n on n.oid = c.relnamespace
       join pg_attribute a on a.attrelid = i.indrelid and a.attnum = i.indkey[0]
       where n.nspname = 'public' and c.relname not like 'audit_events_y%'`);
-    // exceptions: organizations is the tenant itself, tokens_hash is the global token lookup, envguard_migrations is not tenant data
-    const allowed = new Set(['organizations_pkey', 'tokens_hash', 'envguard_migrations_pkey']);
+    // exceptions (WORKLOG → Návrhy na zmenu rozhodnutí): organizations is the tenant itself; global lookups that find the
+    // organization – token hash, session cookie hash, login e-mail; envguard_migrations is not tenant data
+    const allowed = new Set(['organizations_pkey', 'tokens_hash', 'sessions_token_hash', 'users_email', 'envguard_migrations_pkey']);
     const bad = idx.rows.filter((r) => r.first !== 'organization_id' && !allowed.has(r.index));
     expect(bad).toEqual([]);
     const enums = await pg.query(`select 1 from pg_type where typtype = 'e'`);

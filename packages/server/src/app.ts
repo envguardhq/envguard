@@ -1,19 +1,26 @@
 /**
- * REST API v1 (docs/ANALYSIS.md → Centrálny server a Web UI). Every route needs a token with the right scope;
- * a project is always looked up inside the token's organization, so another organization's project is simply "not found".
- * Responses never contain token hashes or the project's fingerprint_key; audit rows never contain values.
+ * REST API v1 + the team web (docs/ANALYSIS.md → Centrálny server a Web UI).
+ * Who is calling: `Authorization: Bearer egp_/egd_…` (CLI, CI) or the __Host-eg_session cookie (web).
+ * Cookie requests that change something need X-CSRF-Token and a same-origin Origin header.
+ * A user who still has to change the password or set up 2FA can only reach /api/v1/auth/*.
+ * A project is always looked up inside the caller's organization – another organization's project is "not found".
  */
-import { and, desc, eq, gte, lt, type SQL } from 'drizzle-orm';
-import { Hono, type Context } from 'hono';
-import { bodyLimit } from 'hono/body-limit';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { extname, join, normalize, sep } from 'node:path';
+import { Hono } from 'hono';
+import { getCookie } from 'hono/cookie';
 import { HTTPException } from 'hono/http-exception';
-import { compareVersions, diffManifests, isVersion, manifestHash, parseManifest, type Manifest } from '@envguard/core';
+import { REAUTH_MS, SESSION_COOKIE, safeEqual, sessionPrincipal, type Principal } from './auth.js';
 import { findProject } from './admin.js';
 import { ensureAuditPartitions } from './db/audit-partitions.js';
 import type { Db } from './db/client.js';
 import type { SqlClient } from './db/migrate.js';
-import { AUDIT_ACTIONS, auditEvents, manifests, type Scope } from './db/schema.js';
-import { authenticate, type AuthToken } from './tokens.js';
+import { auditEvents } from './db/schema.js';
+import { ApiError, fail, type AppCtx, type Env } from './http.js';
+import { authRoutes } from './routes/auth.js';
+import { manageRoutes } from './routes/manage.js';
+import { registryRoutes } from './routes/registry.js';
+import { authenticate } from './tokens.js';
 
 export interface AppOptions {
   db: Db;
@@ -21,35 +28,24 @@ export interface AppOptions {
   sql: SqlClient;
   now?: () => Date;
   log?: (line: string) => void;
+  /** Built web UI (packages/web → dist); served with the team-mode marker. */
+  webDir?: string;
 }
 
-type Env = { Variables: { token: AuthToken } };
-const fail = (status: 400 | 401 | 403 | 404 | 409 | 413 | 415, message: string) => new HTTPException(status, { message });
-const isUniqueViolation = (e: unknown): boolean => {
-  for (let x = e as { code?: string; cause?: unknown } | undefined; x; x = x.cause as typeof x) if (x.code === '23505') return true;
-  return false;
+const PUBLIC = new Set(['/api/v1/auth/login']);
+const SECURITY = {
+  'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
 };
-
-const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
-
-/** parseManifest checks presence only; a published version is immutable, so its shape is checked here. Unknown fields stay allowed. */
-function shapeProblem(m: Manifest): string | null {
-  if (typeof m.project !== 'string') return 'project must be a string';
-  if (!isObject(m.vars)) return 'vars must be an object';
-  for (const [key, spec] of Object.entries(m.vars)) {
-    if (!isObject(spec) || typeof spec.kind !== 'string') return `vars.${key} must be an object with a kind`;
-  }
-  if (!Array.isArray(m.migrations)) return 'migrations must be an array';
-  for (const [i, x] of (m.migrations as unknown[]).entries()) {
-    if (!isObject(x) || typeof x.since !== 'string' || !isVersion(x.since)) return `migrations[${i}] needs since: <version>`;
-    if ('rename' in x && (typeof x.rename !== 'string' || typeof x.to !== 'string')) return `migrations[${i}]: rename and to must be strings`;
-    if ('remove' in x && typeof x.remove !== 'string') return `migrations[${i}]: remove must be a string`;
-  }
-  return null;
-}
+const TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ico': 'image/x-icon', '.json': 'application/json',
+};
 
 export function createApp(opts: AppOptions) {
   const now = opts.now ?? (() => new Date());
+  const log = opts.log ?? (() => {});
   const { db } = opts;
   const app = new Hono<Env>();
 
@@ -62,163 +58,108 @@ export function createApp(opts: AppOptions) {
     prepared.add(month);
   };
 
+  const ctx: AppCtx = {
+    db,
+    sql: opts.sql,
+    now,
+    log,
+    prepareAudit,
+    async audit(event, tx) {
+      const occurredAt = event.occurredAt ?? now();
+      if (!tx) await prepareAudit(occurredAt); // inside a transaction DDL on another connection could wait on it forever
+      await (tx ?? db).insert(auditEvents).values({ ...event, occurredAt });
+    },
+    async project(c, permission) {
+      const principal = c.get('principal');
+      if (!principal.permissions.has(permission)) throw fail(403, principal.kind === 'token' ? `Token lacks scope ${permission}` : `Your role does not allow ${permission}`);
+      const p = await findProject(db, principal.organizationId, c.req.param('p') ?? '');
+      if (!p) throw fail(404, 'Project not found');
+      if (principal.projectId && principal.projectId !== p.id) throw fail(403, 'Token is not valid for this project');
+      return { ...p, organizationId: principal.organizationId, principal };
+    },
+    user(c, permission) {
+      const p = c.get('principal');
+      if (p.kind !== 'user' || !p.session || !p.user) throw fail(403, 'Sign in to the web to do this (tokens cannot)');
+      if (permission && !p.permissions.has(permission)) throw fail(403, `Your role does not allow ${permission}`);
+      return p as ReturnType<AppCtx['user']>;
+    },
+    requireReauth(c) {
+      const s = c.get('principal').session;
+      if (!s?.reauthAt || now().getTime() - s.reauthAt.getTime() > REAUTH_MS) throw fail(403, 'Confirm with a code from your authenticator app', { reauthRequired: true });
+    },
+    actor(c) {
+      const p = c.get('principal');
+      return { actorType: p.kind, actorId: p.id };
+    },
+  };
+
   app.onError((e, c) => {
+    if (e instanceof ApiError) return c.json({ error: e.message, ...e.extra }, e.status);
     if (e instanceof HTTPException) return c.json({ error: e.message }, e.status);
     // Drizzle wraps driver errors with the SQL and its parameters (token hashes…) – log only the innermost driver error
     let root: Error = e;
     while (root.cause instanceof Error) root = root.cause;
-    opts.log?.(`envguard-server: internal error: ${root.name}: ${root.message}`);
+    log(`envguard-server: internal error: ${root.name}: ${root.message}`);
     return c.json({ error: 'Internal error' }, 500);
   });
-  app.notFound((c) => c.json({ error: 'Not found' }, 404));
 
-  app.use('/api/v1/*', async (c, next) => {
-    const token = await authenticate(db, c.req.header('authorization'), now());
-    if (!token) throw fail(401, 'Missing, unknown or expired token');
-    c.set('token', token);
+  app.use('/api/*', async (c, next) => {
+    for (const [k, v] of Object.entries(SECURITY)) c.header(k, v);
+    c.header('Cache-Control', 'no-store');
     await next();
   });
 
-  /** The project from the path, checked against the token's organization, project binding and scope. */
-  async function project(c: Context<Env>, scope: Scope) {
-    const token = c.get('token');
-    if (!token.scopes.includes(scope)) throw fail(403, `Token lacks scope ${scope}`);
-    const p = await findProject(db, token.organizationId, c.req.param('p') ?? '');
-    if (!p) throw fail(404, 'Project not found');
-    if (token.projectId && token.projectId !== p.id) throw fail(403, 'Token is not valid for this project');
-    return { ...p, organizationId: token.organizationId, token };
-  }
+  app.use('/api/v1/*', async (c, next) => {
+    if (PUBLIC.has(c.req.path)) return next();
+    let principal: Principal | null = null;
+    const bearer = c.req.header('authorization');
+    if (bearer !== undefined) {
+      const t = await authenticate(db, bearer, now());
+      if (t) principal = { kind: 'token', organizationId: t.organizationId, id: t.id, permissions: new Set(t.scopes), projectId: t.projectId, env: t.env };
+    } else {
+      principal = await sessionPrincipal(db, getCookie(c, SESSION_COOKIE), now());
+      if (principal && !['GET', 'HEAD'].includes(c.req.method)) {
+        const origin = c.req.header('origin');
+        if (origin !== undefined && new URL(origin).host !== c.req.header('host')) throw fail(403, 'Cross-origin request refused');
+        if (!safeEqual(c.req.header('x-csrf-token') ?? '', principal.session?.csrf ?? '')) throw fail(403, 'Missing or wrong CSRF token – reload the page');
+      }
+      if (principal?.session?.setupRequired.length && !c.req.path.startsWith('/api/v1/auth/')) {
+        throw fail(403, 'Finish setting up your account first', { setupRequired: principal.session.setupRequired });
+      }
+    }
+    if (!principal) throw fail(401, bearer !== undefined ? 'Missing, unknown or expired token' : 'Not signed in');
+    c.set('principal', principal);
+    await next();
+  });
 
-  async function loadManifest(organizationId: string, projectId: string, version: string): Promise<Manifest> {
-    const [row] = await db
-      .select({ manifest: manifests.manifest })
-      .from(manifests)
-      .where(and(eq(manifests.organizationId, organizationId), eq(manifests.projectId, projectId), eq(manifests.version, version)))
-      .limit(1);
-    if (!row) throw fail(404, `Manifest ${version} not found`);
-    return parseManifest(JSON.stringify(row.manifest));
-  }
+  authRoutes(app, ctx);
+  registryRoutes(app, ctx);
+  manageRoutes(app, ctx);
+  app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404));
 
-  app.post('/api/v1/projects/:p/manifests', bodyLimit({ maxSize: 1024 * 1024, onError: () => { throw fail(413, 'Manifest larger than 1 MB'); } }), async (c) => {
-    const p = await project(c, 'manifest:publish');
-    if (!(c.req.header('content-type') ?? '').startsWith('application/json')) throw fail(415, 'Content-Type must be application/json');
-    const text = await c.req.text();
-    let m: Manifest;
+  // --- team web ----------------------------------------------------------------------------------------------------
+  const webDir = opts.webDir;
+  app.get('*', (c) => {
+    if (!webDir || !existsSync(join(webDir, 'index.html'))) return c.text('EnvGuard server – the web UI is not built (pnpm build)', 404);
+    let rel: string;
     try {
-      m = parseManifest(text);
-    } catch (e) {
-      throw fail(400, (e as Error).message);
+      rel = normalize(decodeURIComponent(c.req.path)).replace(/^([/\\])+/, '');
+    } catch {
+      return c.text('Bad path', 400);
     }
-    const problem = shapeProblem(m);
-    if (problem) throw fail(400, `Invalid manifest: ${problem}`);
-    if (m.project !== p.slug) throw fail(400, `Manifest is for project ${JSON.stringify(m.project)}, not ${p.slug}`);
-    if (typeof m.version !== 'string' || !isVersion(m.version)) throw fail(400, 'Manifest version is not a valid version');
-    if ((await manifestHash(m)) !== m.sha256) throw fail(400, 'Manifest sha256 does not match its content (re-run envguard export)');
-
-    const at = now();
-    await prepareAudit(at);
-    try {
-      await db.transaction(async (tx) => {
-        await tx.insert(manifests).values({
-          organizationId: p.organizationId,
-          projectId: p.id,
-          version: m.version,
-          manifest: JSON.parse(text) as unknown, // as published: unknown fields survive
-          sha256: m.sha256,
-          gitSha: m.gitSha ?? null,
-          publishedByTokenId: p.token.id,
-          publishedAt: at,
-        });
-        await tx.insert(auditEvents).values({
-          organizationId: p.organizationId,
-          occurredAt: at,
-          actorType: 'token',
-          actorId: p.token.id,
-          action: 'publish',
-          projectId: p.id,
-          toVersion: m.version,
-        });
-      });
-    } catch (e) {
-      if (!isUniqueViolation(e)) throw e;
-      const [existing] = await db
-        .select({ sha256: manifests.sha256 })
-        .from(manifests)
-        .where(and(eq(manifests.organizationId, p.organizationId), eq(manifests.projectId, p.id), eq(manifests.version, m.version)));
-      if (existing?.sha256 !== m.sha256) throw fail(409, `Version ${m.version} is already published with different content – manifests are immutable, publish a new version`);
-      return c.json({ project: p.slug, version: m.version, sha256: m.sha256, created: false }, 200);
+    const file = join(webDir, rel);
+    if (rel !== '' && (rel.split(sep).includes('..') || !file.startsWith(webDir + sep))) return c.text('Forbidden', 403);
+    const target = rel !== '' && existsSync(file) && statSync(file).isFile() ? file : join(webDir, 'index.html');
+    for (const [k, v] of Object.entries(SECURITY)) c.header(k, v);
+    const type = TYPES[extname(target)] ?? 'application/octet-stream';
+    if (target.endsWith('index.html')) {
+      c.header('Cache-Control', 'no-store');
+      // the same bundle runs in local mode (envguard ui) and team mode; this marker picks team mode
+      const html = readFileSync(target, 'utf8').replace('<head>', '<head><meta name="envguard-mode" content="team">');
+      return c.body(html, 200, { 'Content-Type': type });
     }
-    return c.json({ project: p.slug, version: m.version, sha256: m.sha256, created: true }, 201);
-  });
-
-  app.get('/api/v1/projects/:p/manifests', async (c) => {
-    const p = await project(c, 'manifest:read');
-    const rows = await db
-      .select({ version: manifests.version, sha256: manifests.sha256, gitSha: manifests.gitSha, publishedAt: manifests.publishedAt })
-      .from(manifests)
-      .where(and(eq(manifests.organizationId, p.organizationId), eq(manifests.projectId, p.id)));
-    // ponytail: sorted in memory; add a semver sort-key column when lists need paging
-    rows.sort((a, b) => compareVersions(a.version, b.version));
-    return c.json({ project: p.slug, versions: rows });
-  });
-
-  app.get('/api/v1/projects/:p/manifests/:version', async (c) => {
-    const p = await project(c, 'manifest:read');
-    const [row] = await db
-      .select({ manifest: manifests.manifest })
-      .from(manifests)
-      .where(and(eq(manifests.organizationId, p.organizationId), eq(manifests.projectId, p.id), eq(manifests.version, c.req.param('version'))))
-      .limit(1);
-    if (!row) throw fail(404, `Manifest ${c.req.param('version')} not found`);
-    return c.json(row.manifest as object);
-  });
-
-  app.get('/api/v1/projects/:p/diff', async (c) => {
-    const p = await project(c, 'manifest:read');
-    const from = c.req.query('from');
-    const to = c.req.query('to');
-    if (!from || !to) throw fail(400, 'Query parameters from and to are required');
-    if (!isVersion(from) || !isVersion(to)) throw fail(400, 'from and to must be versions such as 1.30.0');
-    if (compareVersions(from, to) > 0) throw fail(400, `Cannot diff backwards: ${from} is newer than ${to}`);
-    const [a, b] = [await loadManifest(p.organizationId, p.id, from), await loadManifest(p.organizationId, p.id, to)];
-    return c.json(diffManifests(a, b));
-  });
-
-  app.get('/api/v1/projects/:p/audit', async (c) => {
-    const p = await project(c, 'audit:read');
-    const where: SQL[] = [eq(auditEvents.organizationId, p.organizationId), eq(auditEvents.projectId, p.id)];
-    const action = c.req.query('action');
-    if (action !== undefined) {
-      if (!(AUDIT_ACTIONS as readonly string[]).includes(action)) throw fail(400, `Unknown action (one of ${AUDIT_ACTIONS.join(', ')})`);
-      where.push(eq(auditEvents.action, action));
-    }
-    for (const [name, op] of [['since', gte], ['until', lt]] as const) {
-      const v = c.req.query(name);
-      if (v === undefined) continue;
-      const d = new Date(v);
-      if (Number.isNaN(d.getTime())) throw fail(400, `${name} must be an ISO date`);
-      where.push(op(auditEvents.occurredAt, d));
-    }
-    const limit = Math.min(Math.max(Number(c.req.query('limit') ?? 100) || 100, 1), 500);
-    const events = await db
-      .select({
-        id: auditEvents.id,
-        occurredAt: auditEvents.occurredAt,
-        actorType: auditEvents.actorType,
-        actorId: auditEvents.actorId,
-        action: auditEvents.action,
-        targetId: auditEvents.targetId,
-        env: auditEvents.env,
-        key: auditEvents.key,
-        fromVersion: auditEvents.fromVersion,
-        toVersion: auditEvents.toVersion,
-        host: auditEvents.host,
-      })
-      .from(auditEvents)
-      .where(and(...where))
-      .orderBy(desc(auditEvents.occurredAt), desc(auditEvents.id))
-      .limit(limit);
-    return c.json({ project: p.slug, events });
+    c.header('Cache-Control', 'public, max-age=31536000, immutable');
+    return c.body(readFileSync(target), 200, { 'Content-Type': type });
   });
 
   return app;

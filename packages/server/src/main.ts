@@ -2,6 +2,7 @@
  * envguard-server <command>
  *   migrate [--dry-run]                       apply pending migrations (or list them)
  *   create-project <slug> [--name N]          first steps before users exist
+ *   create-admin --email E [--name N]          the first admin (temporary password, printed once)
  *   create-token --project <slug> --scopes a,b [--type deploy|pat] [--env E] [--name N] [--expires-days 90]
  *   serve [--port 8080] [--host 127.0.0.1]    migrate, prepare audit partitions, serve the API
  * Configuration: DATABASE_URL. Exit codes: 0 OK, 1 error, 2 usage.
@@ -12,7 +13,9 @@ import { createApp } from './app.js';
 import { dropAuditPartitionsBefore, ensureAuditPartitions } from './db/audit-partitions.js';
 import type { Db } from './db/client.js';
 import { MigrationError, migrate, type SqlClient } from './db/migrate.js';
-import { auditEvents, SCOPES, type Scope } from './db/schema.js';
+import { eq } from 'drizzle-orm';
+import { hashPassword, temporaryPassword } from './auth.js';
+import { auditEvents, SCOPES, users, type Scope } from './db/schema.js';
 import { createToken, type TokenType } from './tokens.js';
 
 export interface Connection {
@@ -80,6 +83,30 @@ export async function main(argv: string[], io: ServerIo): Promise<number> {
         if (await findProject(conn.db, await defaultOrganization(conn.db), slug)) throw new UsageError(`Project ${slug} already exists`);
         const p = await createProject(conn.db, { slug, ...(values.name ? { name: values.name } : {}) });
         io.stdout(`Created project ${slug} (${p.id})\n`);
+      } finally {
+        await conn.close();
+      }
+      return 0;
+    }
+
+    if (command === 'create-admin') {
+      const { values } = parse({ email: { type: 'string' }, name: { type: 'string' } });
+      const email = (values.email ?? '').trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new UsageError('Usage: envguard-server create-admin --email you@example.com [--name "Your Name"]');
+      const conn = await io.connect(url);
+      try {
+        const organizationId = await defaultOrganization(conn.db);
+        const [existing] = await conn.db.select({ id: users.id }).from(users).where(eq(users.email, email));
+        if (existing) throw new UsageError(`A user ${email} already exists (an admin can reset the password in the web)`);
+        const password = temporaryPassword();
+        const [row] = await conn.db
+          .insert(users)
+          .values({ organizationId, email, name: values.name ?? email, role: 'admin', passwordHash: await hashPassword(password), mustChangePassword: true })
+          .returning({ id: users.id });
+        await ensureAuditPartitions(conn.sql, io.now());
+        await conn.db.insert(auditEvents).values({ organizationId, occurredAt: io.now(), actorType: 'system', action: 'user.create', targetId: row?.id ?? null });
+        io.stderr(`Admin ${email} created. Temporary password (shown only now; change it and set up 2FA at the first login):\n`);
+        io.stdout(`${password}\n`);
       } finally {
         await conn.close();
       }
