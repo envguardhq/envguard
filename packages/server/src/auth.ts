@@ -75,7 +75,7 @@ export function checkTotp(secret: string, code: string, now: Date, lastStep: num
 }
 
 // --- sessions --------------------------------------------------------------------------------------------------
-export async function createSession(db: Db, user: { organizationId: string; id: string }, now: Date, meta: { ip?: string | null; userAgent?: string; method?: SignInMethod; identityId?: string }) {
+export async function createSession(db: Db, user: { organizationId: string; id: string }, now: Date, meta: { ip?: string | null; userAgent?: string; method?: SignInMethod; identityId?: string; idTokenSealed?: string | undefined }) {
   const value = randomBytes(32).toString('base64url');
   const csrf = randomBytes(24).toString('base64url');
   await db.insert(sessions).values({
@@ -89,6 +89,7 @@ export async function createSession(db: Db, user: { organizationId: string; id: 
     userAgent: meta.userAgent?.slice(0, 300) ?? null,
     method: meta.method ?? 'password',
     identityId: meta.identityId ?? null,
+    idTokenSealed: meta.idTokenSealed ?? null,
   });
   return value;
 }

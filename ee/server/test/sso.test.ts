@@ -109,7 +109,7 @@ describe('SSO sign-in', () => {
     expect(r.status).toBe(302);
     expect(r.location).toBe('/');
     const me = await b.req('GET', '/api/v1/auth/me');
-    expect(me.json).toMatchObject({ user: { email: 'dev@corp.test', name: 'Dev Eloper', role: 'maintainer' }, setupRequired: [], signInMethod: 'sso' });
+    expect(me.json).toMatchObject({ user: { email: 'dev@corp.test', name: 'Dev Eloper', role: 'maintainer' }, setupRequired: [], signInMethod: 'sso', totp: false });
     // same sub, new groups: same account, role follows the groups
     const b2 = agent(w.app);
     await w.signIn(b2, { ...dev, email: 'renamed@corp.test', groups: ['eg-view'] });
@@ -379,6 +379,39 @@ describe('SSO re-authentication and linking', () => {
     expect(o?.ssoEnforcedAt).not.toBeNull();
     w.clock.now = new Date(w.clock.now.getTime() + 60_000);
     expect((await agent(w.app).req('POST', '/api/v1/auth/login', { email: op.email, password: op.password, code: code(op.secret, w.clock.now) })).status).toBe(200);
+  });
+});
+
+describe('SSO sign-out', () => {
+  it('ends the session here and sends the browser to the IdP end-session URL (id_token_hint, post-logout URI)', async () => {
+    const w = await world();
+    const b = agent(w.app);
+    await w.signIn(b, dev);
+    await b.refreshCsrf();
+    const r = await b.req('POST', '/api/v1/sso/logout');
+    expect(r.status).toBe(200);
+    const u = new URL(r.json.location);
+    expect(`${u.origin}${u.pathname}`).toBe(`${w.idp.issuer}/logout`);
+    expect(Object.fromEntries(u.searchParams)).toEqual({ post_logout_redirect_uri: `${ORIGIN}/`, id_token_hint: w.idp.issued.at(-1), client_id: w.idp.clientId });
+    expect((await b.req('GET', '/api/v1/auth/me')).status).toBe(401);
+    // the sealed ID token is dropped with the session
+    const ssoSessions = await w.db.select().from(sessions).where(eq(sessions.method, 'sso'));
+    expect(ssoSessions.map((s) => [Boolean(s.revokedAt), s.idTokenSealed])).toEqual([[true, null]]);
+    expect((await w.db.select().from(auditEvents)).some((e) => e.action === 'logout')).toBe(true);
+    // the provider shows the URI to register at the IdP
+    expect((await w.ab.req('GET', '/api/v1/sso')).json.providers[0].postLogoutRedirectUri).toBe(`${ORIGIN}/`);
+  });
+
+  it('a password session or a disabled provider: local sign-out only; no CSRF token: refused', async () => {
+    const w = await world();
+    const b = agent(w.app);
+    await w.signIn(b, dev);
+    expect((await b.req('POST', '/api/v1/sso/logout')).status).toBe(403); // no CSRF token yet
+    await b.refreshCsrf();
+    await w.db.update(ssoProviders).set({ enabled: false });
+    expect((await b.req('POST', '/api/v1/sso/logout')).json).toEqual({ ok: true, location: null });
+    expect((await w.ab.req('POST', '/api/v1/sso/logout')).json).toEqual({ ok: true, location: null });
+    expect((await w.ab.req('GET', '/api/v1/auth/me')).status).toBe(401);
   });
 });
 

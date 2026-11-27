@@ -186,11 +186,15 @@ function SignedIn() {
         type="button"
         className="border-0 bg-transparent text-side-dim text-xs cursor-pointer hover:text-white"
         onClick={() =>
-          api.post('/api/v1/auth/logout').finally(() => {
-            history.replaceState(null, '', '/'); // the next user starts on the Overview, not on this user's page
-            setPath('/');
-            setMe('anonymous');
-          })
+          // an SSO session signs out at the IdP too (its end-session page sends the browser back to /)
+          (me.signInMethod === 'sso' ? api.post<{ location?: string | null }>('/api/v1/sso/logout').catch(() => api.post<{ location?: null }>('/api/v1/auth/logout')) : api.post<{ location?: null }>('/api/v1/auth/logout'))
+            .catch(() => ({ location: null }))
+            .then((r) => {
+              if (r.location) return location.assign(r.location);
+              history.replaceState(null, '', '/'); // the next user starts on the Overview, not on this user's page
+              setPath('/');
+              setMe('anonymous');
+            })
         }
       >
         {t('logout')}
@@ -212,8 +216,9 @@ function SignedIn() {
       </Layout>
       {prompt && (
         <CodePrompt
-          title={t('reauthTitle')}
-          text={t('reauthText')}
+          noCode={me.totp === false && !!me.sso?.length}
+          title={me.totp === false && me.sso?.length ? t('reauthSsoTitle') : t('reauthTitle')}
+          text={me.totp === false && me.sso?.length ? t('reauthSsoText') : t('reauthText')}
           submit={t('confirm')}
           cancel={t('cancel')}
           error={prompt.error}

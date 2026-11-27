@@ -69,6 +69,9 @@ export function ssoRoutes(app: Hono<Env>, ctx: AppCtx, opts: SsoOptions = {}) {
   }
 
   const redirectUri = (slug: string) => `${(ctx.publicUrl ?? '').replace(/\/+$/, '')}/api/v1/auth/sso/${slug}/callback`;
+  /** Where the IdP sends the browser after signing out there (register it at the IdP as a post-logout redirect URI). */
+  const postLogoutUri = () => `${(ctx.publicUrl ?? '').replace(/\/+$/, '')}/`;
+  const idTokenAad = (organizationId: string, identityId: string) => `sso-id-token:${organizationId}:${identityId}`;
 
   /** By slug across organizations – one organization per installation today; two with the same slug are refused. */
   async function providerBySlug(slug: string): Promise<Provider | null> {
@@ -168,6 +171,7 @@ export function ssoRoutes(app: Hono<Env>, ctx: AppCtx, opts: SsoOptions = {}) {
     if (!p || p.id !== flow.p || !ctx.publicUrl) return back(c, failTo, 'sso_state_invalid');
 
     let claims: oidc.IDToken;
+    let idToken = '';
     try {
       const config = await configOf(p);
       const current = new URL(redirectUri(p.slug));
@@ -176,6 +180,7 @@ export function ssoRoutes(app: Hono<Env>, ctx: AppCtx, opts: SsoOptions = {}) {
       const ct = tokens.claims();
       if (!ct) throw new Error('no ID token');
       claims = ct;
+      idToken = tokens.id_token ?? '';
     } catch (e) {
       // the IdP's error text is not relayed (it may echo request details); the admin gets the error class in the log
       ctx.log(`envguard-server: SSO sign-in failed for ${p.slug}: ${(e as { code?: string }).code ?? (e as Error).name}`);
@@ -281,16 +286,55 @@ export function ssoRoutes(app: Hono<Env>, ctx: AppCtx, opts: SsoOptions = {}) {
     }
     await db.update(users).set({ lastLoginAt: now, failedLogins: 0, lockedUntil: null }).where(and(eq(users.organizationId, user.organizationId), eq(users.id, user.id)));
     await db.update(identities).set({ lastLoginAt: now, email }).where(and(eq(identities.organizationId, user.organizationId), eq(identities.id, identityId)));
-    const value = await createSession(db, user, now, { ip: ctx.ip(c), userAgent: c.req.header('user-agent') ?? '', method: 'sso', identityId });
+    // kept for signing out at the IdP too (id_token_hint); sealed – it carries the user's claims
+    const idTokenSealed = idToken ? JSON.stringify(seal(ctx.serverKey, idToken, idTokenAad(user.organizationId, identityId))) : undefined;
+    const value = await createSession(db, user, now, { ip: ctx.ip(c), userAgent: c.req.header('user-agent') ?? '', method: 'sso', identityId, idTokenSealed });
     setCookie(c, SESSION_COOKIE, value, { path: '/', secure: true, httpOnly: true, sameSite: 'Lax', maxAge: MAX_MS / 1000 });
     await ctx.audit({ organizationId: user.organizationId, actorType: 'user', actorId: user.id, action: 'login', key: `sso:${p.slug}` });
     return c.redirect(flow.ret, 302);
+  });
+
+  /**
+   * Signs out here and – for an SSO session – returns the IdP's end-session URL (RP-initiated logout), so the IdP's own
+   * session ends too and the next "Sign in with …" asks for the password again. The local session ends whatever the IdP
+   * part does; without an end_session_endpoint (Google) or a reachable IdP, location is null.
+   */
+  app.post('/api/v1/sso/logout', async (c) => {
+    const u = ctx.user(c);
+    const where = and(eq(sessions.organizationId, u.organizationId), eq(sessions.id, u.session.id));
+    const [s] = await db.select({ identityId: sessions.identityId, idToken: sessions.idTokenSealed }).from(sessions).where(where);
+    await db.update(sessions).set({ revokedAt: ctx.now(), idTokenSealed: null }).where(where);
+    deleteCookie(c, SESSION_COOKIE, { path: '/', secure: true });
+    await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'logout' });
+    if (!s?.identityId || ctx.edition().edition !== 'enterprise' || !ctx.publicUrl) return c.json({ ok: true, location: null });
+    const [p] = await db
+      .select({ p: ssoProviders })
+      .from(identities)
+      .innerJoin(ssoProviders, and(eq(ssoProviders.organizationId, identities.organizationId), eq(ssoProviders.id, identities.providerId)))
+      .where(and(eq(identities.organizationId, u.organizationId), eq(identities.id, s.identityId), eq(ssoProviders.enabled, true)));
+    if (!p) return c.json({ ok: true, location: null });
+    try {
+      const config = await configOf(p.p as Provider);
+      if (!config.serverMetadata().end_session_endpoint) return c.json({ ok: true, location: null });
+      let hint: string | null = null;
+      try {
+        hint = s.idToken ? sodium.to_string(open(ctx.serverKey, JSON.parse(s.idToken), idTokenAad(u.organizationId, s.identityId))) : null;
+      } catch {
+        hint = null; // another server key – the IdP then asks the user to confirm the sign-out
+      }
+      const url = oidc.buildEndSessionUrl(config, { post_logout_redirect_uri: postLogoutUri(), ...(hint ? { id_token_hint: hint } : {}) });
+      return c.json({ ok: true, location: url.href });
+    } catch (e) {
+      discoveryFailed(p.p as Provider, e);
+      return c.json({ ok: true, location: null });
+    }
   });
 
   // --- configuration (system:manage) ---------------------------------------------------------------------------------
   const view = (p: Provider) => ({
     id: p.id, slug: p.slug, name: p.name, issuer: p.issuer, clientId: p.clientId, hasSecret: true, groupClaim: p.groupClaim,
     roleMap: p.roleMap, defaultRole: p.defaultRole, linkByEmail: p.linkByEmail, trustEmail: p.trustEmail, enabled: p.enabled, redirectUri: ctx.publicUrl ? redirectUri(p.slug) : null,
+    postLogoutRedirectUri: ctx.publicUrl ? postLogoutUri() : null,
   });
 
   app.get('/api/v1/sso', async (c) => {

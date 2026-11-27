@@ -111,7 +111,8 @@ export function OneTime({ title, value, note, copyLabel, copiedLabel }: { title:
 }
 
 /** Modal asking for a TOTP code; resolves with the code or null (cancelled). */
-export function CodePrompt({ title, text, submit, cancel, onDone, error, passkeyLabel, onPasskey, extra }: { title: string; text: string; submit: string; cancel: string; onDone: (code: string | null) => void; error?: string | null; passkeyLabel?: string; onPasskey?: () => void; extra?: ReactNode }) {
+/** `noCode`: the account has no authenticator app – only the other ways (`extra`, passkey) are offered. */
+export function CodePrompt({ title, text, submit, cancel, onDone, error, passkeyLabel, onPasskey, extra, noCode }: { title: string; text: string; submit: string; cancel: string; onDone: (code: string | null) => void; error?: string | null; passkeyLabel?: string; onPasskey?: () => void; extra?: ReactNode; noCode?: boolean }) {
   const [code, setCode] = useState('');
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => ref.current?.focus(), []);
@@ -129,7 +130,7 @@ export function CodePrompt({ title, text, submit, cancel, onDone, error, passkey
       >
         <h2 className="m-0 text-lg font-semibold">{title}</h2>
         <p className="m-0 text-sm text-ink-2">{text}</p>
-        <input ref={ref} className={`${input} font-mono tracking-[0.3em] text-lg`} inputMode="numeric" autoComplete="one-time-code" maxLength={6} pattern="\d{6}" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} aria-label={title} />
+        {!noCode && <input ref={ref} className={`${input} font-mono tracking-[0.3em] text-lg`} inputMode="numeric" autoComplete="one-time-code" maxLength={6} pattern="\d{6}" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} aria-label={title} />}
         <ErrorText>{error}</ErrorText>
         {extra}
         <div className="flex justify-end gap-2">
@@ -141,9 +142,11 @@ export function CodePrompt({ title, text, submit, cancel, onDone, error, passkey
           <button type="button" className={btn.secondary} onClick={() => onDone(null)}>
             {cancel}
           </button>
-          <button type="submit" className={btn.primary} disabled={code.length !== 6}>
-            {submit}
-          </button>
+          {!noCode && (
+            <button type="submit" className={btn.primary} disabled={code.length !== 6}>
+              {submit}
+            </button>
+          )}
         </div>
       </form>
     </div>

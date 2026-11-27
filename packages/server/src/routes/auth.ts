@@ -99,8 +99,11 @@ export function authRoutes(app: Hono<Env>, ctx: AppCtx) {
           .innerJoin(ssoProviders, and(eq(ssoProviders.organizationId, identities.organizationId), eq(ssoProviders.id, identities.providerId)))
           .where(and(eq(identities.organizationId, u.organizationId), eq(identities.userId, u.id), eq(ssoProviders.enabled, true)))
       : [];
+    // an account created through SSO has neither a known password nor 2FA: the web offers only the IdP to confirm
+    const [own] = await db.select({ totpEnabledAt: users.totpEnabledAt }).from(users).where(and(eq(users.organizationId, u.organizationId), eq(users.id, u.id)));
     return c.json({
       sso,
+      totp: Boolean(own?.totpEnabledAt),
       grants: grants.map(({ id: _, ...g }) => ({ ...g, permissions: ROLE_PERMISSIONS[g.role as GrantRole].filter((x) => !GLOBAL_ONLY.has(x)) })),
       user: { id: u.id, ...u.user },
       permissions: [...u.permissions].sort(),

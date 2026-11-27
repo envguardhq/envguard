@@ -59,6 +59,8 @@ export interface Me {
   /** Enterprise: SSO providers this user's account is linked to (re-authentication through the IdP). */
   sso?: { slug: string; name: string }[];
   signInMethod?: 'password' | 'passkey' | 'sso';
+  /** Local 2FA is set up (false for an account the IdP created: no password, no authenticator app). */
+  totp?: boolean;
 }
 
 /**

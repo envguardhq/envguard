@@ -96,8 +96,9 @@ export function Account({ s }: { s: Screen }) {
       </Panel>
       <Sessions s={s} key={sessionsKey} />
       <div className="grid grid-cols-[repeat(auto-fit,minmax(380px,1fr))] max-[520px]:grid-cols-1 gap-5 items-start">
-        <PasswordPanel s={s} onDone={() => setSessionsKey((x) => x + 1)} />
-        <TotpPanel s={s} />
+        {/* an account the IdP created has no password or 2FA to change – it signs in through SSO */}
+        {me.totp !== false && <PasswordPanel s={s} onDone={() => setSessionsKey((x) => x + 1)} />}
+        {me.totp !== false && <TotpPanel s={s} />}
       </div>
     </>
   );

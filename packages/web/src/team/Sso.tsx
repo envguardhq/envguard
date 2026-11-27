@@ -23,6 +23,7 @@ interface Provider {
   trustEmail: boolean;
   enabled: boolean;
   redirectUri: string | null;
+  postLogoutRedirectUri: string | null;
 }
 interface SsoInfo {
   publicUrl: string | null;
@@ -79,7 +80,10 @@ export function SsoPanel({ s }: { s: Screen }) {
                 <div className="text-xs text-ink-2 font-mono">{p.slug}</div>
               </td>
               <td className={`${td} font-mono text-[13px] break-all`}>{p.issuer}</td>
-              <td className={`${td} font-mono text-[13px] break-all`}>{p.redirectUri ?? '—'}</td>
+              <td className={`${td} font-mono text-[13px] break-all`}>
+                {p.redirectUri ?? '—'}
+                {p.postLogoutRedirectUri && <div className="mt-1 text-xs text-ink-2">{t('ssoPostLogoutUri')}: {p.postLogoutRedirectUri}</div>}
+              </td>
               <td className={td}>
                 <div className="flex flex-wrap gap-3 justify-end">
                   {p.enabled && !linked.has(p.slug) && <button type="button" className={btn.link} onClick={() => linkMine(p)}>{t('ssoLinkMine')}</button>}

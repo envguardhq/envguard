@@ -378,6 +378,8 @@ export const sessions = pgTable(
     method: text('method').notNull().default('password'),
     /** SSO sessions: the identity that signed in (an SSO re-authentication must come back with the same one). */
     identityId: uuid('identity_id'),
+    /** SSO sessions: the IdP's ID token, sealed – the id_token_hint when signing out at the IdP too (RP-initiated logout). */
+    idTokenSealed: text('id_token_sealed'),
   },
   (t) => [
     primaryKey({ columns: [t.organizationId, t.id] }),

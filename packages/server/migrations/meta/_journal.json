@@ -113,6 +113,13 @@
       "when": 1795739769740,
       "tag": "0015_identities_user_provider",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1795772941731,
+      "tag": "0016_session_id_token",
+      "breakpoints": true
     }
   ]
 }

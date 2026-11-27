@@ -27,7 +27,7 @@ describe('login and first-login setup', () => {
     expect(setupRes.json.qrSvg).toMatch(/^<svg/);
     expect((await b.req('POST', '/api/v1/auth/totp/enable', { code: '000000' })).status).toBe(400);
     expect((await b.req('POST', '/api/v1/auth/totp/enable', { code: code(setupRes.json.secret, t.clock.now) })).status).toBe(200);
-    expect((await b.req('GET', '/api/v1/auth/me')).json.setupRequired).toEqual([]);
+    expect((await b.req('GET', '/api/v1/auth/me')).json).toMatchObject({ setupRequired: [], totp: true });
     expect((await b.req('GET', '/api/v1/projects')).status).toBe(200);
     // once active, setup cannot hand out the secret again
     expect((await b.req('POST', '/api/v1/auth/totp/setup')).status).toBe(409);
