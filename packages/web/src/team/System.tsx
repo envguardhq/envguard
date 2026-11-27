@@ -5,12 +5,26 @@ import { codeText } from '../i18n.js';
 import { ApiFailure, api, failTitle } from './api.js';
 import type { Screen } from './TeamApp.js';
 import { Panel, btn, input } from './ui.js';
+import { AuditExportCard } from './AuditExport.js';
 
 interface SystemInfo {
   version: string;
-  edition: string;
+  edition: 'community' | 'enterprise';
+  /** null: this build has no Enterprise code. */
+  license: LicenseInfo | null;
+  users: { active: number };
   database: { postgres: string | null; migrations: { name: string; appliedAt: string }[] };
-  audit: { retentionDays: number };
+  audit: { retentionDays: number | null };
+}
+
+interface LicenseInfo {
+  state: 'none' | 'invalid' | 'valid' | 'grace' | 'expired';
+  problem?: string;
+  customer?: string;
+  expiresAt?: string;
+  graceUntil?: string;
+  users?: number;
+  source?: string;
 }
 
 const Row = ({ label, children }: { label: string; children: ReactNode }) => (
@@ -40,7 +54,7 @@ export function System({ s }: { s: Screen }) {
             <Row label={t('database')}>PostgreSQL {info.database.postgres}</Row>
             <Row label={t('dbSchema')}>{t('migrationsN', { n: info.database.migrations.length })}</Row>
             <Row label={t('lastMigration')}><span className="font-mono text-[13px]">{last?.name ?? '—'}</span></Row>
-            <Row label={t('auditRetentionLabel')}>{t('daysN', { n: info.audit.retentionDays })}</Row>
+            <Row label={t('auditRetentionLabel')}>{info.audit.retentionDays === null ? t('auditUnlimited') : t('daysN', { n: info.audit.retentionDays })}</Row>
           </div>
         </Panel>
         <Panel title={t('loginSessions')}>
@@ -53,12 +67,8 @@ export function System({ s }: { s: Screen }) {
           </div>
         </Panel>
         <VaultCard s={s} />
-        <Panel title={<span className="flex items-center gap-2">{t('licence')} <Badge tone="neutral">Community</Badge></span>}>
-          <div className="px-5 pb-4">
-            <Row label={t('edition')}>Community</Row>
-            <Row label={t('enterpriseFeatures')}><span className="text-ink-2">{t('enterpriseLocked')}</span></Row>
-          </div>
-        </Panel>
+        <LicenseCard s={s} info={info} />
+        {info.edition === 'enterprise' && <AuditExportCard s={s} />}
       </div>
     </>
   );
@@ -73,6 +83,38 @@ interface VaultInfo {
   confirmedAt: string | null;
   lastRecoveryTestAt: string | null;
   projects: { slug: string; enabled: boolean }[];
+}
+
+const LICENSE_TONE = { none: 'neutral', invalid: 'removed', valid: 'added', grace: 'changed', expired: 'removed' } as const;
+
+function LicenseCard({ s, info }: { s: Screen; info: SystemInfo }) {
+  const { t, lang } = s;
+  const l = info.license;
+  const fmt = (x?: string) => (x ? new Intl.DateTimeFormat(lang, { dateStyle: 'medium' }).format(new Date(x)) : '—');
+  const enterprise = info.edition === 'enterprise';
+  const over = l?.users !== undefined && info.users.active > l.users;
+  return (
+    <Panel title={<span className="flex items-center gap-2">{t('licence')} <Badge tone={l ? LICENSE_TONE[l.state] : 'neutral'}>{l ? t(`licenseState_${l.state}` as never) : 'Community'}</Badge></span>}>
+      <div className="px-5 pb-4">
+        <Row label={t('edition')}>{enterprise ? 'Enterprise' : 'Community'}</Row>
+        {enterprise && l ? (
+          <>
+            <Row label={t('licenseCustomer')}>{l.customer}</Row>
+            <Row label={t('licenseExpires')}>{fmt(l.expiresAt)}</Row>
+            <Row label={t('licenseUsers')}><span className={over ? 'text-removed' : ''}>{l.users === undefined ? t('licenseUsersUnlimited', { active: info.users.active }) : t('licenseUsersOf', { active: info.users.active, limit: l.users })}</span></Row>
+          </>
+        ) : (
+          <Row label={t('enterpriseFeatures')}><span className="text-ink-2">{t('enterpriseLocked')}</span></Row>
+        )}
+        {l?.state === 'grace' && <p className="m-0 mt-3 text-sm text-changed">{t('licenseGraceText', { date: fmt(l.graceUntil) })}</p>}
+        {l?.state === 'expired' && <p className="m-0 mt-3 text-sm text-removed">{t('licenseExpiredText')}</p>}
+        {over && <p className="m-0 mt-3 text-sm text-removed">{t('licenseOverLimit')}</p>}
+        {l?.state === 'invalid' && <p className="m-0 mt-3 text-sm text-removed">{t(`licenseProblem_${l.problem ?? 'malformed'}` as never)}</p>}
+        {(l?.state === 'none' || l?.state === 'invalid') && <p className="m-0 mt-3 text-sm text-ink-2">{t('licenseWhere', { source: l.source ?? '' })}</p>}
+        {!l && <p className="m-0 mt-3 text-sm text-ink-2">{t('licenseNotInBuild')}</p>}
+      </div>
+    </Panel>
+  );
 }
 
 function VaultCard({ s }: { s: Screen }) {

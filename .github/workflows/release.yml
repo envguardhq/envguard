@@ -1,0 +1,119 @@
+# Release – MANUAL ONLY for now (Actions → Release → Run workflow, or `gh workflow run release.yml -f version=X.Y.Z`).
+# TODO(docs/ROADMAP.md): automate later – trigger on a pushed tag `v*` instead of workflow_dispatch.
+#
+# Before running: node scripts/bump-version.mjs X.Y.Z, commit, push to main. The run checks that the input equals
+# the version in the repo, runs tests, then publishes:
+#   - image ghcr.io/franky238/envguard-server:X.Y.Z (+ :latest unless a pre-release), linux/amd64 + linux/arm64
+#   - CLI binaries (Bun --compile) + SHA256SUMS + licences into a DRAFT GitHub Release vX.Y.Z – publish it by hand
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release (must equal packages/cli/src/version.ts), e.g. 0.1.0'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ inputs.version }}
+  IMAGE: ghcr.io/franky238/envguard-server # GHCR paths must be lowercase
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Version matches the repo
+        run: |
+          grep -q "VERSION = '${VERSION}'" packages/cli/src/version.ts \
+            || { echo "::error::input ${VERSION} != packages/cli/src/version.ts – run node scripts/bump-version.mjs ${VERSION} and push"; exit 1; }
+          if git ls-remote --exit-code --tags origin "refs/tags/v${VERSION}" >/dev/null; then
+            echo "::error::tag v${VERSION} already exists"; exit 1
+          fi
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+
+  image:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Tags
+        id: tags
+        run: |
+          tags="${IMAGE}:${VERSION}"
+          case "$VERSION" in *-*) ;; *) tags="${tags},${IMAGE}:latest" ;; esac
+          echo "tags=${tags}" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.tags.outputs.tags }}
+          labels: |
+            org.opencontainers.image.title=envguard-server
+            org.opencontainers.image.version=${{ env.VERSION }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=AGPL-3.0-only AND LicenseRef-EnvGuard-EE
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  binaries:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @envguard/core build && pnpm --filter @envguard/cli build
+      - name: Compile CLI binaries
+        run: |
+          mkdir -p out
+          # *-musl = Alpine (needs `apk add libstdc++`); plain linux-* = glibc (Debian, Ubuntu, RHEL)
+          for t in linux-x64 linux-arm64 linux-x64-musl linux-arm64-musl darwin-x64 darwin-arm64; do
+            bun build packages/cli/dist/index.js --compile --target="bun-$t" --outfile "out/envguard-$t"
+          done
+          test "$(out/envguard-linux-x64 --version)" = "$VERSION"
+          cp LICENSE out/LICENSE
+          (cd out && sha256sum envguard-* LICENSE > SHA256SUMS)
+      - name: Draft GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          prerelease=""; case "$VERSION" in *-*) prerelease="--prerelease" ;; esac
+          gh release create "v${VERSION}" out/* --draft $prerelease --target "$GITHUB_SHA" \
+            --title "EnvGuard v${VERSION}" --generate-notes

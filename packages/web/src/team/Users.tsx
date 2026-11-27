@@ -1,9 +1,13 @@
-/** Users and access (docs/design/static/sk/Users.html). Community: global roles; SSO is Enterprise (locked). */
+/**
+ * Users and access (docs/design/static/sk/Users.html). Community: global roles. Enterprise: roles per project /
+ * environment on top of them (Grants). SSO is Enterprise (still locked).
+ */
 import { useEffect, useState } from 'react';
 import type { Key } from '../i18n.js';
 import { Badge, Message, PageHeader, type Tone } from '../ui.js';
 import { Select } from '../Select.js';
-import { ago, api } from './api.js';
+import { ago, api, can } from './api.js';
+import { SsoPanel } from './Sso.js';
 import type { Screen } from './TeamApp.js';
 import { ErrorText, Field, OneTime, Panel, Table, btn, input, td } from './ui.js';
 
@@ -93,9 +97,20 @@ export function Users({ s }: { s: Screen }) {
           ))}
         </Table>
       </Panel>
-      <Panel title={<span className="flex items-center gap-2">Single Sign-On <Badge tone="renamed">Enterprise</Badge></span>} subtitle={t('ssoLocked')}>
-        <div className="px-5 pb-5 text-sm text-ink-2">{t('ssoLockedText')}</div>
-      </Panel>
+      {s.edition === 'enterprise' ? (
+        <Grants s={s} users={(rows ?? []).filter((u) => u.role !== 'admin' && !u.disabled)} />
+      ) : (
+        <Panel title={<span className="flex items-center gap-2">{t('grantsTitle')} <Badge tone="renamed">Enterprise</Badge></span>} subtitle={t('enterpriseLocked')}>
+          <div className="px-5 pb-5 text-sm text-ink-2">{t('grantsLockedText')}</div>
+        </Panel>
+      )}
+      {s.edition === 'enterprise' && can(me, 'system:manage') ? (
+        <SsoPanel s={s} />
+      ) : (
+        <Panel title={<span className="flex items-center gap-2">Single Sign-On <Badge tone="renamed">Enterprise</Badge></span>} subtitle={t('ssoLocked')}>
+          <div className="px-5 pb-5 text-sm text-ink-2">{t('ssoLockedText')}</div>
+        </Panel>
+      )}
     </>
   );
 }
@@ -126,5 +141,97 @@ function Invite({ s, onDone }: { s: Screen; onDone: (email: string, password: st
       <button type="submit" className={btn.primary}>{t('create')}</button>
       <div className="col-span-full"><ErrorText error={error} /></div>
     </form>
+  );
+}
+
+interface GrantRow {
+  id: string;
+  project: string;
+  env: string | null;
+  role: string;
+}
+const GRANT_ROLES = ['maintainer', 'operator', 'viewer'];
+/** The "every environment" choice of the environment field (a real environment name never starts with "*"). */
+const ALL_ENVS = '*';
+
+/** Enterprise: what one user may do in single projects / environments, on top of the global role. */
+function Grants({ s, users }: { s: Screen; users: UserRow[] }) {
+  const { t } = s;
+  const [userId, setUserId] = useState('');
+  const [grants, setGrants] = useState<GrantRow[] | null>(null);
+  const [projects, setProjects] = useState<string[]>([]);
+  const [project, setProject] = useState('');
+  const [envs, setEnvs] = useState<string[]>([]);
+  const [env, setEnv] = useState(ALL_ENVS);
+  const [role, setRole] = useState('operator');
+  const [error, setError] = useState<Error | null>(null);
+  const [reload, setReload] = useState(0);
+  const user = users.find((u) => u.id === userId) ?? users[0];
+
+  useEffect(() => {
+    api.get<{ projects: { slug: string }[] }>('/api/v1/projects').then((r) => {
+      setProjects(r.projects.map((p) => p.slug));
+      setProject((x) => x || (r.projects[0]?.slug ?? ''));
+    }, (e: Error) => setError(e));
+  }, []);
+  useEffect(() => {
+    if (!project) return;
+    api.get<{ envs: string[] }>(`/api/v1/projects/${encodeURIComponent(project)}/environments`).then((r) => setEnvs(r.envs), () => setEnvs([]));
+  }, [project]);
+  useEffect(() => {
+    if (!user) return;
+    api.get<{ grants: GrantRow[] }>(`/api/v1/users/${encodeURIComponent(user.id)}/grants`).then((r) => setGrants(r.grants), (e: Error) => setError(e));
+  }, [user?.id, reload]);
+
+  const done = () => setReload((x) => x + 1);
+  const fail = (e: Error) => setError(e);
+  const add = () => {
+    if (!user || !project) return;
+    setError(null);
+    s.run(() => api.put(`/api/v1/users/${encodeURIComponent(user.id)}/grants`, { project, env: env === ALL_ENVS ? null : env, role })).then(done, fail);
+  };
+  const remove = (g: GrantRow) => {
+    if (!user) return;
+    setError(null);
+    s.run(() => api.del(`/api/v1/users/${encodeURIComponent(user.id)}/grants/${encodeURIComponent(g.id)}`)).then(done, fail);
+  };
+
+  return (
+    <Panel title={<span className="flex items-center gap-2">{t('grantsTitle')} <Badge tone="renamed">Enterprise</Badge></span>} subtitle={t('grantsSubtitle')}>
+      {!user ? (
+        <div className="px-5 pb-5 text-sm text-ink-2">{t('grantsNoUsers')}</div>
+      ) : (
+        <>
+          <div className="px-5 pb-4 grid grid-cols-[2fr_1.5fr_1.5fr_1fr_auto] max-[900px]:grid-cols-1 gap-3 items-end">
+            <Field label={t('colUser')}>
+              <Select label={t('colUser')} className={input} value={user.id} onChange={setUserId} options={users.map((u) => ({ value: u.id, label: u.name || u.email, hint: `${u.email} · ${t(`role_${u.role}` as Key)}` }))} />
+            </Field>
+            <Field label={t('project')}>
+              <Select label={t('project')} mono className={input} value={project} onChange={(x) => { setProject(x); setEnv(ALL_ENVS); }} options={projects} />
+            </Field>
+            <Field label={t('environment')}>
+              <Select label={t('environment')} mono creatable className={input} value={env} onChange={setEnv} options={[{ value: ALL_ENVS, label: t('grantsAllEnvs') }, ...envs]} />
+            </Field>
+            <Field label={t('colRole')}>
+              <Select label={t('colRole')} className={input} value={role} onChange={setRole} options={GRANT_ROLES.map((r) => ({ value: r, label: t(`role_${r}` as Key) }))} />
+            </Field>
+            <button type="button" className={btn.primary} disabled={!project} onClick={add}>{t('grantsAdd')}</button>
+            <div className="col-span-full text-xs text-ink-2">{t('grantsHint', { role: t(`role_${user.role}` as Key) })}</div>
+          </div>
+          <ErrorText error={error} />
+          <Table head={[t('project'), t('environment'), t('colRole'), '']}>
+            {(grants ?? []).map((g) => (
+              <tr key={g.id}>
+                <td className={`${td} font-mono`}>{g.project}</td>
+                <td className={`${td} font-mono`}>{g.env ?? <span className="font-sans text-ink-2">{t('grantsAllEnvs')}</span>}</td>
+                <td className={td}><Badge tone={ROLE_TONE[g.role] ?? 'neutral'}>{t(`role_${g.role}` as Key)}</Badge></td>
+                <td className={td}><button type="button" className={btn.danger} onClick={() => remove(g)}>{t('grantsRemove')}</button></td>
+              </tr>
+            ))}
+          </Table>
+          {grants?.length === 0 && <div className="px-5 pb-5 text-sm text-ink-2">{t('grantsNone')}</div>}
+        </>
+      )}
+    </Panel>
   );
 }

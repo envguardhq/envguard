@@ -9,6 +9,8 @@ export const ExitCode = {
   TargetUnreachable: 6,
   ManifestNotFound: 7,
   AuthFailed: 8,
+  /** Enterprise four-eyes: the release is not approved for this protected environment yet (server answers once approvals exist). */
+  ApprovalPending: 9,
 } as const;
 
 export type ExitCode = (typeof ExitCode)[keyof typeof ExitCode];

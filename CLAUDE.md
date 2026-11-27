@@ -1,7 +1,7 @@
 # EnvGuard – inštrukcie pre AI asistenta
 
 EnvGuard spravuje, porovnáva a migruje `.env` konfiguráciu medzi verziami aplikácie.
-Plná analýza: `docs/ANALYSIS.md`. Úlohy: `docs/ROADMAP.md`. Nálezy z testovania (bugy, UX): `docs/QA.md`. Návrh UI: `docs/DESIGN.md` (statické HTML obrazoviek v `docs/design/static/`, snímky v `docs/design/screenshots/` – pri práci na webe sa ich drž).
+Plná analýza: `docs/ANALYSIS.md`. Úlohy: `docs/ROADMAP.md`. Nálezy z testovania (bugy, UX): `docs/QA.md`. Vydanie (zatiaľ ručne): `docs/RELEASE.md`. Návrh UI: `docs/DESIGN.md` (statické HTML obrazoviek v `docs/design/static/`, snímky v `docs/design/screenshots/` – pri práci na webe sa ich drž).
 Pred väčšou zmenou si prečítaj príslušnú sekciu analýzy. Ak sa niečo v kóde rozchádza s analýzou, upozorni na to – neprepisuj rozhodnutia potichu.
 
 ## Jazyk
@@ -13,9 +13,9 @@ Pred väčšou zmenou si prečítaj príslušnú sekciu analýzy. Ak sa niečo v
 - TypeScript (strict), Node.js LTS, pnpm workspaces, Vitest.
 - `packages/core` – bez I/O, beží aj v prehliadači (YAML schéma, manifest, CST parser `.env`, diff, migrácie, generátor secrets).
 - `packages/cli` – príkazy `init, export, codegen, check, sync, diff, send, login, ui`; drivery `file`, `ssh`.
-- `packages/web` (fáza 2b/3), `packages/server` (fáza 3), `ee/` – Enterprise kód (vlastná licencia).
+- `packages/web` (fáza 2b/3), `packages/server` (fáza 3), `ee/` – Enterprise kód (vlastná licencia). `ee/server` = vstupný bod Enterprise servera: volá `main(argv, io, extension)` jadra cez `@envguard/server` (`packages/server/src/lib.ts`). **Nič v `packages/` nesmie importovať `ee/`** (test hranice). Jadro: AGPL-3.0-only – nové závislosti len s kompatibilnou licenciou (MIT, ISC, BSD, Apache-2.0; nie SSPL/BUSL).
 - Server: PostgreSQL **len** (žiadne SQLite), Drizzle ORM + drizzle-kit, Hono alebo Fastify.
-- Kryptografia **len** cez libsodium (XChaCha20-Poly1305). Žiadna vlastná kryptografia.
+- Kryptografia **len** cez libsodium (XChaCha20-Poly1305). Žiadna vlastná kryptografia. Výnimky: WebAuthn (`@simplewebauthn/server`) a overenie ID tokenov OIDC (`openid-client`) – auditované knižnice, nič vlastné.
 
 ## Záväzné rozhodnutia (detail v docs/ANALYSIS.md → Prijaté rozhodnutia)
 1. Schéma je **len** `env.schema.yaml` (YAML 1.2, knižnica `yaml`). TS typy cez `envguard codegen`. Žiadny Zod DSL.
@@ -25,14 +25,14 @@ Pred väčšou zmenou si prečítaj príslušnú sekciu analýzy. Ak sa niečo v
 5. Zápis `.env`: zámok → kontrola etagu → záloha `.env.bak.<ts>` (`cp -p`) → temp súbor + `fsync` + `rename`. Ponechať posledných 5 záloh.
 6. `ssh` driver používa systémový `ssh` a na serveri len POSIX príkazy: `sh`, `cat`, `cp -p`, `mv`, `rm`, `mkdir`, `rmdir` (zámok cez `mkdir`, navyše `flock` a `sync`, ak sú). Dočasný súbor a záloha sa vytvárajú výhradne s náhodnou príponou od klienta. Na server sa nič neinštaluje.
 7. Predvolené hodnoty: `defaults = write | skip` v `.envguardrc` (predvolene `write`, značka `# envguard:default` na riadku nad hodnotou).
-8. Exit kódy CLI: 0 OK · 1 neočakávaná chyba · 2 chybné použitie · 3 treba sync · 4 neplatné hodnoty · 5 len varovania (`--strict`) · 6 cieľ nedostupný · 7 manifest nenájdený · 8 autentifikácia.
+8. Exit kódy CLI: 0 OK · 1 neočakávaná chyba · 2 chybné použitie · 3 treba sync · 4 neplatné hodnoty · 5 len varovania (`--strict`) · 6 cieľ nedostupný · 7 manifest nenájdený · 8 autentifikácia · 9 čaká na schválenie (Enterprise, štyri oči).
 9. DB: UUIDv7 ID, `organization_id` v každej tabuľke (prvý stĺpec indexov), audit log rozdelený po mesiacoch, žiadne PG enumy (`text` + `CHECK`), migrácie len dopredu, expand/contract.
 10. Vault: hierarchia kľúčov (koreňový → projekt → hodnota), pri každej hodnote `key_version`. Vault sa zapne až po potvrdenej zálohe koreňového kľúča (A balík / B Shamir / C KMS v Enterprise).
 
 ## Bezpečnostné pravidlá (nikdy neporušiť)
 - Hodnota secretu nikdy nejde na stdout, do `--json`, logov, auditu, chybových hlásení ani na server (okrem vaultu).
 - Odtlačky secretov len cez HMAC-SHA256 (jednorazový kľúč pre lokálny diff, trvalý kľúč projektu pre snapshoty). Nikdy holý SHA-256.
-- Tokeny: prefix `egp_` (osobný) / `egd_` (deploy), na serveri len hash.
+- Tokeny: prefix `egp_` (osobný) / `egd_` (deploy) / `egc_` (SCIM klient IdP, Enterprise), na serveri len hash.
 - Nikdy `StrictHostKeyChecking=no`.
 - Pre každú novú funkciu, ktorá pracuje so secrets, pridaj test, že hodnota sa neobjaví vo výstupe.
 

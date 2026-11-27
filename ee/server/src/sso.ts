@@ -1,0 +1,456 @@
+/**
+ * SSO over OpenID Connect (docs/ANALYSIS.md → Enterprise funkcie, SSO). Authorization code flow with PKCE; state, nonce
+ * and the PKCE verifier travel in a sealed, single-use __Host- cookie. ID token checks (signature, issuer, audience,
+ * nonce, expiry, auth_time) are done by openid-client – JWT verification is the one place outside libsodium, as with
+ * passkeys (@simplewebauthn). An account is found by (provider, sub) only; linking by e-mail is an explicit setting.
+ */
+import { and, eq, sql } from 'drizzle-orm';
+import type { Hono } from 'hono';
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
+import * as oidc from 'openid-client';
+import sodium from 'libsodium-wrappers';
+import {
+  GRANT_ROLES, MAX_MS, SESSION_COOKIE, UUID, createSession, fail, hashPassword, identities, open, organizations, seal, sessionPrincipal,
+  sessions, ssoProviders, users, uuidv7, type AppCtx, type Ctx, type Env, type GrantRole,
+} from '@envguard/server';
+import { requireEnterprise, requireWritable } from './guard.js';
+
+const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}$/;
+export const SSO_PUBLIC = /^\/api\/v1\/auth\/sso\/(providers|[a-z0-9][a-z0-9-]{0,39}\/(start|callback))$/;
+/** Start and callback are sign-in attempts (rate-limited per IP); the provider list is a page load. */
+export const SSO_SIGN_IN = /^\/api\/v1\/auth\/sso\/[a-z0-9][a-z0-9-]{0,39}\/(start|callback)$/;
+const FLOW_COOKIE = '__Host-eg_sso';
+const FLOW_MS = 10 * 60_000;
+/** An SSO re-authentication counts only if the IdP really asked for the credentials just now. */
+const REAUTH_FRESH_S = 5 * 60;
+const SLUG = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const GROUP_CLAIM = /^[A-Za-z0-9_.:/-]{1,100}$/;
+const RANK: Record<GrantRole, number> = { viewer: 1, operator: 2, maintainer: 3 };
+
+type Provider = typeof ssoProviders.$inferSelect;
+interface RoleRule { group: string; role: GrantRole }
+/** reauth / link: the session id that started it (re-authenticate it, or link the IdP account to its user). */
+interface Flow { p: string; s: string; n: string; v: string; reauth: string | null; link?: string | null; ret: string; exp: number }
+
+export interface SsoOptions {
+  /** Tests: a fake IdP. Production: the global fetch. */
+  fetch?: typeof fetch;
+}
+
+/** Only a path on this site, never `//host` or a scheme – the return address comes from the browser. */
+export const safeReturn = (v: unknown): string =>
+  // no dot segments or escapes either: "/./api/…" or "/%2e/…" would turn into an API path in the browser
+  typeof v === 'string' && /^\/(?![/\\])[^\s\\%]{0,500}$/.test(v) && !/(^|\/)\.\.?(\/|$|\?)/.test(v) && !v.startsWith('/api/') ? v : '/';
+
+/** The highest role any of the user's IdP groups maps to; null when none matches. */
+export function mappedRole(rules: readonly RoleRule[], groups: unknown): GrantRole | null {
+  const have = new Set(Array.isArray(groups) ? groups.filter((g): g is string => typeof g === 'string') : typeof groups === 'string' ? [groups] : []);
+  let best: GrantRole | null = null;
+  for (const r of rules) if (have.has(r.group) && (!best || RANK[r.role] > RANK[best])) best = r.role;
+  return best;
+}
+
+export function ssoRoutes(app: Hono<Env>, ctx: AppCtx, opts: SsoOptions = {}) {
+  const { db } = ctx;
+  const aad = (p: { organizationId: string; id: string }) => `sso-client-secret:${p.organizationId}:${p.id}`;
+  const configs = new Map<string, { at: number; config: oidc.Configuration }>();
+
+  /** Discovery, cached for an hour per provider version (a changed issuer, client or secret is a new key). */
+  async function configOf(p: Provider): Promise<oidc.Configuration> {
+    const key = `${p.id}:${p.issuer}:${p.clientId}:${p.clientSecretSealed}`;
+    const hit = configs.get(key);
+    if (hit && Date.now() - hit.at < 3_600_000) return hit.config;
+    const secret = sodium.to_string(open(ctx.serverKey, JSON.parse(p.clientSecretSealed), aad(p)));
+    const config = await oidc.discovery(new URL(p.issuer), p.clientId, secret, undefined, opts.fetch ? { [oidc.customFetch]: opts.fetch as oidc.CustomFetch } : undefined);
+    // the ID token's signature is checked against the IdP's keys too (not only TLS to the token endpoint)
+    oidc.enableNonRepudiationChecks(config);
+    configs.set(key, { at: Date.now(), config });
+    return config;
+  }
+
+  const redirectUri = (slug: string) => `${(ctx.publicUrl ?? '').replace(/\/+$/, '')}/api/v1/auth/sso/${slug}/callback`;
+
+  /** By slug across organizations – one organization per installation today; two with the same slug are refused. */
+  async function providerBySlug(slug: string): Promise<Provider | null> {
+    if (!SLUG.test(slug)) return null;
+    const rows = await db.select().from(ssoProviders).where(and(eq(ssoProviders.slug, slug), eq(ssoProviders.enabled, true))).limit(2);
+    return rows.length === 1 ? (rows[0] as Provider) : null; // ponytail: slug unique per installation for now; add the organization to the URL with multi-org
+  }
+
+  const sealFlow = (f: Flow) => {
+    const s = seal(ctx.serverKey, JSON.stringify(f), 'sso-flow'); // base64url – cookie-safe as it is
+    return `${s.nonce}.${s.ciphertext}`;
+  };
+  const openFlow = (v: string | undefined): Flow | null => {
+    try {
+      const [nonce, ciphertext] = (v ?? '').split('.');
+      if (!nonce || !ciphertext) return null;
+      return JSON.parse(sodium.to_string(open(ctx.serverKey, { nonce, ciphertext }, 'sso-flow'))) as Flow;
+    } catch {
+      return null;
+    }
+  };
+  const back = (c: Ctx, ret: string, code: string) => c.redirect(`${ret}${ret.includes('?') ? '&' : '?'}sso_error=${code}`, 302);
+
+  // --- sign-in -----------------------------------------------------------------------------------------------------
+  app.get('/api/v1/auth/sso/providers', async (c) => {
+    if (ctx.edition().edition !== 'enterprise' || !ctx.publicUrl) return c.json({ providers: [] });
+    const rows = await db.select({ slug: ssoProviders.slug, name: ssoProviders.name }).from(ssoProviders).where(eq(ssoProviders.enabled, true)).orderBy(ssoProviders.name);
+    return c.json({ providers: rows });
+  });
+
+  /** Sets the sealed flow cookie and returns the IdP's authorization URL (reauth / link: max_age=0 + prompt=login). */
+  async function beginFlow(c: Ctx, p: Provider, mode: { reauth?: string; link?: string }, ret: string): Promise<string> {
+    const config = await configOf(p);
+    const flow: Flow = { p: p.id, s: oidc.randomState(), n: oidc.randomNonce(), v: oidc.randomPKCECodeVerifier(), reauth: mode.reauth ?? null, link: mode.link ?? null, ret, exp: ctx.now().getTime() + FLOW_MS };
+    setCookie(c, FLOW_COOKIE, sealFlow(flow), { path: '/', secure: true, httpOnly: true, sameSite: 'Lax', maxAge: FLOW_MS / 1000 });
+    return oidc.buildAuthorizationUrl(config, {
+      redirect_uri: redirectUri(p.slug),
+      scope: 'openid email profile',
+      state: flow.s,
+      nonce: flow.n,
+      code_challenge: await oidc.calculatePKCECodeChallenge(flow.v),
+      code_challenge_method: 'S256',
+      ...(mode.reauth || mode.link ? { max_age: '0', prompt: 'login' } : {}),
+    }).href;
+  }
+  const discoveryFailed = (p: Provider, e: unknown) => ctx.log(`envguard-server: SSO discovery failed for ${p.slug}: ${(e as { code?: string }).code ?? (e as Error).name}`);
+
+  /** Sign-in (anyone) or re-authentication of the signed-in session (`?reauth=1`). Linking is a POST – see /sso/link. */
+  app.get('/api/v1/auth/sso/:slug/start', async (c) => {
+    const ret = safeReturn(c.req.query('return'));
+    if (ctx.edition().edition !== 'enterprise') return back(c, '/', 'enterprise_required');
+    if (!ctx.publicUrl) return back(c, '/', 'sso_not_configured');
+    const p = await providerBySlug(c.req.param('slug') ?? '');
+    if (!p) return back(c, '/', 'sso_provider_unknown');
+    let reauth: string | undefined;
+    if (c.req.query('reauth') === '1') {
+      const me = await sessionPrincipal(db, getCookie(c, SESSION_COOKIE), ctx.now());
+      if (!me?.session || me.organizationId !== p.organizationId) return back(c, ret, 'not_signed_in');
+      reauth = me.session.id;
+    }
+    try {
+      return c.redirect(await beginFlow(c, p, reauth ? { reauth } : {}, ret), 302);
+    } catch (e) {
+      discoveryFailed(p, e);
+      return back(c, reauth ? ret : '/', 'sso_failed');
+    }
+  });
+
+  /**
+   * Links the signed-in user's own IdP account: a new way into the account, so like adding a passkey it needs a fresh
+   * 2FA confirmation and an authenticated, CSRF-checked request. Answers the URL the browser then opens.
+   */
+  app.post('/api/v1/sso/link', async (c) => {
+    const u = ctx.user(c);
+    requireEnterprise(ctx);
+    ctx.requireReauth(c);
+    if (!ctx.publicUrl) throw fail(409, 'Set ENVGUARD_PUBLIC_URL first', { code: 'sso_public_url_missing' });
+    const b = await json(c);
+    const p = await providerBySlug(typeof b.slug === 'string' ? b.slug : '');
+    if (!p || p.organizationId !== u.organizationId) throw fail(404, 'Provider not found', { code: 'sso_provider_not_found' });
+    try {
+      return c.json({ location: await beginFlow(c, p, { link: u.session.id }, safeReturn(b.return)) });
+    } catch (e) {
+      discoveryFailed(p, e);
+      throw fail(502, 'The identity provider cannot be reached', { code: 'sso_failed' });
+    }
+  });
+
+  app.get('/api/v1/auth/sso/:slug/callback', async (c) => {
+    const flow = openFlow(getCookie(c, FLOW_COOKIE));
+    deleteCookie(c, FLOW_COOKIE, { path: '/', secure: true }); // single use, whatever happens next
+    const now = ctx.now();
+    if (!flow || flow.exp < now.getTime()) return back(c, '/', 'sso_state_invalid');
+    const failTo = flow.reauth || flow.link ? flow.ret : '/';
+    if (ctx.edition().edition !== 'enterprise') return back(c, failTo, 'enterprise_required');
+    const p = await providerBySlug(c.req.param('slug') ?? '');
+    if (!p || p.id !== flow.p || !ctx.publicUrl) return back(c, failTo, 'sso_state_invalid');
+
+    let claims: oidc.IDToken;
+    try {
+      const config = await configOf(p);
+      const current = new URL(redirectUri(p.slug));
+      current.search = new URL(c.req.url).search; // behind a proxy the request's own host is not the registered one
+      const tokens = await oidc.authorizationCodeGrant(config, current, { pkceCodeVerifier: flow.v, expectedState: flow.s, expectedNonce: flow.n, idTokenExpected: true, ...(flow.reauth || flow.link ? { maxAge: REAUTH_FRESH_S } : {}) });
+      const ct = tokens.claims();
+      if (!ct) throw new Error('no ID token');
+      claims = ct;
+    } catch (e) {
+      // the IdP's error text is not relayed (it may echo request details); the admin gets the error class in the log
+      ctx.log(`envguard-server: SSO sign-in failed for ${p.slug}: ${(e as { code?: string }).code ?? (e as Error).name}`);
+      return back(c, failTo, 'sso_failed');
+    }
+    const subject = claims.sub;
+    const email = typeof claims.email === 'string' ? claims.email.trim().toLowerCase() : null;
+    const verified = claims.email_verified === true;
+    const groups = (claims as Record<string, unknown>)[p.groupClaim];
+    const mapped = mappedRole(p.roleMap as RoleRule[], groups);
+
+    const [found] = await db
+      .select({ identityId: identities.id, user: users })
+      .from(identities)
+      .innerJoin(users, and(eq(users.organizationId, identities.organizationId), eq(users.id, identities.userId)))
+      .where(and(eq(identities.organizationId, p.organizationId), eq(identities.providerId, p.id), eq(identities.subject, subject)));
+
+    // --- re-authentication: the same identity must come back, freshly authenticated ---------------------------------
+    if (flow.reauth) {
+      const authTime = typeof claims.auth_time === 'number' ? claims.auth_time : null;
+      if (authTime === null || now.getTime() / 1000 - authTime > REAUTH_FRESH_S) return back(c, flow.ret, 'sso_reauth_stale');
+      const [s] = await db.select({ userId: sessions.userId, identityId: sessions.identityId }).from(sessions).where(and(eq(sessions.organizationId, p.organizationId), eq(sessions.id, flow.reauth), sql`${sessions.revokedAt} is null`));
+      // the same account – and for an SSO session the very identity it signed in with (not another linked one)
+      if (!s || !found || found.user.id !== s.userId || (s.identityId && s.identityId !== found.identityId)) return back(c, flow.ret, 'sso_reauth_mismatch');
+      await db.update(sessions).set({ reauthAt: now }).where(and(eq(sessions.organizationId, p.organizationId), eq(sessions.id, flow.reauth)));
+      await ctx.audit({ organizationId: p.organizationId, actorType: 'user', actorId: s.userId, action: 'reauth', key: `sso:${p.slug}` });
+      return c.redirect(flow.ret, 302);
+    }
+
+    // --- link: a signed-in user (admins too) connects their own IdP account – both sides proven in one go -----------
+    if (flow.link) {
+      const [s] = await db.select({ userId: sessions.userId }).from(sessions).where(and(eq(sessions.organizationId, p.organizationId), eq(sessions.id, flow.link), sql`${sessions.revokedAt} is null`));
+      if (!s) return back(c, flow.ret, 'not_signed_in');
+      if (found && found.user.id !== s.userId) return back(c, flow.ret, 'sso_identity_taken');
+      const [own] = await db.select({ id: identities.id }).from(identities).where(and(eq(identities.organizationId, p.organizationId), eq(identities.providerId, p.id), eq(identities.userId, s.userId)));
+      if (own && !found) return back(c, flow.ret, 'sso_already_linked'); // one account per provider and user
+      if (!found) {
+        try {
+          await db.insert(identities).values({ organizationId: p.organizationId, userId: s.userId, providerId: p.id, subject, email });
+        } catch {
+          return back(c, flow.ret, 'sso_already_linked'); // a parallel link won (unique per user and provider)
+        }
+        await ctx.audit({ organizationId: p.organizationId, actorType: 'user', actorId: s.userId, action: 'sso.link', targetId: s.userId, key: p.slug });
+      }
+      return c.redirect(flow.ret, 302);
+    }
+
+    // --- sign-in: the identity, an automatic link by trusted e-mail (if allowed), or a new account ------------------
+    // SEC-31/32: an e-mail claim decides an account only when the IdP vouches for it (email_verified, or "trust e-mail"
+    // set by the admin – Entra ID sends no email_verified), only into a non-admin, non-disabled account and only at its
+    // first SSO sign-in at this provider (an account already linked here is never linked to a second IdP account).
+    const trusted = verified || p.trustEmail;
+    let user = found?.user ?? null;
+    let identityId = found?.identityId ?? null;
+    if (!user) {
+      if (email && !EMAIL.test(email)) return back(c, '/', 'sso_email_missing');
+      const [byEmail] = email ? await db.select().from(users).where(eq(users.email, email)) : [];
+      if (byEmail) {
+        const sameOrg = byEmail.organizationId === p.organizationId;
+        // linking is off by default; an account the IdP itself created over SCIM may be linked without the switch
+        if (!sameOrg || !trusted || !(p.linkByEmail || byEmail.scimExternalId)) return back(c, '/', 'sso_email_taken');
+        if (byEmail.role === 'admin') return back(c, '/', 'sso_link_admin');
+        if (byEmail.disabledAt) return back(c, '/', 'sso_user_disabled');
+        const [linked] = await db.select({ id: identities.id }).from(identities).where(and(eq(identities.organizationId, p.organizationId), eq(identities.providerId, p.id), eq(identities.userId, byEmail.id))).limit(1);
+        if (linked) return back(c, '/', 'sso_email_taken');
+        user = byEmail;
+        try {
+          const [row] = await db.insert(identities).values({ organizationId: p.organizationId, userId: user.id, providerId: p.id, subject, email }).returning({ id: identities.id });
+          identityId = row?.id ?? null;
+        } catch {
+          return back(c, '/', 'sso_failed'); // a parallel callback linked it first
+        }
+        await ctx.audit({ organizationId: p.organizationId, actorType: 'user', actorId: user.id, action: 'sso.link', targetId: user.id, key: p.slug });
+      } else {
+        if (!email) return back(c, '/', 'sso_email_missing');
+        // a new account carries this e-mail from now on – only when the IdP vouches for it (no squatting a colleague's address)
+        if (!trusted) return back(c, '/', 'sso_email_unverified');
+        const role = mapped ?? (p.defaultRole as GrantRole | null);
+        if (!role) return back(c, '/', 'sso_no_access');
+        const name = typeof claims.name === 'string' && claims.name.trim() ? claims.name.trim().slice(0, 200) : email;
+        try {
+          // no usable password: the hash of a random value nobody knows (a reset by an admin can give one later)
+          const [created] = await db
+            .insert(users)
+            .values({ organizationId: p.organizationId, email, name, role, passwordHash: await hashPassword(sodium.to_base64(sodium.randombytes_buf(32))), mustChangePassword: false })
+            .returning();
+          user = created ?? null;
+          if (!user) return back(c, '/', 'sso_failed');
+          const [row] = await db.insert(identities).values({ organizationId: p.organizationId, userId: user.id, providerId: p.id, subject, email }).returning({ id: identities.id });
+          identityId = row?.id ?? null;
+        } catch {
+          return back(c, '/', 'sso_failed'); // a parallel callback created it first – the next sign-in finds it
+        }
+        await ctx.audit({ organizationId: p.organizationId, actorType: 'user', actorId: user.id, action: 'user.create', targetId: user.id, key: `sso:${p.slug}` });
+      }
+    }
+    if (!user || !identityId) return back(c, '/', 'sso_failed');
+    if (user.disabledAt) return back(c, '/', 'sso_user_disabled');
+    // groups decide the role at every sign-in when one matches; admins are never changed here (and never made by SSO)
+    if (mapped && user.role !== 'admin' && mapped !== user.role) {
+      await db.update(users).set({ role: mapped }).where(and(eq(users.organizationId, user.organizationId), eq(users.id, user.id)));
+      await ctx.audit({ organizationId: user.organizationId, actorType: 'user', actorId: user.id, action: 'user.update', targetId: user.id, key: 'role', fromVersion: user.role, toVersion: mapped });
+    }
+    await db.update(users).set({ lastLoginAt: now, failedLogins: 0, lockedUntil: null }).where(and(eq(users.organizationId, user.organizationId), eq(users.id, user.id)));
+    await db.update(identities).set({ lastLoginAt: now, email }).where(and(eq(identities.organizationId, user.organizationId), eq(identities.id, identityId)));
+    const value = await createSession(db, user, now, { ip: ctx.ip(c), userAgent: c.req.header('user-agent') ?? '', method: 'sso', identityId });
+    setCookie(c, SESSION_COOKIE, value, { path: '/', secure: true, httpOnly: true, sameSite: 'Lax', maxAge: MAX_MS / 1000 });
+    await ctx.audit({ organizationId: user.organizationId, actorType: 'user', actorId: user.id, action: 'login', key: `sso:${p.slug}` });
+    return c.redirect(flow.ret, 302);
+  });
+
+  // --- configuration (system:manage) ---------------------------------------------------------------------------------
+  const view = (p: Provider) => ({
+    id: p.id, slug: p.slug, name: p.name, issuer: p.issuer, clientId: p.clientId, hasSecret: true, groupClaim: p.groupClaim,
+    roleMap: p.roleMap, defaultRole: p.defaultRole, linkByEmail: p.linkByEmail, trustEmail: p.trustEmail, enabled: p.enabled, redirectUri: ctx.publicUrl ? redirectUri(p.slug) : null,
+  });
+
+  app.get('/api/v1/sso', async (c) => {
+    const u = ctx.user(c, 'system:manage');
+    requireEnterprise(ctx);
+    const [o] = await db.select({ at: organizations.ssoEnforcedAt }).from(organizations).where(eq(organizations.id, u.organizationId));
+    const rows = await db.select().from(ssoProviders).where(eq(ssoProviders.organizationId, u.organizationId)).orderBy(ssoProviders.name);
+    return c.json({ publicUrl: ctx.publicUrl, enforcedAt: o?.at ?? null, signedInWithSso: u.session.method === 'sso', providers: rows.map((r) => view(r as Provider)) });
+  });
+
+  /** Validated provider fields from a body; `partial` for PATCH (the client secret may stay as it is). */
+  function fields(b: Record<string, unknown>, partial: boolean) {
+    const out: Partial<typeof ssoProviders.$inferInsert> = {};
+    const bad = (field: string, why: string) => fail(400, `${field}: ${why}`, { code: 'sso_field_invalid', field });
+    const has = (k: string) => b[k] !== undefined;
+    if (!partial || has('slug')) {
+      if (typeof b.slug !== 'string' || !SLUG.test(b.slug)) throw bad('slug', 'lower-case letters, digits and -, up to 40');
+      out.slug = b.slug;
+    }
+    if (!partial || has('name')) {
+      if (typeof b.name !== 'string' || !b.name.trim() || b.name.length > 80) throw bad('name', '1–80 characters');
+      out.name = b.name.trim();
+    }
+    if (!partial || has('issuer')) {
+      let url: URL | null = null;
+      try {
+        url = typeof b.issuer === 'string' ? new URL(b.issuer) : null;
+      } catch {
+        url = null;
+      }
+      if (!url || url.protocol !== 'https:' || url.username || url.password || url.hash || url.search) throw bad('issuer', 'an https:// URL without credentials, query or fragment');
+      out.issuer = (b.issuer as string).replace(/\/+$/, '');
+    }
+    if (!partial || has('clientId')) {
+      if (typeof b.clientId !== 'string' || !b.clientId || b.clientId.length > 200) throw bad('clientId', '1–200 characters');
+      out.clientId = b.clientId;
+    }
+    if (!partial || has('clientSecret')) {
+      if (typeof b.clientSecret !== 'string' || !b.clientSecret || b.clientSecret.length > 500) throw bad('clientSecret', '1–500 characters');
+    }
+    if (has('groupClaim')) {
+      if (typeof b.groupClaim !== 'string' || !GROUP_CLAIM.test(b.groupClaim)) throw bad('groupClaim', 'a claim name');
+      out.groupClaim = b.groupClaim;
+    }
+    if (has('roleMap')) {
+      const m = b.roleMap;
+      if (!Array.isArray(m) || m.length > 100 || m.some((r) => !r || typeof r.group !== 'string' || !r.group || r.group.length > 200 || !(GRANT_ROLES as readonly string[]).includes(r.role))) {
+        throw bad('roleMap', `up to 100 rules { group, role: ${GRANT_ROLES.join(' | ')} }`);
+      }
+      out.roleMap = m.map((r: RoleRule) => ({ group: r.group, role: r.role }));
+    }
+    if (has('defaultRole')) {
+      if (b.defaultRole !== null && !(GRANT_ROLES as readonly string[]).includes(b.defaultRole as string)) throw bad('defaultRole', `null or ${GRANT_ROLES.join(', ')}`);
+      out.defaultRole = b.defaultRole as GrantRole | null;
+    }
+    for (const k of ['linkByEmail', 'trustEmail', 'enabled'] as const) {
+      if (has(k)) {
+        if (typeof b[k] !== 'boolean') throw bad(k, 'true or false');
+        out[k] = b[k] as boolean;
+      }
+    }
+    return { out, secret: typeof b.clientSecret === 'string' ? b.clientSecret : undefined };
+  }
+
+  const json = async (c: Ctx) => {
+    const b = (await c.req.json().catch(() => undefined)) as Record<string, unknown> | undefined;
+    if (!b || typeof b !== 'object' || Array.isArray(b)) throw fail(400, 'Body must be a JSON object', { code: 'body_invalid' });
+    return b;
+  };
+  const conflict = (e: unknown) => {
+    for (let x = e as { code?: string; cause?: unknown } | undefined; x; x = x.cause as typeof x) if (x.code === '23505') return fail(409, 'A provider with this slug exists', { code: 'sso_slug_taken' });
+    return e;
+  };
+
+  /** Ends the SSO sessions that signed in through this provider (it was deleted, disabled or repointed). */
+  const endSessions = async (organizationId: string, providerId: string) => {
+    await db
+      .update(sessions)
+      .set({ revokedAt: ctx.now() })
+      .where(and(eq(sessions.organizationId, organizationId), sql`${sessions.revokedAt} is null`, sql`${sessions.identityId} in (select id from identities where organization_id = ${organizationId} and provider_id = ${providerId})`));
+  };
+
+  app.post('/api/v1/sso/providers', async (c) => {
+    const u = ctx.user(c, 'system:manage');
+    requireWritable(ctx);
+    ctx.requireReauth(c);
+    if (!ctx.publicUrl) throw fail(409, 'Set ENVGUARD_PUBLIC_URL first – the IdP redirects back to it', { code: 'sso_public_url_missing' });
+    const { out, secret } = fields(await json(c), false);
+    const id = uuidv7(); // known before the insert: the sealed secret is bound to it
+    let row: Provider;
+    try {
+      const sealed = JSON.stringify(seal(ctx.serverKey, secret as string, aad({ organizationId: u.organizationId, id })));
+      const [inserted] = await db.insert(ssoProviders).values({ ...(out as typeof ssoProviders.$inferInsert), id, organizationId: u.organizationId, clientSecretSealed: sealed }).returning();
+      row = inserted as Provider;
+    } catch (e) {
+      throw conflict(e);
+    }
+    await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'sso.provider.set', targetId: row.id, key: row.slug });
+    return c.json({ provider: view(row) }, 201);
+  });
+
+  app.patch('/api/v1/sso/providers/:id', async (c) => {
+    const u = ctx.user(c, 'system:manage');
+    ctx.requireReauth(c);
+    const id = c.req.param('id') ?? '';
+    const where = and(eq(ssoProviders.organizationId, u.organizationId), eq(ssoProviders.id, UUID.test(id) ? id : '00000000-0000-0000-0000-000000000000'));
+    const [old] = await db.select().from(ssoProviders).where(where);
+    if (!old) throw fail(404, 'Provider not found', { code: 'sso_provider_not_found' });
+    const raw = await json(c);
+    // SEC-33: switching things off stays possible with an expired licence
+    const reducing = Object.entries(raw).every(([k, v]) => ['enabled', 'linkByEmail', 'trustEmail'].includes(k) && v === false);
+    requireWritable(ctx, reducing);
+    const { out, secret } = fields(raw, true);
+    // SEC-34: another IdP (or app) with the same provider id would sign in as the old accounts (colliding sub)
+    if ((out.issuer !== undefined && out.issuer !== old.issuer) || (out.clientId !== undefined && out.clientId !== old.clientId)) {
+      const [linked] = await db.select({ id: identities.id }).from(identities).where(and(eq(identities.organizationId, u.organizationId), eq(identities.providerId, old.id))).limit(1);
+      if (linked) throw fail(409, 'Accounts are linked to this provider – add a new provider for another IdP or app', { code: 'sso_provider_in_use' });
+    }
+    const set = { ...out, ...(secret ? { clientSecretSealed: JSON.stringify(seal(ctx.serverKey, secret, aad(old))) } : {}) };
+    let row: Provider;
+    try {
+      const [updated] = Object.keys(set).length ? await db.update(ssoProviders).set(set).where(where).returning() : [old];
+      row = updated as Provider;
+    } catch (e) {
+      throw conflict(e);
+    }
+    if (out.enabled === false && old.enabled) await endSessions(u.organizationId, old.id);
+    await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'sso.provider.set', targetId: row.id, key: row.slug });
+    return c.json({ provider: view(row) });
+  });
+
+  app.delete('/api/v1/sso/providers/:id', async (c) => {
+    const u = ctx.user(c, 'system:manage');
+    requireWritable(ctx, true);
+    ctx.requireReauth(c);
+    const id = c.req.param('id') ?? '';
+    if (UUID.test(id)) await endSessions(u.organizationId, id);
+    const [row] = UUID.test(id) ? await db.delete(ssoProviders).where(and(eq(ssoProviders.organizationId, u.organizationId), eq(ssoProviders.id, id))).returning({ id: ssoProviders.id, slug: ssoProviders.slug }) : [];
+    if (!row) throw fail(404, 'Provider not found', { code: 'sso_provider_not_found' });
+    await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'sso.provider.remove', targetId: row.id, key: row.slug });
+    return c.json({ removed: true });
+  });
+
+  /** "SSO only": switched on only from a session that itself signed in through SSO (no lock-out); admins stay local. */
+  app.put('/api/v1/sso/enforce', async (c) => {
+    const u = ctx.user(c, 'system:manage');
+    ctx.requireReauth(c);
+    const b = await json(c);
+    requireWritable(ctx, b.enforced === false);
+    if (typeof b.enforced !== 'boolean') throw fail(400, 'enforced: true or false', { code: 'sso_field_invalid', field: 'enforced' });
+    if (b.enforced && u.session.method !== 'sso') throw fail(409, 'Sign in through SSO first – that proves it works before local sign-in is switched off', { code: 'sso_enforce_needs_sso_session' });
+    await db.update(organizations).set({ ssoEnforcedAt: b.enforced ? ctx.now() : null }).where(eq(organizations.id, u.organizationId));
+    // switched on: password and passkey sessions of non-admins end now, not at their expiry
+    if (b.enforced) {
+      await db
+        .update(sessions)
+        .set({ revokedAt: ctx.now() })
+        .where(and(eq(sessions.organizationId, u.organizationId), sql`${sessions.revokedAt} is null`, sql`${sessions.method} <> 'sso'`, sql`${sessions.userId} in (select id from users where organization_id = ${u.organizationId} and role <> 'admin')`));
+    }
+    await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'sso.enforce', key: b.enforced ? 'on' : 'off' });
+    return c.json({ enforced: b.enforced });
+  });
+}

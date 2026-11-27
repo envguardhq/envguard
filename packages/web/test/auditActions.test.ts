@@ -15,7 +15,7 @@ function serverActions(dir: string): string[] {
 
 describe('audit action labels', () => {
   it('every action the server records has a human label in sk and en (the audit log falls back to the raw code)', () => {
-    const actions = [...new Set(serverActions(join(import.meta.dirname, '../../server/src')))];
+    const actions = [...new Set([...serverActions(join(import.meta.dirname, '../../server/src')), ...serverActions(join(import.meta.dirname, '../../../ee/server/src'))])];
     expect(actions.length).toBeGreaterThan(10);
     for (const a of actions) {
       expect(DICTS.sk, a).toHaveProperty([`action_${a}`]);

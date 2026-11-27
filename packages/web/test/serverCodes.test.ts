@@ -24,15 +24,19 @@ const CLI_ONLY: Record<string, string> = {
   manifest_conflict: 'manifests are published by the CLI',
   snapshot_too_large: 'snapshots are written by envguard sync, the web only reads them',
   key_file_damaged: 'only from `envguard-server recover`',
+  authorization_pending: 'device sign-in polling – only envguard login --device asks',
+  slow_down: 'device sign-in polling – only envguard login --device asks',
+  expired_token: 'device sign-in polling – only envguard login --device asks',
+  access_denied: 'device sign-in polling – only envguard login --device asks',
 };
 
-const SRC = join(__dirname, '../../server/src');
+const SRCS = [join(__dirname, '../../server/src'), join(__dirname, '../../../ee/server/src')];
 const files = (dir: string): string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(dir, e.name)) : e.name.endsWith('.ts') ? [join(dir, e.name)] : []));
 
 function serverCodes(): Set<string> {
   const codes = new Set<string>(Object.values(STATUS_CODES));
-  for (const file of files(SRC)) {
+  for (const file of SRCS.flatMap(files)) {
     const src = readFileSync(file, 'utf8');
     // { code: 'x' } and { code: cond ? 'x' : 'y' } (not the condition's own literal: `p.kind === 'token' ?`)
     for (const m of src.matchAll(/\bcode: ([^,}\n]+)/g)) for (const l of m[1]!.matchAll(/(?<!==\s*)'([a-z0-9_]+)'(?!\s*\?)/g)) codes.add(l[1]!);

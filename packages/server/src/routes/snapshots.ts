@@ -11,6 +11,7 @@ import { isVersion } from '@envguard/core';
 import { projects, snapshots } from '../db/schema.js';
 import { ENV, fail, type AppCtx, type Ctx, type Env } from '../http.js';
 import { seesFingerprints } from './vault.js';
+import { ANY_ENV } from '../access.js';
 import { envFingerprintKey } from '../vault/vault.js';
 
 const KEY = /^[A-Za-z_][A-Za-z0-9_.]{0,199}$/;
@@ -78,7 +79,7 @@ export function snapshotRoutes(app: Hono<Env>, ctx: AppCtx) {
   };
 
   app.get('/api/v1/projects/:p/fingerprint-key', async (c) => {
-    const p = await ctx.project(c, 'env:report');
+    const p = await ctx.project(c, 'env:report', c.req.query('env') ?? '');
     const env = envOf(c, p.principal.env, c.req.query('env') ?? '');
     const [row] = await db.select({ key: projects.fingerprintKey }).from(projects).where(and(eq(projects.organizationId, p.organizationId), eq(projects.id, p.id)));
     if (!row) throw fail(404, 'Project not found', { code: 'project_not_found' });
@@ -87,7 +88,7 @@ export function snapshotRoutes(app: Hono<Env>, ctx: AppCtx) {
   });
 
   app.post('/api/v1/projects/:p/envs/:env/snapshots', bodyLimit({ maxSize: 512 * 1024, onError: () => { throw fail(413, 'Snapshot larger than 512 KB', { code: 'snapshot_too_large' }); } }), async (c) => {
-    const p = await ctx.project(c, 'env:report');
+    const p = await ctx.project(c, 'env:report', c.req.param('env'));
     const env = envOf(c, p.principal.env);
     const b = (await c.req.json().catch(() => undefined)) as Record<string, unknown> | undefined;
     if (!b || typeof b !== 'object' || Array.isArray(b)) throw fail(400, 'Body must be a JSON object', { code: 'body_invalid' });
@@ -137,11 +138,12 @@ export function snapshotRoutes(app: Hono<Env>, ctx: AppCtx) {
   };
 
   app.get('/api/v1/projects/:p/envs/:env/snapshots/latest', async (c) => {
-    const p = await ctx.project(c, 'env:read');
-    const row = await latest(p.organizationId, p.id, envOf(c, p.principal.env));
+    const p = await ctx.project(c, 'env:read', c.req.param('env'));
+    const env = envOf(c, p.principal.env);
+    const row = await latest(p.organizationId, p.id, env);
     if (!row) throw fail(404, 'No snapshot for this environment yet', { code: 'snapshot_not_found' });
     // SEC-06: fingerprints only for vault:reveal (see seesFingerprints in vault.ts) – states are enough for everyone else
-    if (seesFingerprints(p)) return c.json(row);
+    if (seesFingerprints(p, env)) return c.json(row);
     return c.json({ ...row, items: (row.items as SnapshotItem[]).map(({ key, state }) => ({ key, state })) });
   });
 
@@ -151,8 +153,7 @@ export function snapshotRoutes(app: Hono<Env>, ctx: AppCtx) {
    */
   app.post('/api/v1/projects/:p/reveals', async (c) => {
     // recording what one saw needs only access to the project – any of these scopes
-    const have = c.get('principal').permissions;
-    const p = await ctx.project(c, ['manifest:read', 'env:read', 'env:report'].find((x) => have.has(x)) ?? 'manifest:read');
+    const p = await ctx.project(c, ['manifest:read', 'env:read', 'env:report'], ANY_ENV);
     const b = (await c.req.json().catch(() => undefined)) as { envs?: unknown; keys?: unknown; host?: unknown } | undefined;
     const envs = Array.isArray(b?.envs) ? b.envs : [];
     const keys = Array.isArray(b?.keys) ? b.keys : [];
@@ -175,13 +176,13 @@ export function snapshotRoutes(app: Hono<Env>, ctx: AppCtx) {
 
   /** Environments with their latest snapshot summary (overview, inspector). */
   app.get('/api/v1/projects/:p/envs', async (c) => {
-    const p = await ctx.project(c, 'env:read');
+    const p = await ctx.project(c, 'env:read', ANY_ENV);
     const rows = await db
       .selectDistinctOn([snapshots.env], { env: snapshots.env, version: snapshots.version, items: snapshots.items, host: snapshots.host, createdAt: snapshots.createdAt })
       .from(snapshots)
       .where(and(eq(snapshots.organizationId, p.organizationId), eq(snapshots.projectId, p.id)))
       .orderBy(snapshots.env, desc(snapshots.createdAt));
-    const visible = p.principal.env ? rows.filter((r) => r.env === p.principal.env) : rows;
+    const visible = rows.filter((r) => (!p.principal.env || r.env === p.principal.env) && p.can('env:read', r.env));
     return c.json({
       project: p.slug,
       envs: visible.map((r) => {

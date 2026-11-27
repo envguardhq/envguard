@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "identities_user_provider" ON "identities" USING btree ("organization_id","provider_id","user_id");

@@ -11,6 +11,11 @@ import { uuidv7 } from '../ids.js';
 export const TOKEN_TYPES = ['pat', 'deploy'] as const;
 export const SCOPES = ['manifest:publish', 'manifest:read', 'env:report', 'env:read', 'audit:read', 'vault:read'] as const;
 export const ROLES = ['admin', 'maintainer', 'operator', 'viewer'] as const;
+/** Roles a per-project / per-environment grant can give (Enterprise). Admin stays a global role. */
+export const GRANT_ROLES = ['maintainer', 'operator', 'viewer'] as const;
+/** How a session was signed in. An SSO session skips the local 2FA setup (the IdP does MFA); a password one never does. */
+export const SIGN_IN_METHODS = ['password', 'passkey', 'sso'] as const;
+export type SignInMethod = (typeof SIGN_IN_METHODS)[number];
 export const AUDIT_ACTIONS = [
   'publish', 'sync', 'generate', 'rename', 'remove',
   'token.create', 'token.revoke',
@@ -19,8 +24,14 @@ export const AUDIT_ACTIONS = [
   'snapshot', 'fingerprint_key.read', 'env.reveal',
   'vault.setup', 'vault.recover', 'vault.recovery_test', 'vault.write', 'vault.reveal', 'vault.read', 'vault.rollback',
   'send.create', 'send.open', 'send.revoke',
+  'grant.set', 'grant.remove',
+  'sso.provider.set', 'sso.provider.remove', 'sso.enforce', 'sso.link',
+  'approval.request', 'approval.approve', 'approval.reject', 'approval.cancel', 'approval.break_glass', 'approval.settings',
+  'audit_export.set', 'audit_export.remove',
+  'scim.token.create', 'scim.token.revoke', 'scim.user.create', 'scim.user.update', 'scim.user.disable',
 ] as const;
 export type Role = (typeof ROLES)[number];
+export type GrantRole = (typeof GRANT_ROLES)[number];
 export type Scope = (typeof SCOPES)[number];
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
@@ -32,6 +43,10 @@ export const organizations = pgTable('organizations', {
   id: uuid('id').primaryKey().$defaultFn(() => uuidv7()),
   name: text('name').notNull(),
   createdAt: createdAt(),
+  /** Enterprise: since when only SSO signs in (local accounts stay for admins as break-glass). */
+  ssoEnforcedAt: timestamp('sso_enforced_at', { withTimezone: true }),
+  /** Enterprise four-eyes: the protected environments; null = approvals off. */
+  approvalEnvs: text('approval_envs').array(),
 });
 
 export const projects = pgTable(
@@ -158,6 +173,8 @@ export const users = pgTable(
     disabledAt: timestamp('disabled_at', { withTimezone: true }),
     lastLoginAt: timestamp('last_login_at', { withTimezone: true }),
     createdAt: createdAt(),
+    /** Enterprise SCIM: the IdP's id for this user (set when the IdP provisioned it). */
+    scimExternalId: text('scim_external_id'),
   },
   (t) => [
     primaryKey({ columns: [t.organizationId, t.id] }),
@@ -166,6 +183,180 @@ export const users = pgTable(
     check('users_role', sql`${t.role} in (${list(ROLES)})`),
     check('users_email_lower', sql`${t.email} = lower(${t.email})`),
   ],
+);
+
+/**
+ * Enterprise: a role for one project (env null = every environment of it) or one environment. Grants only add to the
+ * user's global role (users.role); the core applies them only while the server runs as Enterprise (src/access.ts).
+ */
+export const roleGrants = pgTable(
+  'role_grants',
+  {
+    organizationId: uuid('organization_id').notNull(),
+    id: id(),
+    userId: uuid('user_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    env: text('env'),
+    role: text('role').notNull(),
+    createdByUserId: uuid('created_by_user_id'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.organizationId, t.id] }),
+    foreignKey({ columns: [t.organizationId, t.userId], foreignColumns: [users.organizationId, users.id] }),
+    foreignKey({ columns: [t.organizationId, t.projectId], foreignColumns: [projects.organizationId, projects.id] }),
+    // one grant per user and scope; '' stands for "every environment" (a NULL would not be unique)
+    uniqueIndex('role_grants_scope').on(t.organizationId, t.userId, t.projectId, sql`coalesce(${t.env}, '')`),
+    check('role_grants_role', sql`${t.role} in (${list(GRANT_ROLES)})`),
+    check('role_grants_env', sql`${t.env} ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'`),
+  ],
+);
+
+/**
+ * Enterprise SSO (OIDC). The client secret is sealed with the server key (AAD = organization + provider id) and never
+ * returned. role_map: [{ group, role }] – the highest matching role wins; default_role null = no matching group, no access.
+ */
+export const ssoProviders = pgTable(
+  'sso_providers',
+  {
+    organizationId: uuid('organization_id').notNull().references(() => organizations.id),
+    id: id(),
+    slug: text('slug').notNull(),
+    name: text('name').notNull(),
+    issuer: text('issuer').notNull(),
+    clientId: text('client_id').notNull(),
+    clientSecretSealed: text('client_secret_sealed').notNull(),
+    groupClaim: text('group_claim').notNull().default('groups'),
+    roleMap: jsonb('role_map').notNull().default([]),
+    defaultRole: text('default_role'),
+    linkByEmail: boolean('link_by_email').notNull().default(false),
+    /** The IdP vouches for the e-mail claim even without email_verified (Entra ID): JIT and SCIM linking may use it. */
+    trustEmail: boolean('trust_email').notNull().default(false),
+    enabled: boolean('enabled').notNull().default(true),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.organizationId, t.id] }),
+    uniqueIndex('sso_providers_slug').on(t.organizationId, t.slug),
+    check('sso_providers_slug_format', sql`${t.slug} ~ '^[a-z0-9][a-z0-9-]{0,39}$'`),
+    check('sso_providers_issuer_https', sql`${t.issuer} ~ '^https://'`),
+    check('sso_providers_default_role', sql`${t.defaultRole} in (${list(GRANT_ROLES)})`),
+  ],
+);
+
+/** A user's account at an SSO provider: matched by (provider, sub) only – never by e-mail alone. */
+export const identities = pgTable(
+  'identities',
+  {
+    organizationId: uuid('organization_id').notNull(),
+    id: id(),
+    userId: uuid('user_id').notNull(),
+    providerId: uuid('provider_id').notNull(),
+    subject: text('subject').notNull(),
+    email: text('email'),
+    createdAt: createdAt(),
+    lastLoginAt: timestamp('last_login_at', { withTimezone: true }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.organizationId, t.id] }),
+    foreignKey({ columns: [t.organizationId, t.userId], foreignColumns: [users.organizationId, users.id] }),
+    foreignKey({ columns: [t.organizationId, t.providerId], foreignColumns: [ssoProviders.organizationId, ssoProviders.id] }).onDelete('cascade'),
+    uniqueIndex('identities_subject').on(t.organizationId, t.providerId, t.subject),
+    index('identities_user').on(t.organizationId, t.userId),
+    // one IdP account per user and provider – enforced by the database too (parallel link flows)
+    uniqueIndex('identities_user_provider').on(t.organizationId, t.providerId, t.userId),
+  ],
+);
+
+export const APPROVAL_KINDS = ['vault.write', 'release', 'settings'] as const;
+export const APPROVAL_STATUSES = ['pending', 'approved', 'rejected', 'cancelled', 'executed'] as const;
+export type ApprovalKind = (typeof APPROVAL_KINDS)[number];
+
+/**
+ * Enterprise four-eyes: a change waiting for a second person. vault.write keeps the new value sealed with the project's
+ * vault key (AAD = organization, project, environment, path, request) until it is approved and written, or the request ends. A pending request past
+ * expires_at counts as expired. A release approval (version → environment) lets `sync` read the vault until valid_until.
+ */
+export const approvalRequests = pgTable(
+  'approval_requests',
+  {
+    organizationId: uuid('organization_id').notNull().references(() => organizations.id),
+    id: id(),
+    kind: text('kind').notNull(),
+    projectId: uuid('project_id'),
+    env: text('env'),
+    /** vault.write: the vault path; release: the manifest version. */
+    target: text('target'),
+    payloadSealed: text('payload_sealed'),
+    /** settings: the requested settings (no secret). */
+    payload: jsonb('payload'),
+    /** vault.write: HMAC fingerprint of the new value (environment key) – the approver compares, never sees the value. */
+    fingerprint: text('fingerprint'),
+    reason: text('reason'),
+    requestedByUserId: uuid('requested_by_user_id'),
+    requestedByTokenId: uuid('requested_by_token_id'),
+    status: text('status').notNull().default('pending'),
+    createdAt: createdAt(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    decidedByUserId: uuid('decided_by_user_id'),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+    validUntil: timestamp('valid_until', { withTimezone: true }),
+    breakGlass: boolean('break_glass').notNull().default(false),
+  },
+  (t) => [
+    primaryKey({ columns: [t.organizationId, t.id] }),
+    foreignKey({ columns: [t.organizationId, t.projectId], foreignColumns: [projects.organizationId, projects.id] }),
+    index('approval_requests_org_status').on(t.organizationId, t.status, t.createdAt),
+    index('approval_requests_release').on(t.organizationId, t.projectId, t.env, t.target),
+    check('approval_requests_kind', sql`${t.kind} in (${list(APPROVAL_KINDS)})`),
+    check('approval_requests_status', sql`${t.status} in (${list(APPROVAL_STATUSES)})`),
+  ],
+);
+
+/**
+ * Enterprise: the audit log streamed to a SIEM over HTTPS. Events after the cursor (occurred_at, id) are sent in
+ * batches by a background job, never in a request. Signing secret and the optional auth header value are sealed with
+ * the server key (AAD = organization + export id); the signing secret is shown once when the export is created.
+ */
+export const auditExports = pgTable(
+  'audit_exports',
+  {
+    organizationId: uuid('organization_id').notNull().references(() => organizations.id),
+    id: id(),
+    name: text('name').notNull(),
+    url: text('url').notNull(),
+    secretSealed: text('secret_sealed').notNull(),
+    headerName: text('header_name'),
+    headerValueSealed: text('header_value_sealed'),
+    enabled: boolean('enabled').notNull().default(true),
+    cursorAt: timestamp('cursor_at', { withTimezone: true }).notNull(),
+    cursorId: uuid('cursor_id'),
+    lastSuccessAt: timestamp('last_success_at', { withTimezone: true }),
+    lastError: text('last_error'),
+    failures: integer('failures').notNull().default(0),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.organizationId, t.id] }),
+    check('audit_exports_url_https', sql`${t.url} ~ '^https://'`),
+    check('audit_exports_header_name', sql`${t.headerName} ~ '^[A-Za-z0-9-]{1,64}$'`),
+  ],
+);
+
+/** Enterprise SCIM: bearer tokens of the IdP's provisioning client (egc_…, only the SHA-256 is stored). */
+export const scimTokens = pgTable(
+  'scim_tokens',
+  {
+    organizationId: uuid('organization_id').notNull().references(() => organizations.id),
+    id: id(),
+    name: text('name').notNull(),
+    tokenHash: text('token_hash').notNull(),
+    createdByUserId: uuid('created_by_user_id'),
+    createdAt: createdAt(),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  },
+  (t) => [primaryKey({ columns: [t.organizationId, t.id] }), uniqueIndex('scim_tokens_hash').on(t.tokenHash), check('scim_tokens_hash_hex', sql`${t.tokenHash} ~ '^[0-9a-f]{64}$'`)],
 );
 
 export const sessions = pgTable(
@@ -184,11 +375,15 @@ export const sessions = pgTable(
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
     ip: text('ip'),
     userAgent: text('user_agent'),
+    method: text('method').notNull().default('password'),
+    /** SSO sessions: the identity that signed in (an SSO re-authentication must come back with the same one). */
+    identityId: uuid('identity_id'),
   },
   (t) => [
     primaryKey({ columns: [t.organizationId, t.id] }),
     foreignKey({ columns: [t.organizationId, t.userId], foreignColumns: [users.organizationId, users.id] }),
     uniqueIndex('sessions_token_hash').on(t.tokenHash),
+    check('sessions_method', sql`${t.method} in (${list(SIGN_IN_METHODS)})`),
     index('sessions_org_user').on(t.organizationId, t.userId),
     check('sessions_token_hash_hex', sql`${t.tokenHash} ~ '^[0-9a-f]{64}$'`),
   ],

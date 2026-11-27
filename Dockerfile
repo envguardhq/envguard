@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1
 # envguard-server with the team web – a small image:
-#   build:   pnpm install + build core and web + bundle the server into one file (esbuild)
+#   build:   pnpm install + build core and web + bundle the server into one file (esbuild). The official image is the
+#            Enterprise build (ee/server): without a licence it runs as Community. Plain AGPL build: `pnpm --filter @envguard/server bundle`.
 #   runtime: plain Alpine + its `nodejs` package (same Node 24 LTS as node:24-alpine, but built against the system
 #            OpenSSL/ICU with English ICU data only: ~46 MB instead of ~128 MB). No npm, corepack, yarn or node_modules
 #            except the one native package (@node-rs/argon2). The vault root key, the server key and Send files live in the /data volume.
@@ -16,15 +17,18 @@ COPY packages/core/package.json packages/core/
 COPY packages/cli/package.json packages/cli/
 COPY packages/web/package.json packages/web/
 COPY packages/server/package.json packages/server/
+COPY ee/server/package.json ee/server/
 RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store pnpm install --frozen-lockfile
-COPY tsconfig.base.json ./
+COPY tsconfig.base.json LICENSE ./
 COPY packages packages
+COPY ee ee
 RUN pnpm --filter @envguard/core build \
  && pnpm --filter @envguard/web build \
- && pnpm --filter @envguard/server bundle
+ && pnpm --filter @envguard/ee-server bundle
 # what the runtime needs, nothing else
 RUN mkdir -p /out/node_modules /out/migrations \
- && cp packages/server/bundle/server.mjs /out/ \
+ && cp ee/server/bundle/server.mjs /out/ \
+ && cp LICENSE /out/LICENSE && cp ee/LICENSE /out/LICENSE.ee \
  && cp packages/server/migrations/*.sql /out/migrations/ \
  && cp -r packages/cli/dist/web /out/web \
  && for d in node_modules/.pnpm/@node-rs+argon2*/node_modules/@node-rs; do cp -rL "$d" /out/node_modules/; done

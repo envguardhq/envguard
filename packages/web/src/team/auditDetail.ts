@@ -22,6 +22,11 @@ export function auditDetail(e: Pick<AuditEvent, 'action' | 'key' | 'fromVersion'
     );
     return parts.join(' · ') || '—';
   }
+  if (e.action === 'grant.set' || e.action === 'grant.remove') {
+    // from/to = the grant's role before / after (environment in its own column)
+    const role = (r: string | null) => (r ? label(t, `role_${r}`, r) : '—');
+    return e.action === 'grant.set' ? (e.fromVersion ? `${role(e.fromVersion)} → ${role(e.toVersion)}` : role(e.toVersion)) : role(e.fromVersion);
+  }
   const version = e.fromVersion && e.toVersion ? `v${e.fromVersion} → v${e.toVersion}` : e.toVersion ? `v${e.toVersion}` : null;
   const host = e.host && CLIENT_HOST.has(e.action) ? t('auditHostReported', { host: e.host }) : e.host;
   return [e.key, version, host].filter(Boolean).join(' · ') || '—';

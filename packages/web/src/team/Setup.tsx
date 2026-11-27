@@ -2,14 +2,14 @@
 import { useEffect, useState } from 'react';
 import type { Lang } from '../i18n.js';
 import { api, type Me } from './api.js';
-import { AuthFrame } from './Login.js';
+import { AuthFrame, type Edition } from './Login.js';
 import type { T } from './TeamApp.js';
 import { ErrorText, Field, btn, input } from './ui.js';
 
-export function Setup({ t, me, onDone, lang, setLang }: { t: T; me: Me; onDone: () => void; lang: Lang; setLang: (l: Lang) => void }) {
+export function Setup({ t, me, onDone, lang, setLang, edition }: { t: T; me: Me; onDone: () => void; lang: Lang; setLang: (l: Lang) => void; edition: Edition }) {
   const step = me.setupRequired[0];
   return (
-    <AuthFrame t={t} lang={lang} setLang={setLang}>
+    <AuthFrame t={t} lang={lang} setLang={setLang} edition={edition}>
       <div>
         <span className="text-xs font-semibold text-ink-2 uppercase tracking-[0.06em]">{t('setupStep', { n: me.setupRequired.length === 2 ? 1 : 2 })}</span>
         <h2 className="m-0 mt-1 font-display text-[28px] tracking-[-0.02em]">{step === 'password' ? t('setupPasswordTitle') : t('setupTotpTitle')}</h2>

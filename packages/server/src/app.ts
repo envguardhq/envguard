@@ -29,6 +29,8 @@ import { Vault, VaultError } from './vault/vault.js';
 import type { BlobStore } from './blobstore.js';
 import { authenticate } from './tokens.js';
 import { clientIp, rateLimiter } from './ratelimit.js';
+import { COMMUNITY, type ServerExtension } from './edition.js';
+import { grantAllows, loadGrants, type EnvScope, type Grant } from './access.js';
 
 export interface AppOptions {
   db: Db;
@@ -48,6 +50,10 @@ export interface AppOptions {
   sendBlobs: BlobStore;
   /** ENVGUARD_TRUST_PROXY: take the client IP from X-Forwarded-For (only behind a proxy that sets it). Default: the socket address. */
   trustProxy?: boolean;
+  /** Enterprise code (ee/server), passed in by its entrypoint – the core never imports it. */
+  extension?: ServerExtension;
+  /** Start the extension's background jobs (serve). Tests leave it off and call the jobs directly. */
+  background?: boolean;
 }
 
 const PUBLIC = new Set(['/api/v1/auth/login', '/api/v1/auth/passkey/login/options', '/api/v1/auth/passkey/login/verify']);
@@ -63,6 +69,8 @@ const hostOf = (origin: string) => {
 const oneLine = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ');
 /** Send recipient: no account, the link is the credential (routes/send.ts, rate-limited per IP). */
 const PUBLIC_SEND = /^\/api\/v1\/s\/[^/]+\/(meta|open)$/;
+/** The edition badge on the sign-in page: only the edition name, never licence details. */
+const PUBLIC_EDITION = '/api/v1/edition';
 // 'wasm-unsafe-eval': libsodium (Send encryption in the browser) is WebAssembly; it allows compiling WASM, not JS eval
 const SECURITY = {
   'Content-Security-Policy': "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
@@ -91,7 +99,9 @@ export function createApp(opts: AppOptions) {
     prepared.add(month);
   };
 
+  const vault = new Vault(db, opts.keyProvider ?? keyProviderFrom(process.env, process.cwd()), now);
   const ctx: AppCtx = {
+    vault,
     db,
     sql: opts.sql,
     now,
@@ -103,13 +113,29 @@ export function createApp(opts: AppOptions) {
       if (!tx) await prepareAudit(occurredAt); // inside a transaction DDL on another connection could wait on it forever
       await (tx ?? db).insert(auditEvents).values({ ...event, occurredAt });
     },
-    async project(c, permission) {
+    async project(c, permission, env?: EnvScope) {
       const principal = c.get('principal');
-      if (!principal.permissions.has(permission)) throw fail(403, principal.kind === 'token' ? `Token lacks scope ${permission}` : `Your role does not allow ${permission}`, { code: principal.kind === 'token' ? 'token_scope_missing' : 'forbidden_permission', permission });
+      const wanted = typeof permission === 'string' ? [permission] : permission;
+      const refuse = () => {
+        const perm = wanted.find((x) => !principal.permissions.has(x)) ?? wanted[0];
+        return fail(403, principal.kind === 'token' ? `Token lacks scope ${perm}` : `Your role does not allow ${perm}`, { code: principal.kind === 'token' ? 'token_scope_missing' : 'forbidden_permission', permission: perm });
+      };
+      const global = wanted.some((x) => principal.permissions.has(x));
+      // tokens and Community: the global role (or the token's scopes) decide before the project is even looked up
+      const grantsApply = principal.kind === 'user' && ctx.edition().edition === 'enterprise';
+      if (!global && !grantsApply) throw refuse();
       const p = await findProject(db, principal.organizationId, c.req.param('p') ?? '');
-      if (!p) throw fail(404, 'Project not found', { code: 'project_not_found' });
+      if (!p) throw global ? fail(404, 'Project not found', { code: 'project_not_found' }) : refuse(); // no project names to probe without access
       if (principal.projectId && principal.projectId !== p.id) throw fail(403, 'Token is not valid for this project', { code: 'token_wrong_project' });
-      return { ...p, organizationId: principal.organizationId, principal };
+      const grants: Grant[] = grantsApply ? await loadGrants(db, principal.organizationId, principal.id, p.id) : [];
+      if (!global && !wanted.some((x) => grantAllows(grants, x, p.id, env))) throw refuse();
+      const can = (perm: string, at?: EnvScope) => principal.permissions.has(perm) || grantAllows(grants, perm, p.id, at);
+      return { ...p, organizationId: principal.organizationId, principal, can };
+    },
+    async grants(c) {
+      const principal = c.get('principal');
+      if (principal.kind !== 'user' || ctx.edition().edition !== 'enterprise') return [];
+      return loadGrants(db, principal.organizationId, principal.id);
     },
     user(c, permission) {
       const p = c.get('principal');
@@ -121,6 +147,9 @@ export function createApp(opts: AppOptions) {
       const s = c.get('principal').session;
       if (!s?.reauthAt || now().getTime() - s.reauthAt.getTime() > REAUTH_MS) throw fail(403, 'Confirm with a code from your authenticator app', { code: 'reauth_required', reauthRequired: true });
     },
+    edition: () => opts.extension?.edition(now()) ?? COMMUNITY,
+    publicUrl: opts.publicUrl ?? null,
+    intercept: async (action) => (opts.extension?.intercept ? opts.extension.intercept(ctx, action) : undefined),
     ip: (c) => clientIp(c, opts.trustProxy ?? false),
     actor(c) {
       const p = c.get('principal');
@@ -147,8 +176,12 @@ export function createApp(opts: AppOptions) {
 
   // SEC-04: every sign-in attempt costs an argon2 hash or a stored challenge – limited per client IP (shared bucket)
   const signIn = rateLimiter(now);
+  // Enterprise sign-ins (SSO, device) in their own bucket: an office behind one NAT signing in through SSO must not
+  // use up the password limit that break-glass admins need
+  const extSignInLimit = rateLimiter(now);
   app.use('/api/v1/*', async (c, next) => {
-    if (PUBLIC.has(c.req.path) && !signIn(ctx.ip(c) ?? 'unknown')) throw fail(429, 'Too many sign-in attempts – try again in a minute', { code: 'rate_limited' });
+    const limiter = PUBLIC.has(c.req.path) ? signIn : opts.extension?.signInPath?.test(c.req.path) ? extSignInLimit : null;
+    if (limiter && !limiter(ctx.ip(c) ?? 'unknown')) throw fail(429, 'Too many sign-in attempts – try again in a minute', { code: 'rate_limited' });
     await next();
   });
 
@@ -160,7 +193,7 @@ export function createApp(opts: AppOptions) {
       const origin = c.req.header('origin');
       if (origin !== undefined && hostOf(origin) !== c.req.header('host')) throw fail(403, 'Cross-origin request refused', { code: 'cross_origin' });
     }
-    if (PUBLIC.has(c.req.path) || PUBLIC_SEND.test(c.req.path)) return next();
+    if (PUBLIC.has(c.req.path) || PUBLIC_SEND.test(c.req.path) || c.req.path === PUBLIC_EDITION || opts.extension?.publicPath?.test(c.req.path)) return next();
     let principal: Principal | null = null;
     if (bearer !== undefined) {
       const t = await authenticate(db, bearer, now());
@@ -179,7 +212,8 @@ export function createApp(opts: AppOptions) {
     await next();
   });
 
-  const vault = new Vault(db, opts.keyProvider ?? keyProviderFrom(process.env, process.cwd()), now);
+  app.get(PUBLIC_EDITION, (c) => c.json({ edition: ctx.edition().edition }));
+
   authRoutes(app, ctx);
   passkeyRoutes(app, ctx, opts.publicUrl);
   registryRoutes(app, ctx);
@@ -187,6 +221,8 @@ export function createApp(opts: AppOptions) {
   snapshotRoutes(app, ctx);
   vaultRoutes(app, ctx, vault);
   sendRoutes(app, ctx, opts.sendBlobs);
+  opts.extension?.routes?.(app, ctx);
+  if (opts.background) opts.extension?.background?.(ctx); // ponytail: runs until the process ends (serve); return the stop if a caller ever needs it
   app.all('/api/*', (c) => c.json({ error: 'Not found', code: 'not_found' }, 404));
 
   // --- team web ----------------------------------------------------------------------------------------------------

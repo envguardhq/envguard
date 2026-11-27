@@ -37,7 +37,7 @@ export class VaultError extends Error {
 export type VaultState = 'disabled' | 'locked' | 'ready';
 const SETUP_TTL_MS = 15 * 60_000;
 const SETUP_ATTEMPTS = 5;
-const PATH = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
+export const PATH = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
 
 interface Pending {
   organizationId: string;
@@ -225,7 +225,8 @@ export class Vault {
     return open(root, { ciphertext: row.wrappedKey, nonce: row.nonce }, aad.projectKey(organizationId, projectId, version));
   }
 
-  private async fingerprint(organizationId: string, projectId: string, env: string, value: string): Promise<string> {
+  /** HMAC-SHA256 of the value with the environment's key – what snapshots and the vault list compare (never the value). */
+  async fingerprint(organizationId: string, projectId: string, env: string, value: string): Promise<string> {
     const [p] = await this.db.select({ key: projects.fingerprintKey }).from(projects).where(and(eq(projects.organizationId, organizationId), eq(projects.id, projectId)));
     if (!p) throw new Error('Project not found');
     return (await createFingerprinter(Uint8Array.from(envFingerprintKey(p.key, env))))(value);
@@ -273,6 +274,22 @@ export class Vault {
       ...seal(key, value, aad.value(organizationId, projectId, env, path, version)),
     });
     return { version, fingerprint };
+  }
+
+  /**
+   * Four-eyes (Enterprise): a value waiting for approval, sealed with the project key like a stored value (never with
+   * the server key), bound to the request id. Returns an opaque string for the request row.
+   */
+  async sealPending(organizationId: string, projectId: string, env: string, path: string, requestId: string, value: string): Promise<string> {
+    if (value.length > 64 * 1024) throw new VaultError(400, 'A vault value can have at most 64 KB', 'value_too_large');
+    const { key, version } = await this.projectKey(organizationId, projectId);
+    return JSON.stringify({ keyVersion: version, ...seal(key, value, aad.pending(organizationId, projectId, env, path, requestId)) });
+  }
+
+  async openPending(organizationId: string, projectId: string, env: string, path: string, requestId: string, sealed: string): Promise<string> {
+    const s = JSON.parse(sealed) as { keyVersion: number; ciphertext: string; nonce: string };
+    const key = await this.keyFor(organizationId, projectId, s.keyVersion);
+    return new TextDecoder().decode(open(key, s, aad.pending(organizationId, projectId, env, path, requestId)));
   }
 
   /** The plaintext of a value (latest or a given version), or null when there is none. */

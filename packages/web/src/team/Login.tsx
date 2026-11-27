@@ -1,7 +1,7 @@
-import { useState, type ReactNode } from 'react';
-import type { Lang } from '../i18n.js';
+import { useEffect, useState, type ReactNode } from 'react';
+import { codeText, type Lang } from '../i18n.js';
 import { startAuthentication } from '@simplewebauthn/browser';
-import { ApiFailure, api } from './api.js';
+import { ApiFailure, api, ssoStart } from './api.js';
 import type { T } from './TeamApp.js';
 import { ErrorText, Field, btn, input } from './ui.js';
 
@@ -18,7 +18,9 @@ export function LangSwitch({ lang, setLang }: { lang: Lang; setLang: (l: Lang) =
 }
 
 /** Two-column frame from docs/design/static/sk/Login.html. */
-export function AuthFrame({ t, lang, setLang, children }: { t: T; lang: Lang; setLang: (l: Lang) => void; children: ReactNode }) {
+export type Edition = 'community' | 'enterprise';
+
+export function AuthFrame({ t, lang, setLang, edition, children }: { t: T; lang: Lang; setLang: (l: Lang) => void; edition: Edition; children: ReactNode }) {
   return (
     <div className="flex flex-wrap min-h-screen">
       <aside className="flex-[1_1_420px] bg-navy text-white px-14 py-12 flex flex-col gap-8 box-border">
@@ -40,7 +42,7 @@ export function AuthFrame({ t, lang, setLang, children }: { t: T; lang: Lang; se
             <li key={k} className="flex gap-2.5"><span className="text-[#4ADE80]">✓</span>{t(k)}</li>
           ))}
         </ul>
-        <span className="mt-auto text-xs text-[#8E9AB0]">{t('selfHosted')}</span>
+        <span className="mt-auto text-xs text-[#8E9AB0]">{t('selfHosted', { edition: edition === 'enterprise' ? 'Enterprise' : 'Community' })}</span>
       </aside>
       <main className="flex-[1_1_480px] bg-white px-8 py-8 flex flex-col box-border">
         <div className="flex justify-end">
@@ -50,20 +52,25 @@ export function AuthFrame({ t, lang, setLang, children }: { t: T; lang: Lang; se
           <div className="w-full max-w-[400px] flex flex-col gap-5">{children}</div>
         </div>
         <div className="flex justify-center">
-          <span className="text-xs font-semibold text-renamed bg-renamed-bg rounded-full px-3 py-1">{t('communityEdition')}</span>
+          <span className="text-xs font-semibold text-renamed bg-renamed-bg rounded-full px-3 py-1">{t(edition === 'enterprise' ? 'enterpriseEdition' : 'communityEdition')}</span>
         </div>
       </main>
     </div>
   );
 }
 
-export function Login({ t, lang, setLang, onDone }: { t: T; lang: Lang; setLang: (l: Lang) => void; onDone: () => void }) {
+/** ssoError: the code an SSO round trip came back with (TeamApp takes it off the URL). */
+export function Login({ t, lang, setLang, onDone, edition, ssoError }: { t: T; lang: Lang; setLang: (l: Lang) => void; onDone: () => void; edition: Edition; ssoError?: string | null }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
   const [needCode, setNeedCode] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(() => (ssoError ? codeText(lang, { code: ssoError }, t('code_sso_failed')) : null));
   const [busy, setBusy] = useState(false);
+  const [providers, setProviders] = useState<{ slug: string; name: string }[]>([]);
+  useEffect(() => {
+    api.get<{ providers: { slug: string; name: string }[] }>('/api/v1/auth/sso/providers').then((r) => setProviders(r.providers), () => {});
+  }, []);
 
   const submit = async () => {
     setBusy(true);
@@ -102,11 +109,21 @@ export function Login({ t, lang, setLang, onDone }: { t: T; lang: Lang; setLang:
   };
 
   return (
-    <AuthFrame t={t} lang={lang} setLang={setLang}>
+    <AuthFrame t={t} lang={lang} setLang={setLang} edition={edition}>
       <div>
         <h2 className="m-0 font-display text-[30px] tracking-[-0.02em]">{t('loginTitle')}</h2>
         <p className="m-0 mt-1 text-ink-2">{t('loginSubtitle')}</p>
       </div>
+      {providers.length > 0 && (
+        <div className="flex flex-col gap-3">
+          {providers.map((p) => (
+            <a key={p.slug} className={`${btn.primary} no-underline text-center`} href={ssoStart(p.slug)}>
+              {t('signInSso', { name: p.name })}
+            </a>
+          ))}
+          <div className="flex items-center gap-3 text-xs text-ink-2"><span className="flex-1 border-t border-line" />{t('or')}<span className="flex-1 border-t border-line" /></div>
+        </div>
+      )}
       <form
         className="flex flex-col gap-4"
         onSubmit={(e) => {

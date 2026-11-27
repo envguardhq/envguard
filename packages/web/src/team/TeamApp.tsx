@@ -3,10 +3,13 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { initialLang, saveLang, translate, type Key, type Lang } from '../i18n.js';
 import { ICONS, Layout, type NavItem } from '../Layout.js';
 import { Message, Loader } from '../ui.js';
-import { ApiFailure, api, can, setCsrf, type Me } from './api.js';
+import { ApiFailure, api, can, canIn, setCsrf, ssoStart, type Me } from './api.js';
+import { codeText } from '../i18n.js';
 import { startAuthentication } from '@simplewebauthn/browser';
 import { Account } from './Account.js';
+import { Approvals } from './Approvals.js';
 import { Audit } from './Audit.js';
+import { Device } from './Device.js';
 import { Login } from './Login.js';
 import { Overview } from './Overview.js';
 import { Send, SendRecipient } from './Send.js';
@@ -26,6 +29,7 @@ export interface Screen {
   t: T;
   lang: Lang;
   go: (href: string) => void;
+  edition: 'community' | 'enterprise';
   /** Runs an API call; if the server asks for a fresh TOTP code, asks for it, confirms and retries once. */
   run: <R>(fn: () => Promise<R>) => Promise<R>;
 }
@@ -38,19 +42,21 @@ async function passkeyReauth() {
   await api.post('/api/v1/auth/reauth/passkey/verify', { challengeId, response });
 }
 
-const ROUTES: { id: string; href: string; label: Key; permission?: string }[] = [
+/** grantable: an Enterprise grant for a single project / environment is enough to open the page (the server filters). */
+const ROUTES: { id: string; href: string; label: Key; permission?: string; grantable?: boolean; enterprise?: boolean }[] = [
   { id: 'overview', href: '/', label: 'navOverview' },
   { id: 'diff', href: '/diff', label: 'navReleaseDiff' },
-  { id: 'inspector', href: '/inspector', label: 'navInspector', permission: 'env:read' },
-  { id: 'vault', href: '/vault', label: 'navVault', permission: 'vault:read' },
+  { id: 'inspector', href: '/inspector', label: 'navInspector', permission: 'env:read', grantable: true },
+  { id: 'vault', href: '/vault', label: 'navVault', permission: 'vault:read', grantable: true },
+  { id: 'approvals', href: '/approvals', label: 'navApprovals', enterprise: true },
   { id: 'audit', href: '/audit', label: 'navAudit', permission: 'audit:read' },
-  { id: 'tokens', href: '/tokens', label: 'navTokens', permission: 'tokens:manage' },
+  { id: 'tokens', href: '/tokens', label: 'navTokens', permission: 'tokens:manage', grantable: true },
   { id: 'users', href: '/users', label: 'navUsers', permission: 'users:manage' },
   { id: 'send', href: '/send', label: 'sendNav', permission: 'send' },
   { id: 'system', href: '/system', label: 'navSystem', permission: 'system:manage' },
 ];
 const under = (path: string, href: string) => path === href || path.startsWith(`${href}/`);
-const routeOf = (path: string) => (path === '/' ? 'overview' : under(path, '/account') ? 'account' : (ROUTES.find((r) => r.href !== '/' && under(path, r.href))?.id ?? 'notfound'));
+const routeOf = (path: string) => (path === '/' ? 'overview' : under(path, '/account') ? 'account' : under(path, '/device') ? 'device' : (ROUTES.find((r) => r.href !== '/' && under(path, r.href))?.id ?? 'notfound'));
 /** The permission a path needs (the vault setup is an admin task, like System). */
 const permissionOf = (path: string) => (under(path, '/vault/setup') ? 'system:manage' : ROUTES.find((r) => r.id === routeOf(path))?.permission);
 
@@ -63,6 +69,13 @@ function SignedIn() {
   const [lang, setLangState] = useState<Lang>(initialLang);
   const t = useCallback<T>((key, params) => translate(lang, key, params), [lang]);
   const [me, setMe] = useState<Me | null | 'anonymous'>(null);
+  const [edition, setEdition] = useState<'community' | 'enterprise'>('community');
+  /** An SSO re-authentication or link that failed comes back to the page with ?sso_error=<code>. */
+  const [ssoError] = useState(() => {
+    const code = new URLSearchParams(location.search).get('sso_error');
+    if (code) history.replaceState(history.state, '', location.pathname + location.search.replace(/[?&]sso_error=[^&]*/, '').replace(/^&/, '?'));
+    return code;
+  });
   const [error, setError] = useState<string | null>(null);
   const [path, setPath] = useState(location.pathname + location.search);
   const [prompt, setPrompt] = useState<{ resolve: (code: string | null) => void; error: string | null } | null>(null);
@@ -77,6 +90,9 @@ function SignedIn() {
     );
   }, []);
   useEffect(loadMe, [loadMe]);
+  useEffect(() => {
+    api.get<{ edition: 'community' | 'enterprise' }>('/api/v1/edition').then((e) => setEdition(e.edition), () => {});
+  }, []);
   useEffect(() => {
     document.documentElement.lang = lang;
   }, [lang]);
@@ -126,22 +142,27 @@ function SignedIn() {
 
   if (error) return <div className="p-10"><Message title={t('errorTitle')} text={error} /></div>;
   if (me === null) return <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} className="p-10" />;
-  if (me === 'anonymous') return <Login t={t} lang={lang} setLang={setLang} onDone={loadMe} />;
-  if (me.setupRequired.length) return <Setup t={t} me={me} onDone={loadMe} lang={lang} setLang={setLang} />;
+  if (me === 'anonymous') return <Login t={t} lang={lang} setLang={setLang} onDone={loadMe} edition={edition} ssoError={ssoError} />;
+  if (me.setupRequired.length) return <Setup t={t} me={me} onDone={loadMe} lang={lang} setLang={setLang} edition={edition} />;
 
-  const screen: Screen = { me, t, lang, go, run };
+  const screen: Screen = { me, t, lang, go, run, edition };
+  const allowed = (permission: string) => (ROUTES.find((r) => r.permission === permission)?.grantable ? canIn(me, permission) : can(me, permission));
   const pathname = path.split('?')[0] ?? '/';
   const route = routeOf(pathname);
   const needs = permissionOf(pathname);
-  const nav: NavItem[] = ROUTES.filter((r) => !r.permission || can(me, r.permission)).map((r) => ({ id: r.id, href: r.href, label: t(r.label), icon: ICONS[r.id] }));
+  const nav: NavItem[] = ROUTES.filter((r) => (!r.permission || allowed(r.permission)) && (!r.enterprise || edition === 'enterprise')).map((r) => ({ id: r.id, href: r.href, label: t(r.label), icon: ICONS[r.id] }));
   let content: ReactNode;
   const back = <button type="button" className={btn.secondary} onClick={() => go('/')}>{t('backToOverview')}</button>;
   if (route === 'notfound') content = <Message title={t('notFoundTitle')} text={t('notFoundText')} action={back} />;
-  else if (needs && !can(me, needs)) content = <Message title={t('noPermissionTitle')} text={t('noPermissionText')} action={back} />;
+  else if (needs && !allowed(needs)) content = <Message title={t('noPermissionTitle')} text={t('noPermissionText')} action={back} />;
   else if (route === 'diff') content = <TeamDiff s={screen} />;
   else if (route === 'inspector') content = <TeamInspector s={screen} />;
   else if (route === 'vault') content = under(pathname, '/vault/setup') ? <VaultSetup s={screen} /> : <Vault s={screen} />;
   else if (route === 'audit') content = <Audit s={screen} />;
+  // QA-23: an Enterprise page opened on a Community server (old bookmark, shared link) says why, not "not found"
+  else if ((route === 'approvals' || route === 'device') && edition !== 'enterprise') content = <Message title={t('enterpriseOnlyTitle')} text={t('enterpriseOnlyText')} action={back} />;
+  else if (route === 'approvals') content = <Approvals s={screen} />;
+  else if (route === 'device') content = <Device s={screen} />;
   else if (route === 'tokens') content = <Tokens s={screen} />;
   else if (route === 'users') content = <Users s={screen} />;
   else if (route === 'system') content = <System s={screen} />;
@@ -156,7 +177,10 @@ function SignedIn() {
       </span>
       <span className="flex flex-col min-w-0 flex-1">
         <a href="/account" onClick={(e) => { e.preventDefault(); go('/account'); }} className="text-white text-sm font-medium truncate no-underline hover:underline">{me.user.name}</a>
-        <span className="text-xs text-side-dim">{t(`role_${me.user.role}` as Key)}</span>
+        {/* QA-22: Enterprise grants add to the global role – show that they exist (details: tooltip) */}
+        <span className="text-xs text-side-dim" title={(me.grants ?? []).map((g) => `${g.project}${g.env ? `/${g.env}` : ''}: ${t(`role_${g.role}` as Key)}`).join('\n') || undefined}>
+          {t(`role_${me.user.role}` as Key)}{me.grants?.length ? ` · ${t('grantsCount', { n: me.grants.length })}` : ''}
+        </span>
       </span>
       <button
         type="button"
@@ -176,16 +200,34 @@ function SignedIn() {
   const top = (
     <div className="flex flex-col gap-0.5 px-2">
       <span className="text-[11px] text-side-dim uppercase tracking-[0.06em]">{t('organization')}</span>
-      <span className="text-white text-sm font-semibold">{t('communityEdition')}</span>
+      <span className="text-white text-sm font-semibold">{t(edition === 'enterprise' ? 'enterpriseEdition' : 'communityEdition')}</span>
     </div>
   );
 
   return (
     <>
       <Layout t={t} lang={lang} setLang={setLang} page="diff" go={() => {}} project={null} nav={nav} active={route} onNavigate={go} footer={footer} top={top}>
+        {ssoError && <div role="alert" className="mb-5 rounded-[12px] border border-[#FDA29B] bg-[#FEF3F2] px-4 py-3 text-sm text-removed">{codeText(lang, { code: ssoError }, t('code_sso_failed'))}</div>}
         {content}
       </Layout>
-      {prompt && <CodePrompt title={t('reauthTitle')} text={t('reauthText')} submit={t('confirm')} cancel={t('cancel')} error={prompt.error} onDone={(c) => prompt.resolve(c)} passkeyLabel={t('usePasskey')} onPasskey={() => prompt.resolve(PASSKEY)} />}
+      {prompt && (
+        <CodePrompt
+          title={t('reauthTitle')}
+          text={t('reauthText')}
+          submit={t('confirm')}
+          cancel={t('cancel')}
+          error={prompt.error}
+          onDone={(c) => prompt.resolve(c)}
+          passkeyLabel={t('usePasskey')}
+          onPasskey={() => prompt.resolve(PASSKEY)}
+          // SSO: the IdP confirms (full-page round trip); back on this page the action is simply repeated
+          extra={(me.sso ?? []).map((p) => (
+            <a key={p.slug} className={`${btn.secondary} no-underline text-center`} href={ssoStart(p.slug, 'reauth')}>
+              {t('reauthSso', { name: p.name })}
+            </a>
+          ))}
+        />
+      )}
     </>
   );
 }

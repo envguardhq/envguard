@@ -1,0 +1,26 @@
+{
+  "name": "@envguard/ee-server",
+  "version": "0.0.0",
+  "license": "SEE LICENSE IN ../LICENSE",
+  "private": true,
+  "description": "EnvGuard Enterprise server: the core server plus Enterprise features unlocked by a signed licence key.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "bundle": "esbuild src/index.ts --bundle --platform=node --target=node24 --format=esm --outfile=bundle/server.mjs --external:@node-rs/argon2 --external:pg-native --alias:@envguard/server=../../packages/server/src/lib.ts --alias:@envguard/core=../../packages/core/src/index.ts --banner:js=\"import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);\" --legal-comments=none --minify-whitespace --minify-syntax",
+    "license": "esbuild src/license-tool.ts --bundle --platform=node --target=node24 --format=esm --outfile=dist/license-tool.mjs --log-level=warning --banner:js=\"import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);\" && node dist/license-tool.mjs"
+  },
+  "dependencies": {
+    "@envguard/core": "workspace:*",
+    "@envguard/server": "workspace:*",
+    "drizzle-orm": "^0.45.4",
+    "hono": "^4.13.22",
+    "libsodium-wrappers": "^0.8.4",
+    "openid-client": "^6.9.1"
+  },
+  "devDependencies": {
+    "@types/libsodium-wrappers": "^0.8.2",
+    "esbuild": "0.28.2",
+    "jose": "^6.2.18"
+  }
+}

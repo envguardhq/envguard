@@ -45,6 +45,7 @@ export const api = {
   get: <T>(path: string) => call<T>('GET', path),
   post: <T>(path: string, body?: unknown) => call<T>('POST', path, body ?? {}),
   patch: <T>(path: string, body: unknown) => call<T>('PATCH', path, body),
+  put: <T>(path: string, body: unknown) => call<T>('PUT', path, body),
   del: <T>(path: string) => call<T>('DELETE', path),
 };
 
@@ -53,9 +54,28 @@ export interface Me {
   permissions: string[];
   csrfToken: string;
   setupRequired: string[];
+  /** Enterprise: roles for one project (env null = all its environments) or one environment, on top of the global role. */
+  grants?: { project: string; env: string | null; role: string; permissions: string[] }[];
+  /** Enterprise: SSO providers this user's account is linked to (re-authentication through the IdP). */
+  sso?: { slug: string; name: string }[];
+  signInMethod?: 'password' | 'passkey' | 'sso';
 }
 
+/**
+ * The permission exactly where the server checks it: in `env` of `project`, or the whole project when env is null
+ * (only global roles and project-wide grants count then – as ctx.project without an environment).
+ */
+export const canAt = (me: Me, permission: string, project: string, env: string | null) =>
+  can(me, permission) || (me.grants ?? []).some((g) => g.permissions.includes(permission) && g.project === project && (g.env === null || (env !== null && g.env === env)));
+
+/** Where the browser goes to start an SSO flow (a full-page redirect to the IdP and back). */
+export const ssoStart = (slug: string, mode?: 'reauth', ret = location.pathname + location.search) =>
+  `/api/v1/auth/sso/${encodeURIComponent(slug)}/start${mode ? `?${mode}=1&return=${encodeURIComponent(ret)}` : ''}`;
+
 export const can = (me: Me, permission: string) => me.permissions.includes(permission);
+/** The permission in a project / environment: the global role or a grant. undefined = in any project / environment. */
+export const canIn = (me: Me, permission: string, project?: string, env?: string) =>
+  can(me, permission) || (me.grants ?? []).some((g) => g.permissions.includes(permission) && (project === undefined || g.project === project) && (env === undefined || g.env === null || g.env === env));
 
 /** Relative time in the user's language ("pred 5 min", "in 3 days"). */
 export function ago(iso: string | null | undefined, lang: string): string {

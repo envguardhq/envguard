@@ -33,7 +33,7 @@ const GROUPS: { id: string; label: Key; match: (a: string) => boolean }[] = [
   { id: 'login', label: 'filterLogin', match: (a) => ['login', 'login.failed', 'logout', 'reauth', 'totp.enroll', 'password.change', 'passkey.add', 'passkey.remove', 'session.revoke', 'totp.reset'].includes(a) },
   { id: 'tokens', label: 'filterTokens', match: (a) => a.startsWith('token.') || a === 'fingerprint_key.read' },
   { id: 'publish', label: 'filterPublish', match: (a) => a === 'publish' },
-  { id: 'admin', label: 'filterAdmin', match: (a) => a.startsWith('user.') || a === 'project.create' },
+  { id: 'admin', label: 'filterAdmin', match: (a) => a.startsWith('user.') || a.startsWith('grant.') || a === 'project.create' },
 ];
 const TONE: Record<string, string> = {
   publish: 'bg-renamed-bg text-renamed',
@@ -55,8 +55,9 @@ export function actionLabel(action: string, t: T): string {
 
 /** One-line description used in the audit table and the overview. */
 export function auditTitle(e: AuditEvent, t: T): ReactNode {
-  const target = [e.project, e.env].filter(Boolean).join(' / ');
-  const version = e.toVersion ? ` v${e.toVersion}` : '';
+  const grant = e.action.startsWith('grant.'); // from/to are roles there, and the target is the user
+  const target = [grant ? e.targetLabel : null, [e.project, e.env].filter(Boolean).join(' / ')].filter(Boolean).join(' · ');
+  const version = e.toVersion && !grant ? ` v${e.toVersion}` : '';
   return (
     <>
       <strong className="font-semibold">{actionLabel(e.action, t)}</strong>
@@ -125,7 +126,7 @@ export function Audit({ s }: { s: Screen }) {
                   <span className={`text-xs font-semibold px-2 py-0.5 rounded-full whitespace-nowrap ${TONE[e.action] ?? 'bg-neutral-bg text-neutral'}`}>{actionLabel(e.action, t)}</span>
                   <div className="font-mono text-[11px] text-ink-2 mt-1">{e.action}</div>
                 </td>
-                <td className={`${td} font-mono text-[13px]`}>{[e.project, e.env].filter(Boolean).join(' / ') || e.targetLabel || '—'}</td>
+                <td className={`${td} font-mono text-[13px]`}>{[e.action.startsWith('grant.') ? e.targetLabel : null, [e.project, e.env].filter(Boolean).join(' / ')].filter(Boolean).join(' · ') || e.targetLabel || '—'}</td>
                 <td className={`${td} text-[13px] text-ink-2`}>
                   {auditDetail(e, t)}
                 </td>

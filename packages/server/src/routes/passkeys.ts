@@ -11,7 +11,7 @@ import {
   generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse,
   type AuthenticationResponseJSON, type RegistrationResponseJSON,
 } from '@simplewebauthn/server';
-import { MAX_MS, SESSION_COOKIE, createSession, isLocked, lockedError, recordFailure, setupRequired } from '../auth.js';
+import { MAX_MS, SESSION_COOKIE, createSession, isLocked, lockedError, recordFailure, setupRequired, ssoEnforced } from '../auth.js';
 import { passkeys, sessions, users } from '../db/schema.js';
 import { UUID, fail, type AppCtx, type Ctx, type Env } from '../http.js';
 
@@ -157,7 +157,8 @@ export function passkeyRoutes(app: Hono<Env>, ctx: AppCtx, publicUrl?: string) {
       throw wrong();
     }
     await db.update(users).set({ failedLogins: 0, lockedUntil: null, lastLoginAt: now }).where(and(eq(users.organizationId, u.organizationId), eq(users.id, u.id)));
-    const value = await createSession(db, u, now, { ip: ctx.ip(c), userAgent: c.req.header('user-agent') ?? '' });
+    if (u.role !== 'admin' && (await ssoEnforced(db, u.organizationId, ctx.edition().edition === 'enterprise'))) throw fail(403, 'Sign in with your company SSO', { code: 'sso_required' });
+    const value = await createSession(db, u, now, { ip: ctx.ip(c), userAgent: c.req.header('user-agent') ?? '', method: 'passkey' });
     setCookie(c, SESSION_COOKIE, value, { path: '/', secure: true, httpOnly: true, sameSite: 'Lax', maxAge: MAX_MS / 1000 });
     await ctx.audit({ organizationId: u.organizationId, actorType: 'user', actorId: u.id, action: 'login', host: 'passkey' });
     return c.json({ ok: true, setupRequired: setupRequired(u) });

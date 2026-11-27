@@ -1,7 +1,8 @@
-# only what the Dockerfile copies: manifests, lockfile, tsconfig and packages/* sources
+# only what the Dockerfile copies: manifests, lockfile, tsconfig, packages/* and ee/* sources
 **/node_modules
 **/dist
 packages/server/bundle
+ee/server/bundle
 .git
 .claude
 tmp

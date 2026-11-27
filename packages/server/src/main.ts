@@ -9,7 +9,8 @@
  *   reset-2fa --email E                     clears the user's TOTP, passkeys and sessions (lost phone, lost server key); new enrollment at the next login
  *   serve [--port 8080] [--host 127.0.0.1] [--web dir]   migrate, prepare audit partitions, serve the API and the web
  * Configuration: DATABASE_URL; ENVGUARD_DATA_DIR for files (Send ciphertexts in <dir>/send, server.key, default ./data); ENVGUARD_SERVER_KEY;
- * ENVGUARD_TRUST_PROXY=1 behind a reverse proxy that sets X-Forwarded-For (client IP for sessions and rate limits). Exit codes: 0 OK, 1 error, 2 usage.
+ * ENVGUARD_TRUST_PROXY=1 behind a reverse proxy that sets X-Forwarded-For (client IP for sessions and rate limits).
+ * Enterprise build only (ee/server): ENVGUARD_LICENSE, else ENVGUARD_LICENSE_FILE or <ENVGUARD_DATA_DIR>/license.key. Exit codes: 0 OK, 1 error, 2 usage.
  */
 import { readFileSync } from 'node:fs';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
@@ -20,7 +21,7 @@ import { dropAuditPartitionsBefore, ensureAuditPartitions } from './db/audit-par
 import type { Db } from './db/client.js';
 import { MigrationError, migrate, type SqlClient } from './db/migrate.js';
 import { and, eq } from 'drizzle-orm';
-import { hashPassword, removePasskeys, revokeSessions, sealPlainTotpSecrets, temporaryPassword } from './auth.js';
+import { hashPassword, removePasskeys, revokeSessions, sealPlainTotpSecrets, ssoEnforced, temporaryPassword } from './auth.js';
 import { auditEvents, manifests, projects, SCOPES, users, type Scope } from './db/schema.js';
 import { checkManifest } from './routes/registry.js';
 import { keyProviderFrom, serverKeyFrom } from './vault/keys.js';
@@ -28,6 +29,7 @@ import { ready } from './vault/crypto.js';
 import { Vault, VaultError } from './vault/vault.js';
 import { cleanupSends } from './routes/send.js';
 import { createToken, type TokenType } from './tokens.js';
+import { COMMUNITY, auditRetentionDays, type ServerExtension } from './edition.js';
 
 export interface Connection {
   db: Db;
@@ -55,10 +57,17 @@ export interface ServerIo {
 }
 
 type Options = NonNullable<ParseArgsConfig['options']>;
-const AUDIT_DAYS = 90;
 class UsageError extends Error {}
+/** One startup line – no customer name in logs, just what the admin needs to act on. */
+const editionLine = (e: ReturnType<ServerExtension['edition']>) => {
+  const l = e.license;
+  if (!l) return e.edition;
+  if (l.state === 'none') return `${e.edition} (no licence${l.source ? ` at ${l.source}` : ''})`;
+  if (l.state === 'invalid') return `${e.edition} (licence invalid: ${l.problem})`;
+  return `${e.edition} (licence ${l.state}, expires ${l.expiresAt})`;
+};
 
-export async function main(argv: string[], io: ServerIo): Promise<number> {
+export async function main(argv: string[], io: ServerIo, extension?: ServerExtension): Promise<number> {
   const [command, ...rest] = argv;
   try {
     if (!command || command === '--help' || command === 'help') {
@@ -136,10 +145,14 @@ export async function main(argv: string[], io: ServerIo): Promise<number> {
       if (!email) throw new UsageError('Usage: envguard-server reset-2fa --email user@example.com');
       const conn = await io.connect(url);
       try {
-        const [u] = await conn.db.select({ id: users.id, organizationId: users.organizationId }).from(users).where(eq(users.email, email));
+        const [u] = await conn.db.select({ id: users.id, organizationId: users.organizationId, role: users.role }).from(users).where(eq(users.email, email));
         if (!u) throw new UsageError(`No user ${email}`);
         await conn.db.update(users).set({ totpSecret: null, totpSecretSealed: null, totpEnabledAt: null, totpLastStep: null }).where(eq(users.id, u.id));
         await revokeSessions(conn.db, u.organizationId, u.id, io.now());
+        // the operator's recovery tool stays possible, but says what it does under "SSO only" (SEC-35)
+        if (u.role !== 'admin' && (await ssoEnforced(conn.db, u.organizationId, (extension?.edition(io.now()) ?? COMMUNITY).edition === 'enterprise'))) {
+          io.stderr('warning: "SSO only" is on – this removes the SSO link and the user cannot sign in until "SSO only" is switched off or the account is linked again\n');
+        }
         const removed = await removePasskeys(conn.db, u.organizationId, u.id);
         await ensureAuditPartitions(conn.sql, io.now());
         await conn.db.insert(auditEvents).values({ organizationId: u.organizationId, occurredAt: io.now(), actorType: 'system', action: 'totp.reset', targetId: u.id });
@@ -310,8 +323,11 @@ export async function main(argv: string[], io: ServerIo): Promise<number> {
         const maintain = async () => {
           const now = io.now();
           await ensureAuditPartitions(conn.sql, now);
-          const dropped = await dropAuditPartitionsBefore(conn.sql, new Date(now.getTime() - AUDIT_DAYS * 86_400_000));
-          if (dropped.length) io.stderr(`Audit retention (${AUDIT_DAYS} days): dropped ${dropped.join(', ')}\n`);
+          const days = auditRetentionDays(extension?.edition(now) ?? COMMUNITY);
+          if (days !== null) {
+            const dropped = await dropAuditPartitionsBefore(conn.sql, new Date(now.getTime() - days * 86_400_000));
+            if (dropped.length) io.stderr(`Audit retention (${days} days): dropped ${dropped.join(', ')}\n`);
+          }
           await cleanupSends(conn.db, sendBlobs, now);
         };
         await maintain();
@@ -319,7 +335,8 @@ export async function main(argv: string[], io: ServerIo): Promise<number> {
         timer.unref();
         const webDir = values.web ?? io.env.ENVGUARD_WEB_DIR ?? io.defaultWebDir;
         const keyProvider = keyProviderFrom(io.env, io.cwd);
-        const app = createApp({ db: conn.db, sql: conn.sql, now: io.now, log: (l) => io.stderr(`${l}\n`), keyProvider, sendBlobs, serverKey: serverKey.key, ...(webDir ? { webDir } : {}), ...(io.env.ENVGUARD_PUBLIC_URL ? { publicUrl: io.env.ENVGUARD_PUBLIC_URL } : {}), trustProxy: /^(1|true|yes)$/i.test(io.env.ENVGUARD_TRUST_PROXY ?? '') });
+        const app = createApp({ db: conn.db, sql: conn.sql, now: io.now, log: (l) => io.stderr(`${l}\n`), keyProvider, sendBlobs, serverKey: serverKey.key, ...(webDir ? { webDir } : {}), ...(io.env.ENVGUARD_PUBLIC_URL ? { publicUrl: io.env.ENVGUARD_PUBLIC_URL } : {}), trustProxy: /^(1|true|yes)$/i.test(io.env.ENVGUARD_TRUST_PROXY ?? ''), ...(extension ? { extension, background: true } : {}) });
+        io.stderr(`Edition: ${editionLine(extension?.edition(io.now()) ?? COMMUNITY)}\n`);
         io.stderr(`Vault root key: ${keyProvider.describe()}\n`);
         io.stderr(`Server key: ${serverKey.describe}\n`);
         await io.listen(app, port, host, (u) => io.stdout(`envguard-server listening on ${u}\n`));

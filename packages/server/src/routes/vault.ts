@@ -8,8 +8,10 @@ import { and, desc, eq } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { compareVersions, parseManifest, resolveSpec, validateValue, validateValueCode, type VarSpec } from '@envguard/core';
 import { manifests, projects, snapshots, users, vaultValues } from '../db/schema.js';
-import { fail, type AppCtx, type Ctx, type Env } from '../http.js';
-import type { Vault } from '../vault/vault.js';
+import { fail, type AppCtx, type Ctx, type Env, type ProjectAccess } from '../http.js';
+import { ANY_ENV } from '../access.js';
+import { ROLE_PERMISSIONS } from '../auth.js';
+import { PATH, type Vault } from '../vault/vault.js';
 import type { SnapshotItem } from './snapshots.js';
 
 async function body(c: Ctx): Promise<Record<string, unknown>> {
@@ -31,7 +33,7 @@ const str = (v: unknown, name: string) => {
  * SEC-06: whoever has env:report gets the environment's fingerprint key, so a fingerprint plus that key lets them test
  * guesses of weak secrets offline. Fingerprints are therefore shown only to principals who may reveal the value anyway.
  */
-export const seesFingerprints = (p: { principal: { permissions: ReadonlySet<string> } }) => p.principal.permissions.has('vault:reveal');
+export const seesFingerprints = (p: Pick<ProjectAccess, 'can'>, env: string) => p.can('vault:reveal', env);
 
 export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
   const { db } = ctx;
@@ -63,8 +65,9 @@ export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
 
   app.get('/api/v1/vault', async (c) => {
     const u = ctx.user(c);
-    // SEC-13: the vault's state, backup method and projects are not for every role
-    if (!u.permissions.has('vault:read') && !u.permissions.has('system:manage')) throw fail(403, 'Your role does not allow vault:read', { code: 'forbidden_permission', permission: 'vault:read' });
+    // SEC-13: the vault's state, backup method and projects are not for every role (an Enterprise grant with vault:read counts)
+    const granted = (await ctx.grants(c)).some((g) => ROLE_PERMISSIONS[g.role].includes('vault:read'));
+    if (!u.permissions.has('vault:read') && !u.permissions.has('system:manage') && !granted) throw fail(403, 'Your role does not allow vault:read', { code: 'forbidden_permission', permission: 'vault:read' });
     const s = await vault.state(u.organizationId);
     const admin = u.permissions.has('system:manage'); // round 6: the key file path and lock reason are server internals
     const ps = await db.select({ slug: projects.slug, enabledAt: projects.vaultEnabledAt }).from(projects).where(eq(projects.organizationId, u.organizationId)).orderBy(projects.slug);
@@ -117,15 +120,16 @@ export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
 
   /** Paths with their latest version and whether each environment's last snapshot already has that value. */
   app.get('/api/v1/projects/:p/vault', async (c) => {
-    const p = await ctx.project(c, 'vault:read');
+    const p = await ctx.project(c, 'vault:read', ANY_ENV);
     ctx.user(c);
     await vault.upgradeFingerprints(p.organizationId, p.id);
-    const rows = await db
+    const all = await db
       .select({ env: vaultValues.env, path: vaultValues.path, version: vaultValues.version, fingerprint: vaultValues.fingerprint, scheme: vaultValues.fingerprintScheme, createdAt: vaultValues.createdAt, by: users.email })
       .from(vaultValues)
       .leftJoin(users, and(eq(users.organizationId, vaultValues.organizationId), eq(users.id, vaultValues.createdByUserId)))
       .where(and(eq(vaultValues.organizationId, p.organizationId), eq(vaultValues.projectId, p.id)))
       .orderBy(vaultValues.path, vaultValues.env, desc(vaultValues.version));
+    const rows = all.filter((r) => p.can('vault:read', r.env)); // an environment grant sees only its environments
     const latest = rows.filter((r, i) => i === 0 || rows[i - 1]?.path !== r.path || rows[i - 1]?.env !== r.env);
 
     // which variables use which path (newest manifest) and what each environment reported last
@@ -154,29 +158,33 @@ export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
         const seen = keys.map((k) => (snap?.items as SnapshotItem[] | undefined)?.find((i) => i.key === k)?.fingerprint).filter(Boolean);
         // fingerprints of different schemes (SEC-06: project key vs environment key) are never compared
         const deployed = !snap || !keys.length || snap.scheme !== scheme ? 'unknown' : seen.length && seen.every((f) => f === r.fingerprint) ? 'current' : 'stale';
-        return { ...r, fingerprint: seesFingerprints(p) ? r.fingerprint : null, usedBy: keys, deployed };
+        return { ...r, fingerprint: seesFingerprints(p, r.env) ? r.fingerprint : null, usedBy: keys, deployed };
       }),
     });
   });
 
   app.put('/api/v1/projects/:p/vault/value', async (c) => {
-    const p = await ctx.project(c, 'vault:write');
-    const u = ctx.user(c);
-    ctx.requireReauth(c);
     const b = await body(c);
     const env = str(b.env, 'env');
+    const p = await ctx.project(c, 'vault:write', env);
+    const u = ctx.user(c);
+    ctx.requireReauth(c);
     const path = str(b.path, 'path');
     if (typeof b.value !== 'string' || !b.value) throw fail(400, 'value is required', { code: 'field_required', field: 'value' });
     await checkValue(p, env, path, b.value, b.force === true);
+    // SEC-39: a malformed path is refused here, not as an un-approvable four-eyes request
+    if (!PATH.test(path)) throw fail(400, 'Path: letters, digits and . _ / - (e.g. payments/gateway)', { code: 'invalid_path' });
+    const taken = await ctx.intercept({ kind: 'vault.write', c, organizationId: p.organizationId, projectId: p.id, env, path, value: b.value, userId: u.id });
+    if (taken) return taken;
     const r = await vault.write(p.organizationId, p.id, env, path, b.value, u.id);
     await ctx.audit({ organizationId: p.organizationId, ...ctx.actor(c), action: 'vault.write', projectId: p.id, env, key: path, fromVersion: r.version > 1 ? String(r.version - 1) : null, toVersion: String(r.version) });
     return c.json({ env, path, version: r.version, fingerprint: r.fingerprint });
   });
 
   app.get('/api/v1/projects/:p/vault/versions', async (c) => {
-    const p = await ctx.project(c, 'vault:read');
-    ctx.user(c);
     const env = str(c.req.query('env'), 'env');
+    const p = await ctx.project(c, 'vault:read', env);
+    ctx.user(c);
     const path = str(c.req.query('path'), 'path');
     await vault.upgradeFingerprints(p.organizationId, p.id);
     const rows = await db
@@ -185,20 +193,24 @@ export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
       .leftJoin(users, and(eq(users.organizationId, vaultValues.organizationId), eq(users.id, vaultValues.createdByUserId)))
       .where(and(eq(vaultValues.organizationId, p.organizationId), eq(vaultValues.projectId, p.id), eq(vaultValues.env, env), eq(vaultValues.path, path)))
       .orderBy(desc(vaultValues.version));
-    return c.json({ env, path, versions: seesFingerprints(p) ? rows : rows.map((r) => ({ ...r, fingerprint: null })) });
+    return c.json({ env, path, versions: seesFingerprints(p, env) ? rows : rows.map((r) => ({ ...r, fingerprint: null })) });
   });
 
   app.post('/api/v1/projects/:p/vault/rollback', async (c) => {
-    const p = await ctx.project(c, 'vault:write');
-    const u = ctx.user(c);
-    ctx.requireReauth(c);
     const b = await body(c);
     const env = str(b.env, 'env');
+    const p = await ctx.project(c, 'vault:write', env);
+    const u = ctx.user(c);
+    ctx.requireReauth(c);
     const path = str(b.path, 'path');
     const target = versionOf(b.version);
     const old = await vault.read(p.organizationId, p.id, env, path, target);
     if (!old) throw fail(404, `Version ${b.version} not found`, { code: 'version_not_found' });
     await checkValue(p, env, path, old.value, b.force === true);
+    // SEC-39: a malformed path is refused here, not as an un-approvable four-eyes request
+    if (!PATH.test(path)) throw fail(400, 'Path: letters, digits and . _ / - (e.g. payments/gateway)', { code: 'invalid_path' });
+    const taken = await ctx.intercept({ kind: 'vault.write', c, organizationId: p.organizationId, projectId: p.id, env, path, value: old.value, userId: u.id, rollbackOf: target });
+    if (taken) return taken;
     // the restored value is stored as a new version (= the current one + 1)
     const r = await vault.write(p.organizationId, p.id, env, path, old.value, u.id);
     await ctx.audit({ organizationId: p.organizationId, ...ctx.actor(c), action: 'vault.rollback', projectId: p.id, env, key: path, fromVersion: String(r.version - 1), toVersion: String(target) });
@@ -206,11 +218,11 @@ export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
   });
 
   app.post('/api/v1/projects/:p/vault/reveal', async (c) => {
-    const p = await ctx.project(c, 'vault:reveal');
-    ctx.user(c);
-    ctx.requireReauth(c);
     const b = await body(c);
     const env = str(b.env, 'env');
+    const p = await ctx.project(c, 'vault:reveal', env);
+    ctx.user(c);
+    ctx.requireReauth(c);
     const path = str(b.path, 'path');
     const r = await vault.read(p.organizationId, p.id, env, path, b.version === undefined ? undefined : versionOf(b.version));
     if (!r) throw fail(404, 'No such value', { code: 'value_not_found' });
@@ -232,6 +244,10 @@ export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
   app.get('/api/v1/projects/:p/vault/values', async (c) => {
     const p = await ctx.project(c, 'vault:read');
     const { env, paths } = syncEnv(c, p);
+    // the CLI sends the manifest version it deploys (four-eyes: an approved release for a protected environment)
+    const version = c.req.query('version') ?? null;
+    const taken = await ctx.intercept({ kind: 'vault.read', c, organizationId: p.organizationId, projectId: p.id, env, version, paths });
+    if (taken) return taken;
     const values: Record<string, string | null> = {};
     for (const path of paths) {
       const r = await vault.read(p.organizationId, p.id, env, path);

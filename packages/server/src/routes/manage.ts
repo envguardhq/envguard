@@ -1,13 +1,15 @@
 /** Team web API: audit log, projects, users, tokens, system. Values of secrets never pass through here. */
-import { and, count, desc, eq, gte, inArray, lt, sql, type SQL } from 'drizzle-orm';
+import { and, count, desc, eq, gte, inArray, isNull, lt, sql, type SQL } from 'drizzle-orm';
 import type { Hono } from 'hono';
-import { ROLE_PERMISSIONS, hashPassword, removePasskeys, revokeSessions, temporaryPassword } from '../auth.js';
+import { ROLE_PERMISSIONS, hashPassword, removePasskeys, revokeSessions, ssoEnforced, temporaryPassword } from '../auth.js';
 import { createProject, findProject } from '../admin.js';
-import { AUDIT_ACTIONS, ROLES, SCOPES, auditEvents, manifests, passkeys, projects, snapshots, tokens, users, vaultValues, type Role, type Scope } from '../db/schema.js';
+import { AUDIT_ACTIONS, ROLES, SCOPES, auditEvents, manifests, passkeys, projects, sessions, snapshots, tokens, users, vaultValues, type Role, type Scope } from '../db/schema.js';
 import { ENV, UUID, fail, isUniqueViolation, type AppCtx, type Ctx, type Env } from '../http.js';
 import { createToken, type TokenType } from '../tokens.js';
 import { compareVersions } from '@envguard/core';
 import { VERSION } from '../version.js';
+import { auditRetentionDays } from '../edition.js';
+import { ANY_ENV, effectivePermissions, grantAllows, type Grant } from '../access.js';
 
 const SLUG = /^[a-z0-9][a-z0-9._-]{0,99}$/;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -128,7 +130,7 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
    * flag the same names as new. Web only, for roles that see one of those pages (vault:read or tokens:manage).
    */
   app.get('/api/v1/projects/:p/environments', async (c) => {
-    const p = await ctx.project(c, c.get('principal').permissions.has('tokens:manage') ? 'tokens:manage' : 'vault:read');
+    const p = await ctx.project(c, ['tokens:manage', 'vault:read'], ANY_ENV);
     ctx.user(c);
     const of = <T extends typeof snapshots | typeof vaultValues | typeof tokens>(t: T) => and(eq(t.organizationId, p.organizationId), eq(t.projectId, p.id));
     const rows = [
@@ -205,6 +207,13 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     const id = c.req.param('id');
     const [target] = UUID.test(id) ? await db.select().from(users).where(and(eq(users.organizationId, u.organizationId), eq(users.id, id))) : [];
     if (!target) throw fail(404, 'User not found', { code: 'user_not_found' });
+    // SEC-35: with "SSO only" a reset removes the SSO link (SEC-25) while passwords are refused – the account could
+    // never sign in again. Disable the user, or switch "SSO only" off first.
+    const resultingRole = typeof b.role === 'string' ? b.role : target.role; // F3: what the account is after this change
+    const enforced = await ssoEnforced(db, u.organizationId, ctx.edition().edition === 'enterprise');
+    if ((b.resetPassword === true || b.resetTotp === true) && resultingRole !== 'admin' && enforced) {
+      throw fail(409, 'With SSO only, a reset would lock this account out – disable it instead, or switch SSO only off', { code: 'sso_enforced_reset' });
+    }
     const set: Partial<typeof users.$inferInsert> = {};
     if (b.role !== undefined) {
       if (!ROLES.includes(b.role as Role)) throw fail(400, `role must be one of ${ROLES.join(', ')}`, { code: 'role_invalid' });
@@ -226,6 +235,10 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     if (!Object.keys(set).length) throw fail(400, 'Nothing to change (role, disabled, resetPassword, resetTotp)', { code: 'nothing_to_change' });
     const [row] = await db.update(users).set(set).where(and(eq(users.organizationId, u.organizationId), eq(users.id, id))).returning();
     if (set.disabledAt || password || b.resetTotp === true) await revokeSessions(db, u.organizationId, id, ctx.now());
+    // F3: an admin demoted under "SSO only" loses the break-glass password/passkey sessions at once
+    if (enforced && target.role === 'admin' && set.role && set.role !== 'admin') {
+      await db.update(sessions).set({ revokedAt: ctx.now() }).where(and(eq(sessions.organizationId, u.organizationId), eq(sessions.userId, id), isNull(sessions.revokedAt), sql`${sessions.method} <> 'sso'`));
+    }
     // SEC-25: a passkey is a full sign-in – a reset that leaves it would not lock out whoever added one
     if (password || b.resetTotp === true) {
       for (const pk of await removePasskeys(db, u.organizationId, id)) await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'passkey.remove', targetId: pk });
@@ -246,10 +259,26 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
   });
 
   // --- tokens ----------------------------------------------------------------------------------------------------
+  /** Scopes whose routes enforce the token's environment binding (snapshots, fingerprint key, vault values). */
+  const ENV_SCOPES: ReadonlySet<string> = new Set(['env:report', 'env:read', 'vault:read']);
+  /**
+   * Who manages which tokens: the global role (all of them), or – Enterprise – a grant with tokens:manage for the
+   * token's project / environment (deploy tokens only). 403 when the user has neither.
+   */
+  const tokenManager = async (c: Ctx) => {
+    const u = ctx.user(c);
+    const global = u.permissions.has('tokens:manage');
+    const grants: Grant[] = global ? [] : (await ctx.grants(c)).filter((g) => ROLE_PERMISSIONS[g.role].includes('tokens:manage'));
+    if (!global && !grants.length) throw fail(403, 'Your role does not allow tokens:manage', { code: 'forbidden_permission', permission: 'tokens:manage' });
+    const manages = (projectId: string | null, env: string | null) => global || (projectId !== null && grantAllows(grants, 'tokens:manage', projectId, env ?? undefined));
+    return { u, global, grants, manages };
+  };
+
   app.get('/api/v1/tokens', async (c) => {
-    const u = ctx.user(c, 'tokens:manage');
-    const rows = await db
+    const { u, manages } = await tokenManager(c);
+    const all = await db
       .select({
+        projectId: tokens.projectId,
         id: tokens.id,
         type: tokens.type,
         name: tokens.name,
@@ -267,11 +296,12 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
       .leftJoin(users, and(eq(users.organizationId, tokens.organizationId), eq(users.id, tokens.createdByUserId)))
       .where(eq(tokens.organizationId, u.organizationId))
       .orderBy(desc(tokens.createdAt));
+    const rows = all.filter((r) => manages(r.projectId, r.env)).map(({ projectId: _, ...r }) => r);
     return c.json({ tokens: rows, scopes: SCOPES });
   });
 
   app.post('/api/v1/tokens', async (c) => {
-    const u = ctx.user(c, 'tokens:manage');
+    const { u, global, grants, manages } = await tokenManager(c);
     ctx.requireReauth(c);
     const b = await body(c);
     const type = (b.type ?? 'deploy') as TokenType;
@@ -280,9 +310,6 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     if (!Array.isArray(scopes) || !scopes.length || scopes.some((s) => !(SCOPES as readonly string[]).includes(s as string))) {
       throw fail(400, `scopes: a non-empty list from ${SCOPES.join(', ')}`, { code: 'scopes_invalid' });
     }
-    // a user cannot hand out more than they may do themselves
-    const beyond = (scopes as string[]).filter((s) => !u.permissions.has(s));
-    if (beyond.length) throw fail(403, `Your role cannot grant ${beyond.join(', ')}`, { code: 'role_cannot_grant', scopes: beyond });
     const days = Number(b.expiresDays ?? 90);
     if (!Number.isInteger(days) || days < 1 || days > 3650) throw fail(400, 'expiresDays must be 1–3650', { code: 'expires_invalid' });
     const slug = b.project === undefined || b.project === null || b.project === '' ? undefined : str(b.project, 'project');
@@ -292,6 +319,14 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     const env = b.env === undefined || b.env === null || b.env === '' ? undefined : str(b.env, 'env', 64);
     if (env !== undefined && !ENV.test(env)) throw fail(400, 'Environment name: letters, digits, . _ -', { code: 'invalid_env' });
     if ((scopes as string[]).includes('vault:read') && !env) throw fail(400, 'A token with vault:read must be bound to one environment', { code: 'vault_read_needs_env' });
+    // a grant manages deploy tokens of its own project / environment; personal tokens follow the global role (SEC-01 cuts them to it)
+    if (!global && (type !== 'deploy' || !p || !manages(p.id, env ?? null))) throw fail(403, 'Your role does not allow tokens:manage here', { code: 'forbidden_permission', permission: 'tokens:manage' });
+    // a user cannot hand out more than they may do themselves (there). Only these scopes are checked against the token's
+    // environment by their routes – the others act on the whole project, so they need a project-wide grant.
+    const atEnv = global || !p ? u.permissions : effectivePermissions(u.permissions, grants, p.id, env);
+    const atProject = global || !p ? u.permissions : effectivePermissions(u.permissions, grants, p.id, undefined);
+    const beyond = (scopes as string[]).filter((s) => !(ENV_SCOPES.has(s) ? atEnv : atProject).has(s));
+    if (beyond.length) throw fail(403, `Your role cannot grant ${beyond.join(', ')}`, { code: 'role_cannot_grant', scopes: beyond });
     const now = ctx.now();
     const t = await createToken(db, {
       organizationId: u.organizationId,
@@ -308,8 +343,13 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
   });
 
   app.delete('/api/v1/tokens/:id', async (c) => {
-    const u = ctx.user(c, 'tokens:manage');
+    const { u, global, manages } = await tokenManager(c);
     const id = c.req.param('id');
+    if (!global && UUID.test(id)) {
+      const [t] = await db.select({ projectId: tokens.projectId, env: tokens.env, type: tokens.type }).from(tokens).where(and(eq(tokens.organizationId, u.organizationId), eq(tokens.id, id)));
+      // a token outside the grant looks like no token at all
+      if (!t || t.type !== 'deploy' || !manages(t.projectId, t.env)) throw fail(404, 'Token not found or already revoked', { code: 'token_not_found' });
+    }
     const [row] = UUID.test(id)
       ? await db
           .update(tokens)
@@ -324,14 +364,19 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
 
   // --- system ----------------------------------------------------------------------------------------------------
   app.get('/api/v1/system', async (c) => {
-    ctx.user(c, 'system:manage');
+    const u = ctx.user(c, 'system:manage');
     const pg = await ctx.sql.query<{ v: string }>('show server_version');
     const migrations = await ctx.sql.query<{ name: string; applied_at: string }>('select name, applied_at from envguard_migrations order by name');
+    const e = ctx.edition();
+    const [{ n: activeUsers } = { n: 0 }] = await ctx.db.select({ n: count() }).from(users).where(and(eq(users.organizationId, u.organizationId), isNull(users.disabledAt)));
     return c.json({
       version: VERSION,
-      edition: 'community',
+      edition: e.edition,
+      // null: this build has no Enterprise code (the web then says so instead of asking for a licence)
+      license: e.license ?? null,
+      users: { active: activeUsers },
       database: { postgres: pg.rows[0]?.v ?? null, migrations: migrations.rows.map((m) => ({ name: m.name, appliedAt: m.applied_at })) },
-      audit: { retentionDays: 90 },
+      audit: { retentionDays: auditRetentionDays(e) },
     });
   });
 }

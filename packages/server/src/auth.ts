@@ -8,7 +8,7 @@ import { hash as argonHash, verify as argonVerify } from '@node-rs/argon2';
 import { and, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { Secret, TOTP } from 'otpauth';
 import type { Db } from './db/client.js';
-import { passkeys, sessions, users, type Role, type Scope } from './db/schema.js';
+import { identities, organizations, passkeys, sessions, users, type Role, type Scope, type SignInMethod } from './db/schema.js';
 import { fail } from './http.js';
 import { open, ready, seal } from './vault/crypto.js';
 
@@ -37,7 +37,7 @@ export interface Principal {
   permissions: ReadonlySet<string>;
   projectId: string | null;
   env: string | null;
-  session?: { id: string; csrf: string; reauthAt: Date | null; setupRequired: string[] };
+  session?: { id: string; csrf: string; reauthAt: Date | null; setupRequired: string[]; method: SignInMethod; identityId: string | null };
   user?: { email: string; name: string; role: Role };
   /** A personal token (egp_): the active user it acts for (Send is gated by this user's role, not by token scopes). */
   tokenUser?: { id: string; role: Role };
@@ -75,7 +75,7 @@ export function checkTotp(secret: string, code: string, now: Date, lastStep: num
 }
 
 // --- sessions --------------------------------------------------------------------------------------------------
-export async function createSession(db: Db, user: { organizationId: string; id: string }, now: Date, meta: { ip?: string | null; userAgent?: string }) {
+export async function createSession(db: Db, user: { organizationId: string; id: string }, now: Date, meta: { ip?: string | null; userAgent?: string; method?: SignInMethod; identityId?: string }) {
   const value = randomBytes(32).toString('base64url');
   const csrf = randomBytes(24).toString('base64url');
   await db.insert(sessions).values({
@@ -87,6 +87,8 @@ export async function createSession(db: Db, user: { organizationId: string; id: 
     expiresAt: new Date(now.getTime() + MAX_MS),
     ip: meta.ip ?? null,
     userAgent: meta.userAgent?.slice(0, 300) ?? null,
+    method: meta.method ?? 'password',
+    identityId: meta.identityId ?? null,
   });
   return value;
 }
@@ -117,7 +119,8 @@ export async function sessionPrincipal(db: Db, value: string | undefined, now: D
     permissions: new Set(ROLE_PERMISSIONS[role]),
     projectId: null,
     env: null,
-    session: { id: row.s.id, csrf: row.s.csrfToken, reauthAt: row.s.reauthAt, setupRequired: setupRequired(row.u) },
+    // an SSO session: the IdP did the MFA, and the account may have no usable password – no local setup steps
+    session: { id: row.s.id, csrf: row.s.csrfToken, reauthAt: row.s.reauthAt, setupRequired: row.s.method === 'sso' ? [] : setupRequired(row.u), method: row.s.method as SignInMethod, identityId: row.s.identityId },
     user: { email: row.u.email, name: row.u.name, role },
   };
 }
@@ -147,7 +150,12 @@ export function lockedError(lockedUntil: Date | null, now: Date) {
 }
 
 /** Deletes all passkeys of a user (SEC-25: a password/2FA reset must also remove a passkey an attacker added). Returns their ids. */
+/**
+ * A password or 2FA reset (SEC-25) wipes every other way in: passkeys and – Enterprise – linked SSO accounts (an IdP
+ * account linked by whoever held the session must not survive the reset). Returns the removed passkey ids.
+ */
 export async function removePasskeys(db: Db, organizationId: string, userId: string): Promise<string[]> {
+  await db.delete(identities).where(and(eq(identities.organizationId, organizationId), eq(identities.userId, userId)));
   const rows = await db.delete(passkeys).where(and(eq(passkeys.organizationId, organizationId), eq(passkeys.userId, userId))).returning({ id: passkeys.id });
   return rows.map((r) => r.id);
 }
@@ -185,4 +193,14 @@ export async function sealPlainTotpSecrets(db: Db, key: Uint8Array): Promise<num
     }
     return rows.length;
   });
+}
+
+/**
+ * Enterprise "SSO only": a password or passkey sign-in is refused for everyone but admins (break-glass). Ask only after
+ * the credentials were right, so the answer tells nothing to someone guessing. Community never enforces.
+ */
+export async function ssoEnforced(db: Db, organizationId: string, enterprise: boolean): Promise<boolean> {
+  if (!enterprise) return false;
+  const [o] = await db.select({ at: organizations.ssoEnforcedAt }).from(organizations).where(eq(organizations.id, organizationId));
+  return Boolean(o?.at);
 }

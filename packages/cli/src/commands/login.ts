@@ -1,10 +1,12 @@
 /**
- * envguard login [--registry URL]
- * Asks for a personal token (created in the web: Tokens → Personal), checks it against the registry and stores
+ * envguard login [--registry URL] [--device]
+ * Asks for a personal token (created in the web: Tokens → Personal) – or, with --device (Enterprise), shows a code to
+ * confirm in the web (company SSO + 2FA) and receives the token – checks it against the registry and stores
  * `registry` + `token` in ~/.envguardrc (mode 0600). Without a terminal the token is read from stdin.
  * Machines do not log in: they pass ENVGUARD_TOKEN (docs/ANALYSIS.md → Príkaz login).
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { parse } from '../args.js';
 import { context } from '../context.js';
@@ -33,6 +35,43 @@ export function withLogin(text: string, registry: string, token: string, setRegi
   return `${top}\n${rest.length ? `\n${rest.join('\n').replace(/\n+$/, '')}\n` : ''}`;
 }
 
+/**
+ * Device sign-in: the server hands out a code, the user confirms it in the web, we poll for the token. The token is
+ * never printed. Exit 8 when it is denied or expires; a server without the feature (Community) answers 404 → exit 2.
+ */
+async function deviceToken(url: string, io: Io): Promise<string> {
+  const f = io.fetch ?? globalThis.fetch;
+  const post = async (path: string, body: unknown) => {
+    let res: Response;
+    try {
+      res = await f(`${url}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000), redirect: 'error' });
+    } catch (e) {
+      throw new CliError(ExitCode.TargetUnreachable, `Registry ${url} is not reachable (${(e as Error).message})`);
+    }
+    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    return { status: res.status, data };
+  };
+  const start = await post('/api/v1/auth/device', { name: hostname().slice(0, 60) });
+  if (start.status === 404) throw new CliError(ExitCode.Usage, 'This server has no device sign-in (Enterprise) – create a personal token in the web and run envguard login');
+  if (start.status !== 200) throw new CliError(start.status === 403 ? ExitCode.AuthFailed : ExitCode.Unexpected, `Registry: ${String(start.data.error ?? `HTTP ${start.status}`)}`);
+  const { deviceCode, userCode, verificationUri } = start.data as { deviceCode: string; userCode: string; verificationUri: string };
+  let interval = Number(start.data.interval ?? 5);
+  const until = Date.now() + Number(start.data.expiresIn ?? 600) * 1000;
+  io.stdout(`Open ${verificationUri} and enter the code ${userCode}\nWaiting for the confirmation…\n`);
+  for (;;) {
+    if (Date.now() > until) throw new CliError(ExitCode.AuthFailed, 'The code expired – run envguard login --device again');
+    await new Promise((r) => setTimeout(r, interval * 1000));
+    const r = await post('/api/v1/auth/device/token', { deviceCode });
+    if (r.status === 200 && typeof r.data.token === 'string') return r.data.token;
+    if (r.data.code === 'authorization_pending') continue;
+    if (r.data.code === 'slow_down') {
+      interval += 5;
+      continue;
+    }
+    throw new CliError(ExitCode.AuthFailed, String(r.data.error ?? `HTTP ${r.status}`));
+  }
+}
+
 async function readStdin(): Promise<string> {
   const chunks: Buffer[] = [];
   for await (const c of process.stdin) chunks.push(c as Buffer);
@@ -40,14 +79,16 @@ async function readStdin(): Promise<string> {
 }
 
 export async function run(args: string[], io: Io): Promise<number> {
-  const { values: opts } = parse(args, { registry: { type: 'string' } });
+  const { values: opts } = parse(args, { registry: { type: 'string' }, device: { type: 'boolean' } });
   const ctx = context(io, opts.registry ? { registry: opts.registry } : {});
   const url = (opts.registry ?? ctx.config.values.get('registry')?.value ?? '').replace(/\/+$/, '');
   if (!/^https?:\/\/[^/]+/.test(url)) throw new CliError(ExitCode.Usage, 'Pass --registry https://envguard.example.com (the URL of envguard-server)');
   checkRegistryUrl(url); // before asking for the token
 
   let token: string;
-  if (io.isTTY && io.prompter) {
+  if (opts.device) {
+    token = await deviceToken(url, io);
+  } else if (io.isTTY && io.prompter) {
     token = await io.prompter.text(`Personal token for ${url} (web → Tokens → Personal)`, { secret: true, validate: (v) => (TOKEN.test(v.trim()) ? null : 'Expected a token starting with egp_') });
   } else {
     token = await (io.stdin ?? readStdin)();

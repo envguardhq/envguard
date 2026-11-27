@@ -6,7 +6,7 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Badge, Message, PageHeader, Loader } from '../ui.js';
 import { Select } from '../Select.js';
 import { useProject } from './useProject.js';
-import { ApiFailure, ago, api, can } from './api.js';
+import { ApiFailure, ago, api, can, canAt, canIn } from './api.js';
 import { actionLabel, type AuditEvent } from './Audit.js';
 import type { Screen, T } from './TeamApp.js';
 import { reasonText, type Lang } from '../i18n.js';
@@ -72,10 +72,13 @@ interface ProjectVault {
 export function Vault({ s }: { s: Screen }) {
   const { t, me, go, lang } = s;
   const [status, setStatus] = useState<VaultStatus | null>(null);
-  const [project, setProject] = useProject(status?.projects ?? null, (p) => p.enabled);
+  // an Enterprise grant may cover only some projects – the others would only answer 403
+  const [project, setProject] = useProject(status ? status.projects.filter((p) => canIn(me, 'vault:read', p.slug)) : null, (p) => p.enabled);
   const [data, setData] = useState<ProjectVault | null>(null);
   const [selected, setSelected] = useState<{ path: string; env: string } | null>(null);
   const [adding, setAdding] = useState<{ path: string; env: string } | null>(null);
+  /** Enterprise four-eyes: a write to a protected environment waits for a second person (HTTP 202). */
+  const [pending, setPending] = useState(false);
   const [q, setQ] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [enableError, setEnableError] = useState<Error | null>(null);
@@ -127,10 +130,10 @@ export function Vault({ s }: { s: Screen }) {
           {status.projects.length > 1 && (
             <label className="flex flex-col gap-1.5 text-xs font-semibold text-ink-2">
               {t('project')}
-              <Select label={t('project')} mono className="min-w-40 min-h-11 px-3.5 rounded-[10px] bg-white text-[15px] font-semibold text-ink border border-[#D0D5DD]" value={project ?? ''} onChange={(x) => { setProject(x); setSelected(null); setEnableError(null); }} options={status.projects.map((p) => p.slug)} />
+              <Select label={t('project')} mono className="min-w-40 min-h-11 px-3.5 rounded-[10px] bg-white text-[15px] font-semibold text-ink border border-[#D0D5DD]" value={project ?? ''} onChange={(x) => { setProject(x); setSelected(null); setEnableError(null); }} options={status.projects.filter((p) => canIn(me, 'vault:read', p.slug)).map((p) => p.slug)} />
             </label>
           )}
-          {enabled && can(me, 'vault:write') && <button type="button" className={btn.primary} onClick={() => setAdding({ path: '', env: 'prod' })}>+ {t('vaultAdd')}</button>}
+          {enabled && canIn(me, 'vault:write', project ?? '') && <button type="button" className={btn.primary} onClick={() => setAdding({ path: '', env: 'prod' })}>+ {t('vaultAdd')}</button>}
         </div>
       </PageHeader>
       <div className="flex flex-wrap items-center gap-x-6 gap-y-1 bg-renamed-bg rounded-[12px] px-4 py-3 text-[13px] text-renamed">
@@ -153,7 +156,13 @@ export function Vault({ s }: { s: Screen }) {
         />
       ) : (
         <>
-          {adding && <AddValue s={s} project={project ?? ''} initial={adding} knownEnvs={knownEnvs} onDone={(sel) => { setAdding(null); setSelected(sel); setReload((x) => x + 1); }} onCancel={() => setAdding(null)} />}
+          {pending && (
+            <div role="status" className="mb-5 rounded-[12px] border border-[#FEC84B] bg-[#FFFAEB] px-4 py-3 text-sm flex flex-wrap items-center gap-3 justify-between">
+              <span>{t('vaultPendingApproval')}</span>
+              <a className={`${btn.link} no-underline`} href="/approvals" onClick={(e) => { e.preventDefault(); go('/approvals'); }}>{t('navApprovals')} →</a>
+            </div>
+          )}
+          {adding && <AddValue s={s} project={project ?? ''} initial={adding} knownEnvs={knownEnvs} onDone={(sel, wait) => { setAdding(null); setSelected(sel); setPending(wait); setReload((x) => x + 1); }} onCancel={() => setAdding(null)} />}
           <div className="grid grid-cols-[minmax(260px,400px)_1fr] max-[1000px]:grid-cols-1 gap-5 items-start">
             <Panel>
               <div className="p-4"><input className={input} type="search" placeholder={t('vaultSearch')} value={q} onChange={(e) => setQ(e.target.value)} aria-label={t('vaultSearch')} /></div>
@@ -183,7 +192,7 @@ export function Vault({ s }: { s: Screen }) {
               {!paths.length && !data?.unused.length && <p className="m-0 px-4 pb-4 text-sm text-ink-2">{t('vaultEmpty')}</p>}
             </Panel>
             {current && selected && data ? (
-              <Detail key={`${current.path}@${current.env}@${current.version}`} s={s} project={project ?? ''} item={current} envs={data.items.filter((i) => i.path === current.path)} onEnv={(env) => setSelected({ path: current.path, env })} onChanged={() => setReload((x) => x + 1)} onEdit={() => setAdding({ path: current.path, env: current.env })} />
+              <Detail key={`${current.path}@${current.env}@${current.version}`} s={s} project={project ?? ''} item={current} envs={data.items.filter((i) => i.path === current.path)} onEnv={(env) => setSelected({ path: current.path, env })} onChanged={(wait) => { setPending(wait); setReload((x) => x + 1); }} onEdit={() => setAdding({ path: current.path, env: current.env })} />
             ) : (
               <span />
             )}
@@ -194,7 +203,7 @@ export function Vault({ s }: { s: Screen }) {
   );
 }
 
-function Detail({ s, project, item, envs, onEnv, onChanged, onEdit }: { s: Screen; project: string; item: Item; envs: Item[]; onEnv: (env: string) => void; onChanged: () => void; onEdit: () => void }) {
+function Detail({ s, project, item, envs, onEnv, onChanged, onEdit }: { s: Screen; project: string; item: Item; envs: Item[]; onEnv: (env: string) => void; onChanged: (pendingApproval: boolean) => void; onEdit: () => void }) {
   const { t, lang, me } = s;
   const [shown, setShown] = useState<{ value: string; left: number } | null>(null);
   const [versions, setVersions] = useState<{ version: number; createdAt: string; by: string | null; fingerprint: string | null }[]>([]);
@@ -234,9 +243,9 @@ function Detail({ s, project, item, envs, onEnv, onChanged, onEdit }: { s: Scree
     setError(null);
     setInvalid(null);
     // s.run: the server requires a fresh 2FA confirmation for a rollback (as for Show)
-    return s.run(() => api.post(`${base}/rollback`, { env: item.env, path: item.path, version, ...(force ? { force: true } : {}) })).then(() => {
+    return s.run(() => api.post<{ pending?: boolean }>(`${base}/rollback`, { env: item.env, path: item.path, version, ...(force ? { force: true } : {}) })).then((r) => {
       setRestoring(null);
-      onChanged();
+      onChanged(Boolean(r?.pending));
     }, (e: Error) => {
       const bad = invalidOf(e);
       if (bad) setInvalid(bad);
@@ -247,7 +256,7 @@ function Detail({ s, project, item, envs, onEnv, onChanged, onEdit }: { s: Scree
     setRestoring(null);
     setInvalid(null);
   };
-  const canReveal = can(me, 'vault:reveal');
+  const canReveal = canIn(me, 'vault:reveal', project, item.env);
 
   return (
     <div className="flex flex-col gap-5">
@@ -272,7 +281,7 @@ function Detail({ s, project, item, envs, onEnv, onChanged, onEdit }: { s: Scree
                 </button>
               )}
               {canReveal && <button type="button" className="border border-navy-line bg-navy-2 text-white rounded-[10px] px-4 min-h-10 text-sm font-semibold cursor-pointer" onClick={() => void copy()}>{copied ? t('copied') : t('copyValue')}</button>}
-              {can(me, 'vault:write') && <button type="button" className="border border-navy-line bg-navy-2 text-white rounded-[10px] px-4 min-h-10 text-sm font-semibold cursor-pointer" onClick={onEdit}>{t('vaultNewVersion')}</button>}
+              {canIn(me, 'vault:write', project, item.env) && <button type="button" className="border border-navy-line bg-navy-2 text-white rounded-[10px] px-4 min-h-10 text-sm font-semibold cursor-pointer" onClick={onEdit}>{t('vaultNewVersion')}</button>}
             </div>
           </div>
           <p className="m-0 text-xs text-ink-2">{t('vaultRevealNote')}</p>
@@ -299,7 +308,7 @@ function Detail({ s, project, item, envs, onEnv, onChanged, onEdit }: { s: Scree
                     <Badge tone={i === 0 ? 'renamed' : 'neutral'}>v{v.version}</Badge>
                     <span className="truncate" title={v.by ?? undefined}>{[i === 0 ? t('vaultCurrent') : '', v.by ?? ''].filter(Boolean).join(' · ')}</span>
                     <span className="text-ink-2 text-xs whitespace-nowrap">{ago(v.createdAt, lang)}</span>
-                    {i > 0 && can(me, 'vault:write') ? <button type="button" className={`${btn.link} whitespace-nowrap`} onClick={() => setRestoring(v.version)}>{t('vaultRestore')}</button> : <span />}
+                    {i > 0 && canIn(me, 'vault:write', project, item.env) ? <button type="button" className={`${btn.link} whitespace-nowrap`} onClick={() => setRestoring(v.version)}>{t('vaultRestore')}</button> : <span />}
                   </Fragment>
                 ))}
               </div>
@@ -338,7 +347,7 @@ function Detail({ s, project, item, envs, onEnv, onChanged, onEdit }: { s: Scree
   );
 }
 
-function AddValue({ s, project, initial, knownEnvs, onDone, onCancel }: { s: Screen; project: string; initial: { path: string; env: string }; knownEnvs: string[]; onDone: (sel: { path: string; env: string }) => void; onCancel: () => void }) {
+function AddValue({ s, project, initial, knownEnvs, onDone, onCancel }: { s: Screen; project: string; initial: { path: string; env: string }; knownEnvs: string[]; onDone: (sel: { path: string; env: string }, pendingApproval: boolean) => void; onCancel: () => void }) {
   const { t } = s;
   const [path, setPath] = useState(initial.path);
   const [env, setEnv] = useState(initial.env);
@@ -350,9 +359,9 @@ function AddValue({ s, project, initial, knownEnvs, onDone, onCancel }: { s: Scr
     setError(null);
     setInvalid(null);
     // s.run: the server requires a fresh 2FA confirmation for a write (as for Show)
-    s.run(() => api.call('PUT', `/api/v1/projects/${encodeURIComponent(project)}/vault/value`, { env, path, value, ...(force ? { force: true } : {}) })).then(() => {
+    s.run(() => api.call<{ pending?: boolean }>('PUT', `/api/v1/projects/${encodeURIComponent(project)}/vault/value`, { env, path, value, ...(force ? { force: true } : {}) })).then((r) => {
       setValue('');
-      onDone({ path, env });
+      onDone({ path, env }, Boolean(r?.pending));
     }, (err: Error) => {
       const bad = invalidOf(err);
       if (bad) setInvalid(bad);
@@ -379,11 +388,13 @@ function AddValue({ s, project, initial, knownEnvs, onDone, onCancel }: { s: Scr
           <button type="button" className={`${btn.link} self-start`} aria-pressed={visible} onClick={() => setVisible((x) => !x)}>{visible ? t('vaultInputHide') : t('vaultInputShow')}</button>
         </div>
         {invalid && <div className="col-span-full"><InvalidWarning t={t} lang={s.lang} invalid={invalid} anyway={t('vaultSaveAnyway')} onAnyway={() => save(true)} onCancel={() => setInvalid(null)} /></div>}
+        {/* QA-21: an environment grant covers only its environment – say so before the 2FA prompt, not after */}
+        {env && !canAt(s.me, 'vault:write', project, env) && <div className="col-span-full text-sm text-removed">{t('vaultNoWriteHere', { env })}</div>}
         <div className="col-span-full flex justify-between items-center gap-3">
           <ErrorText error={error} />
           <div className="flex gap-2 ml-auto">
             <button type="button" className={btn.secondary} onClick={onCancel}>{t('cancel')}</button>
-            <button type="submit" className={btn.primary}>{t('vaultSave')}</button>
+            <button type="submit" className={btn.primary} disabled={Boolean(env) && !canAt(s.me, 'vault:write', project, env)}>{t('vaultSave')}</button>
           </div>
         </div>
       </form>

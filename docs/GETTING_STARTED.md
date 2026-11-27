@@ -159,6 +159,7 @@ set +e; envguard check --profile prod --to "$VERSION" --quiet; rc=$?; set -e
 case $rc in
   0)   ;;
   3|4) envguard sync --profile prod --to "$VERSION" ;;
+  9)   echo "release waits for approval – approve it in the web (Approvals), then deploy again" >&2; exit 1 ;;   # Enterprise
   *)   echo "envguard failed (exit $rc)" >&2; exit 1 ;;   # 6 nedostupný cieľ, 7 manifest… – nesyncovať
 esac
 ```

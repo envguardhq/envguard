@@ -5,10 +5,11 @@ import { deleteCookie, setCookie } from 'hono/cookie';
 import QRCode from 'qrcode';
 import {
   IDLE_MS, MAX_MS, MIN_PASSWORD, SESSION_COOKIE, burnPasswordCheck, checkTotp, createSession, hashPassword, isLocked, lockedError,
-  newTotpSecret, openTotp, recordFailure, removePasskeys, revokeSessions, sealTotp, setupRequired, totpUri, verifyPassword,
+  ROLE_PERMISSIONS, newTotpSecret, ssoEnforced, openTotp, recordFailure, removePasskeys, revokeSessions, sealTotp, setupRequired, totpUri, verifyPassword,
 } from '../auth.js';
-import { sessions, users } from '../db/schema.js';
+import { identities, sessions, ssoProviders, users, type GrantRole } from '../db/schema.js';
 import { UUID, fail, type AppCtx, type Ctx, type Env } from '../http.js';
+import { GLOBAL_ONLY, grantsWithSlugs } from '../access.js';
 
 async function body(c: Ctx): Promise<Record<string, unknown>> {
   const data = await c.req.json().catch(() => undefined);
@@ -70,6 +71,7 @@ export function authRoutes(app: Hono<Env>, ctx: AppCtx) {
       return wrong();
     };
     if (!passwordOk || u.disabledAt) throw await failed();
+    if (u.role !== 'admin' && (await ssoEnforced(db, u.organizationId, ctx.edition().edition === 'enterprise'))) throw fail(403, 'Sign in with your company SSO', { code: 'sso_required' });
     let step: number | null = null;
     if (u.totpEnabledAt) {
       if (!code) throw fail(401, 'Enter the code from your authenticator app', { code: 'totp_required', totpRequired: true });
@@ -86,12 +88,26 @@ export function authRoutes(app: Hono<Env>, ctx: AppCtx) {
 
   app.get('/api/v1/auth/me', async (c) => {
     const u = ctx.user(c);
+    // Enterprise: what the user may do in single projects / environments on top of the global role (the web's menu)
+    const enterprise = ctx.edition().edition === 'enterprise';
+    const grants = enterprise ? await grantsWithSlugs(ctx.db, u.organizationId, u.id) : [];
+    // SSO accounts linked to this user: the 2FA dialog offers "confirm through <IdP>" (re-authentication)
+    const sso = enterprise
+      ? await db
+          .select({ slug: ssoProviders.slug, name: ssoProviders.name })
+          .from(identities)
+          .innerJoin(ssoProviders, and(eq(ssoProviders.organizationId, identities.organizationId), eq(ssoProviders.id, identities.providerId)))
+          .where(and(eq(identities.organizationId, u.organizationId), eq(identities.userId, u.id), eq(ssoProviders.enabled, true)))
+      : [];
     return c.json({
+      sso,
+      grants: grants.map(({ id: _, ...g }) => ({ ...g, permissions: ROLE_PERMISSIONS[g.role as GrantRole].filter((x) => !GLOBAL_ONLY.has(x)) })),
       user: { id: u.id, ...u.user },
       permissions: [...u.permissions].sort(),
       csrfToken: u.session.csrf,
       setupRequired: u.session.setupRequired,
       reauthValidUntil: u.session.reauthAt ? new Date(u.session.reauthAt.getTime() + 5 * 60_000) : null,
+      signInMethod: u.session.method,
     });
   });
 
@@ -129,6 +145,13 @@ export function authRoutes(app: Hono<Env>, ctx: AppCtx) {
   const passwordFirst = (u: { session: { setupRequired: string[] } }) => {
     if (u.session.setupRequired.includes('password')) throw fail(403, 'Change your password first', { code: 'setup_required', setupRequired: u.session.setupRequired });
   };
+  /**
+   * SEC-30: enrolling TOTP outside the first-login setup adds a credential that then passes every re-authentication –
+   * so it needs one itself (an SSO session confirms through the IdP). In the setup step the session is fresh anyway.
+   */
+  const enrolFresh = (c: Ctx, u: { session: { setupRequired: string[] } }) => {
+    if (!u.session.setupRequired.includes('totp')) ctx.requireReauth(c);
+  };
 
   app.post('/api/v1/auth/totp/setup', async (c) => {
     const u = ctx.user(c);
@@ -136,6 +159,7 @@ export function authRoutes(app: Hono<Env>, ctx: AppCtx) {
     const [row] = await db.select().from(users).where(byId(u.organizationId, u.id));
     if (!row) throw fail(404, 'User not found', { code: 'user_not_found' });
     if (row.totpEnabledAt) throw fail(409, 'Two-factor authentication is already active (reset it first)', { code: 'totp_already_active' });
+    enrolFresh(c, u);
     const secret = newTotpSecret();
     await db.update(users).set({ totpSecretSealed: await sealTotp(ctx.serverKey, u.organizationId, u.id, secret) }).where(byId(u.organizationId, u.id));
     const uri = totpUri(secret, row.email);
@@ -146,6 +170,7 @@ export function authRoutes(app: Hono<Env>, ctx: AppCtx) {
   app.post('/api/v1/auth/totp/enable', async (c) => {
     const u = ctx.user(c);
     passwordFirst(u);
+    enrolFresh(c, u);
     const b = await body(c);
     const [row] = await db.select().from(users).where(byId(u.organizationId, u.id));
     const secret = row && !row.totpEnabledAt ? await totpSecret(row) : null;
@@ -220,6 +245,13 @@ export function authRoutes(app: Hono<Env>, ctx: AppCtx) {
     const b = await body(c);
     const [row] = await db.select().from(users).where(byId(u.organizationId, u.id));
     if (!row?.totpEnabledAt) throw fail(409, 'Two-factor authentication is not active', { code: 'totp_not_enabled' });
+    // F2: from an SSO session the reset would remove the very identity this session signed in with (no re-enrolment
+    // possible, provider clean-up would miss the session) – reset from a password session instead
+    if (u.session.method === 'sso') throw fail(409, 'Sign in with your password to reset two-factor authentication', { code: 'sso_session_reset' });
+    // SEC-35: the reset also removes the SSO link – with "SSO only" a non-admin could never sign in again
+    if (row.role !== 'admin' && (await ssoEnforced(db, u.organizationId, ctx.edition().edition === 'enterprise'))) {
+      throw fail(409, 'With SSO only, a reset would lock your account out – ask an admin', { code: 'sso_enforced_reset' });
+    }
     ctx.requireReauth(c);
     notLocked(row);
     if (typeof b.password !== 'string' || !(await verifyPassword(row.passwordHash, b.password))) {

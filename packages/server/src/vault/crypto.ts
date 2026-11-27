@@ -31,6 +31,8 @@ export function open(key: Uint8Array, sealed: Sealed, aad: string): Uint8Array {
 /** Associated data: the context a ciphertext belongs to. Moving it to another row makes decryption fail. */
 export const aad = {
   projectKey: (org: string, project: string, version: number) => `envguard:v1:project-key:${org}:${project}:${version}`,
+  /** A value waiting for four-eyes approval (Enterprise), bound to its request. */
+  pending: (org: string, project: string, env: string, path: string, request: string) => `envguard:v1:pending:${org}:${project}:${env}:${path}:${request}`,
   value: (org: string, project: string, env: string, path: string, version: number) => `envguard:v1:value:${org}:${project}:${env}:${path}:${version}`,
 };
 

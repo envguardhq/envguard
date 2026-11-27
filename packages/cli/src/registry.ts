@@ -96,6 +96,8 @@ export async function call<T>(reg: Registry, method: string, path: string, body?
   }
   const error = (data as { error?: unknown }).error;
   const msg = typeof error === 'string' ? error : `HTTP ${res.status}`;
+  // four-eyes (Enterprise): a protected environment's vault values need an approved release – its own exit code
+  if ((data as { code?: unknown }).code === 'approval_pending') throw new CliError(ExitCode.ApprovalPending, `Registry: ${msg}. Ask for approval with envguard sync (without --dry-run) or in the web (Approvals).`);
   if (res.status === 401 || res.status === 403) throw new CliError(ExitCode.AuthFailed, `Registry refused the token: ${msg}`);
   if (res.status === 404) throw new CliError(ExitCode.ManifestNotFound, `Registry: ${msg}`);
   if (res.status === 423) throw new CliError(ExitCode.TargetUnreachable, `Registry: ${msg}`);
@@ -167,8 +169,44 @@ export async function vaultExists(reg: Registry, project: string, env: string, p
 }
 
 /** Values for `sync` – held in memory only, never printed. A token bound to this environment is required. */
-export async function vaultValues(reg: Registry, project: string, env: string, paths: string[]): Promise<Record<string, string | null>> {
-  return (await call<{ values: Record<string, string | null> }>(reg, 'GET', `${p(project)}/vault/values${query(env, paths)}`)).values;
+export async function vaultValues(reg: Registry, project: string, env: string, paths: string[], version?: string): Promise<Record<string, string | null>> {
+  // the version lets the server check a four-eyes release approval (Enterprise) for a protected environment
+  const v = version ? `&version=${encodeURIComponent(version)}` : '';
+  return (await call<{ values: Record<string, string | null> }>(reg, 'GET', `${p(project)}/vault/values${query(env, paths)}${v}`)).values;
+}
+
+/**
+ * Four-eyes (Enterprise): deploying `version` to `env` may need an approved release. When it is missing, asks for one
+ * (asking again returns the open request) and stops with exit 9. No registry or token, a Community or older server
+ * (404) or an unreachable one: nothing to check here – the server still refuses protected vault values without approval.
+ */
+export async function releaseGate(ctx: Context, project: string, env: string, version: string, warn: (message: string) => void): Promise<void> {
+  const url = ctx.config.values.get('registry')?.value;
+  if (!url || !/^https?:\/\//.test(url) || !tokenFor(ctx, url)) return;
+  const reg = registryOf(ctx);
+  if (!reg) return;
+  let check: { required?: boolean; approved?: boolean };
+  try {
+    check = await call(reg, 'GET', `${p(project)}/releases/check?version=${encodeURIComponent(version)}&env=${encodeURIComponent(env)}`);
+  } catch (e) {
+    if (e instanceof CliError && e.code === ExitCode.ManifestNotFound) return;
+    if (e instanceof CliError && e.code === ExitCode.TargetUnreachable) return warn(`release approval not checked: ${e.message}`);
+    throw e;
+  }
+  if (!check.required || check.approved) return;
+  const why = (check as { reason?: string }).reason;
+  let r: { id?: string };
+  try {
+    r = await call<{ id?: string }>(reg, 'POST', `${p(project)}/releases`, { version, env });
+  } catch (e) {
+    // a token that may not ask (only env:report / vault:read do) – still "waits for approval", not an auth failure;
+    // an unpublished version stays exit 7 (publish it first)
+    if (e instanceof CliError && e.code === ExitCode.AuthFailed) {
+      throw new CliError(ExitCode.ApprovalPending, `Release ${version} → ${env} waits for approval${why ? ` (${why})` : ''}; this token may not ask for it – a deploy token with env:report or vault:read for ${env} does.`);
+    }
+    throw e;
+  }
+  throw new CliError(ExitCode.ApprovalPending, `Release ${version} → ${env} waits for approval${why ? ` (${why})` : ''} (request ${r.id ?? '?'}). A second person approves it in the web (Approvals); then run this again.`);
 }
 
 /**

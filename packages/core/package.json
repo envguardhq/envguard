@@ -1,6 +1,7 @@
 {
   "name": "@envguard/core",
   "version": "0.0.0",
+  "license": "AGPL-3.0-only",
   "description": "EnvGuard core: YAML schema, manifest, CST .env parser, diff, migrations, secret generator. No I/O.",
   "type": "module",
   "main": "./dist/index.js",

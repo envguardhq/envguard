@@ -2,4 +2,11 @@
 
 Kód Enterprise edície: SSO (OIDC/SAML), SCIM, roly podľa prostredia, licenčný kľúč (Ed25519, overenie offline), KMS pre vault, politiky Send, export auditu do SIEM.
 
-Tento priečinok bude mať vlastnú licenciu, odlišnú od jadra. Licencia jadra ešte nie je rozhodnutá – rozhodnúť pred zverejnením kódu (`docs/ROADMAP.md`).
+Tento priečinok má vlastnú proprietárnu licenciu ([LICENSE](LICENSE), podľa GitLab EE): vývoj a testovanie zadarmo, produkcia len s platným predplatným, zákaz obchádzať licenčný kľúč a ponúkať kód ako službu. Jadro je pod AGPL-3.0-only (`LICENSE` v koreni).
+
+## Štruktúra
+
+- `ee/server` – vstupný bod Enterprise servera (`src/index.ts`): jadro + rozšírenie podľa licencie. Bundle: `pnpm --filter @envguard/ee-server bundle` (používa ho Dockerfile).
+- `src/license.ts` – formát a overenie licencie, `src/extension.ts` – licencia → edícia, `src/trusted-keys.ts` – dôveryhodné verejné kľúče.
+- `src/license-tool.ts` – vystavenie licencií (offline): `pnpm --filter @envguard/ee-server license keygen --out <súbor>` a `license sign --key <súbor> --customer "…" --expires 2027-12-31 [--users 50]`.
+- Jadro (`packages/`) nikdy neimportuje `ee/`. Detail: `docs/ANALYSIS.md` → Licencia.

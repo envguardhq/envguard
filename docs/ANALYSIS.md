@@ -263,6 +263,7 @@ Každý príkaz má čitateľný výstup pre človeka a `--json` pre skripty. Ex
 | 6 | Cieľ nedostupný (SSH, súbor, API) | Zastaví deploy |
 | 7 | Manifest alebo verzia nenájdená | Zastaví deploy |
 | 8 | Chyba autentifikácie | Zastaví deploy |
+| 9 | Vydanie čaká na schválenie (Enterprise, štyri oči) | Zastaví deploy alebo počká a skúsi znova |
 | 2 | Chybné použitie (parametre, konfigurácia) | Zastaví deploy |
 | 1 | Neočakávaná chyba | Zastaví deploy |
 
@@ -325,13 +326,14 @@ set -e
 case $rc in
   0)   echo "env OK" ;;
   3|4) envguard sync --profile prod --to "$VERSION" ;;   # interaktívne, alebo --answers v CI
+  9)   echo "vydanie čaká na schválenie (Enterprise) – schváľ vo webe, potom deploy znova" >&2; exit 1 ;;
   *)   echo "envguard zlyhal (kód $rc)" >&2; exit 1 ;;
 esac
 
 # ... pokračovanie pôvodného deployu
 ```
 
-**Príkaz `login`** uloží token do `~/.envguardrc` (`//host/:_authToken`, práva 0600) po overení cez `GET /api/v1/whoami`. V Community si vývojár vytvorí osobný token vo webe (Tokeny → Osobný) a vloží ho do terminálu alebo cez stdin; device flow cez firemné IdP je Enterprise (F4). Pre stroje sa token odovzdá cez `ENVGUARD_TOKEN` a nikam sa neukladá.
+**Príkaz `login`** uloží token do `~/.envguardrc` (`//host/:_authToken`, práva 0600) po overení cez `GET /api/v1/whoami`. V Community si vývojár vytvorí osobný token vo webe (Tokeny → Osobný) a vloží ho do terminálu alebo cez stdin. **Enterprise:** `envguard login --device` ukáže kód (8 písmen bez samohlások, platnosť 10 min) a adresu `<ENVGUARD_PUBLIC_URL>/device`; používateľ sa prihlási do webu (aj cez SSO), skontroluje názov a IP zariadenia a potvrdí s opätovným overením. CLI si token vyzdvihne raz (dotazovanie podľa RFC 8628: `authorization_pending`, `slow_down`, `expired_token`, `access_denied`). Token je bežný osobný `egp_` s rozsahmi globálnej roly okrem `vault:read`, platnosť 90 dní, audit `token.create` s `key = device`. Nesprávne kódy sú obmedzené na 10 na používateľa; čakajúce prihlásenia sú v pamäti servera (jedna inštancia; s HA do tabuľky). Pre stroje sa token odovzdá cez `ENVGUARD_TOKEN` a nikam sa neukladá.
 
 **Príkaz `schema lint`** (`envguard schema lint [--strict]`) overí `env.schema.yaml` a upozorní na riskantné neuvodzovkové hodnoty a na override `env.<name>`, ktorého názov nezodpovedá prostrediu žiadneho profilu v `.envguardrc` (rovnaké varovanie dá aj `check`; QA-04); s `--strict` skončí kódom 5, chyby schémy kódom 2.
 
@@ -450,7 +452,7 @@ Hlavné pravidlo: raw hodnota secretu nikdy neopustí pamäť CLI – ani na obr
 
 ## Prihlásenie do administrácie a edície
 
-Základná edícia **Community** má lokálne účty s heslom a 2FA. **Enterprise** pridáva SSO (OIDC a SAML), automatickú správu účtov z firemného adresára a rozšírený audit. Obe edície sú ten istý kód; Enterprise funkcie odomkne podpísaný licenčný kľúč.
+Základná edícia **Community** má lokálne účty s heslom a 2FA. **Enterprise** pridáva SSO (OIDC a SAML), automatickú správu účtov z firemného adresára a rozšírený audit. Oficiálny image je Enterprise build (jadro + `ee/`) a bez licencie beží ako Community; Enterprise funkcie odomkne podpísaný licenčný kľúč. Čistý AGPL build bez `ee/` (`pnpm --filter @envguard/server bundle`) je vždy Community. *Spresnené 26. 11. 2026: pôvodne „ten istý kód“ – jadro pod AGPL nesmie `ee/` importovať, preto `ee/` pridáva vlastný vstupný bod.*
 
 | Funkcia | Community | Enterprise |
 | --- | --- | --- |
@@ -458,7 +460,7 @@ Základná edícia **Community** má lokálne účty s heslom a 2FA. **Enterpris
 | 2FA: TOTP a passkeys, vynútiteľné pre všetkých | áno | áno |
 | Roly Admin / Maintainer / Operator / Viewer | globálne | per projekt a prostredie |
 | SSO cez OIDC (Keycloak, Microsoft Entra ID, Google, Okta) | – | áno |
-| SSO cez SAML 2.0 (staršie firemné IdP, ADFS) | – | áno |
+| SSO cez SAML 2.0 (staršie firemné IdP, ADFS) | – | áno (neskôr, F4c) |
 | Mapovanie skupín z IdP na roly | – | áno |
 | SCIM – automatické založenie a zrušenie účtu pri odchode zamestnanca | – | áno |
 | Vynútenie SSO a vypnutie lokálnych účtov | – | áno |
@@ -485,6 +487,7 @@ interface AuthProvider {
 - **Knižnice:** `openid-client` pre OIDC, `@node-saml/node-saml` pre SAML, `@node-rs/argon2` pre heslá, `otpauth` pre TOTP, `@simplewebauthn/server` pre passkeys.
 - **Relácia:** záznam na serveri + cookie `__Host-eg_session` (`HttpOnly`, `Secure`, `SameSite=Lax`), CSRF token pre zmeny a kontrola hlavičky `Origin` (pri každej zmene bez `Authorization`, aj pri prihlásení a otvorení Sendu – proti login CSRF, kolo 6), odhlásenie po nečinnosti (predvolene 1 h, maximálne 12 h). Po 5 chybných pokusoch sa účet na 15 min zamkne – počítajú sa prihlásenia (heslo, TOTP, passkey) aj overenia citlivých akcií (TOTP pri reauth a zapnutí, aktuálne heslo pri zmene hesla a resete 2FA); počítadlo je atómové (SEC-02, SEC-03). Zámok spustený pri overení citlivej akcie ukončí všetky relácie používateľa. Zamknutý účet odpovedá ako zlé heslo; `login_locked` uvidí len ten, kto zadal správne heslo (SEC-07). Neúspešné overenie sa audituje ako `login.failed` s `host` = krok. Prihlásenie a passkey prihlásenie majú limit 30 požiadaviek/min na IP, výziev passkey je najviac 10 000 (SEC-04). IP klienta = adresa spojenia; `X-Forwarded-For` sa použije len s `ENVGUARD_TRUST_PROXY=1` a proxy, ktorá hlavičku prepisuje (SEC-11). Admin ruší relácie zablokovaním používateľa alebo resetom hesla/2FA; reset hesla alebo 2FA (admin, vlastný aj `envguard-server reset-2fa`) zmaže aj všetky passkeys používateľa a registrácia TOTP čaká na zmenu hesla (SEC-25). Zoznam používateľov ukazuje počet passkeys. Používateľ v „Môj účet“ vidí svoje aktívne relácie a môže zrušiť jednu alebo všetky ostatné; zmena vlastného hesla aj reset vlastnej 2FA ukončia ostatné relácie (QA UX-06, 26. 11. 2026).
 - **Roly v Community (globálne):** Viewer – manifesty a snapshoty; Operator – navyše hlásenie stavu, čítanie vaultu pri sync, Send; Maintainer – navyše publish, audit, zápis a zobrazenie vo vaulte, tokeny, projekty; Admin – navyše používatelia a systém (záloha vaultu). Token nikdy nedostane viac, než má rola toho, kto ho vytvára.
+- **Roly per projekt a prostredie (Enterprise, `role_grants`):** grant dá používateľovi rolu Maintainer, Operator alebo Viewer pre jeden projekt (všetky prostredia) alebo jedno prostredie projektu. Grant len **pridáva** ku globálnej role (typicky globálne Viewer + Maintainer pre `prod` jedného projektu); obmedziť globálnu rolu nevie. Admin je len globálny. Nikdy z grantu: `project:create`, `users:manage`, `system:manage`, `send` a celoorganizačný audit (`/api/v1/audit`); audit projektu áno. Kontrola je na jednom mieste – `ctx.project(c, perm, env)` (`packages/server/src/access.ts`): bez `env` platí len globálna rola a granty na celý projekt, s názvom prostredia aj grant pre to prostredie, `ANY_ENV` pre zoznamy, ktoré potom filtrujú riadky (`can`). Používateľ bez prístupu dostane pri neznámom aj cudzom projekte rovnakú 403 (nedá sa zisťovať, ktoré projekty existujú). Deploy tokeny: grant s `tokens:manage` vytvorí, vidí a zruší deploy tokeny len svojho projektu/prostredia a len so scopes, ktoré grant dáva; osobné tokeny (PAT) sa riadia globálnou rolou (SEC-01 ich na ňu orezáva). Granty spravuje admin (`PUT/DELETE /api/v1/users/:id/grants`, opätovné overenie, audit `grant.set`/`grant.remove`); odobratie alebo zníženie grantu odvolá deploy tokeny toho používateľa v projekte, na ktoré už nemá nárok (SEC-42); po expirácii licencie len na čítanie a naďalej platia, bez licencie (Community) sa ignorujú. `/api/v1/auth/me` vracia granty s oprávneniami pre menu webu.
 - **Opätovné overenie:** vytvorenie tokenu, správa používateľov, pridanie passkey, nastavenie vaultu, zobrazenie, zápis a obnovenie (rollback) hodnoty vo vaulte, zmena vlastného hesla (mimo prvého prihlásenia) a reset vlastnej 2FA si vyžiada nové overenie (pri OIDC `max_age=0`, lokálne TOTP alebo passkey), platné 5 min. Mazanie projektu zatiaľ neexistuje.
 - **Núdzový prístup:** pri vynútenom SSO ostávajú 1–2 lokálne admin účty s passkey pre prípad výpadku IdP. Každé ich prihlásenie pošle upozornenie.
 - **Prvý admin:** vytvorí sa príkazom `envguard-server create-admin` na serveri. Žiadne predvolené heslo.
@@ -492,10 +495,95 @@ interface AuthProvider {
 **Licencia**
 
 - Licenčný kľúč je JSON (zákazník, edícia, platnosť, počet používateľov) podpísaný Ed25519. Server ho overí offline verejným kľúčom zabudovaným v kóde – žiadne volanie domov, vhodné pre self-hosted inštalácie bez internetu.
+- **Formát:** `EGL1.<base64url JSON>.<base64url podpis>`; podpis pokrýva presne bajty `EGL1.<base64url JSON>` (nie znova serializovaný JSON). Polia `v` (1), `id`, `customer`, `edition` (`enterprise`), `issuedAt`, `expiresAt`, voliteľne `users`; neznáme polia sa ignorujú, vyššie `v` sa odmietne. Overenie cez libsodium (`crypto_sign_verify_detached`). Dôveryhodných verejných kľúčov môže byť viac (rotácia) – `ee/server/src/trusted-keys.ts`.
+- **Kde je licencia:** `ENVGUARD_LICENSE` (text), inak `ENVGUARD_LICENSE_FILE` alebo `<ENVGUARD_DATA_DIR>/license.key`. Server ju načíta znova najviac raz za minútu, takže obnovená licencia platí bez reštartu. Chýbajúca, nečitateľná alebo neplatná licencia server nikdy nezastaví – beží ako Community a admin v Systéme vidí dôvod.
+- **Kto čo vidí:** zákazníka, platnosť a limit používateľov len admin (`/api/v1/system`). Verejný `GET /api/v1/edition` (odznak na prihlásení) vracia len názov edície.
+- **Limit používateľov** len upozorní (System, červený text) – nikdy neblokuje prihlásenie, nových používateľov ani deploy.
+- **Audit:** Community 90 dní; Enterprise bez limitu – aj po expirácii licencie (vypršaná licencia nikdy nemaže dáta).
+- **Vystavenie licencie** (offline, na stroji so súkromným kľúčom, nikdy na serveri zákazníka): `pnpm --filter @envguard/ee-server license keygen --out <súbor>` a `… license sign --key <súbor> --customer "…" --expires 2027-12-31 [--users 50]`.
+- **Hranica AGPL:** nič v `packages/` neimportuje `ee/` (test v `packages/server/test/edition.test.ts`). `ee/server` volá `main(argv, io, extension)` jadra cez `@envguard/server` (`src/lib.ts`, bez vedľajších efektov); rozšírenie je zatiaľ len `edition(now)` – ďalšie body napojenia (routy, `AuthProvider`, kontroly pred akciou) pribudnú s funkciami, ktoré ich potrebujú.
 - Po expirácii platí 30-dňová lehota. Potom sa Enterprise nastavenia uzamknú len na čítanie, ale **deploye nikdy nezastaví**: `check` a `sync` fungujú ďalej a adminov to nevyhodí zo systému.
-- Enterprise kód môže žiť v priečinku `ee/` s vlastnou licenciou (model „open core“), zvyšok ostáva otvorený.
+- Model „open core“: jadro je pod **AGPL-3.0-only**, Enterprise kód v priečinku `ee/` má proprietárnu licenciu `ee/LICENSE` (predloha GitLab EE: zdrojový kód viditeľný, úpravy a vývoj/testovanie zadarmo, produkcia len s predplatným na počet používateľov; z Elastic License 2.0 zákaz obchádzať licenčný kľúč; zákaz ponúkať ako službu). Docker image nesie oba texty (`/app/LICENSE`, `/app/LICENSE.ee`). Keďže `ee/` ide spolu s jadrom pod inou licenciou, treba vlastniť autorské práva k celému jadru – od prvého externého príspevku sa vyžaduje CLA (`CLA.md`, podľa Apache ICLA 2.2: prispievateľ dáva držiteľovi práv – Ing. František Ferko – licenciu aj na iné, vrátane proprietárnych licencií). Podpis komentárom v PR cez CLA Assistant Lite (`.github/workflows/cla.yml`), podpisy na vetve `cla-signatures`.
 
-**Na rozhodnutie:** názov a cena edícií, limit používateľov v Community a či stačí v prvej verzii OIDC (pokrýva Keycloak, Entra ID, Google aj Okta) a SAML príde až na žiadosť zákazníka.
+**SSO cez OIDC (Enterprise, implementované 27. 11. 2026 – `ee/server/src/sso.ts`)**
+
+- **Tok:** authorization code + PKCE (S256), `state` a `nonce`; `state`, `nonce` a PKCE verifier sú v zapečatenej (kľúč servera, libsodium) jednorazovej cookie `__Host-eg_sso` s platnosťou 10 min. Callback je GET (prežije `SameSite=Lax` aj kontrolu `Origin`). Redirect URI sa skladá **len** z `ENVGUARD_PUBLIC_URL` (nikdy z hlavičky `Host`); bez nej sa poskytovateľ nedá pridať. Štart aj callback spadajú pod limit prihlásení na IP. Overenie ID tokenu (podpis proti kľúčom IdP – `enableNonRepudiationChecks`, issuer, audience, nonce, exp, `auth_time`) robí `openid-client` – **výnimka z pravidla „len libsodium“** ako pri passkeys: JWT/JWK overuje auditovaná knižnica, nič vlastné.
+- **Účet:** identita sa hľadá **len** podľa (poskytovateľ, `sub`). E-mail z IdP rozhoduje len vtedy, keď ho IdP overil (`email_verified`) alebo admin pri poskytovateľovi zapol „Dôverovať e-mailu z IdP“ (`trust_email`, Entra ID neposiela `email_verified`) – SEC-31. Prvé prihlásenie založí účet (JIT) s rolou podľa skupín v IdP (`role_map`, platí najvyššia zhoda) alebo `default_role`; bez zhody a bez `default_role` prístup nie je; s neovereným e-mailom účet nevznikne (`sso_email_unverified`). Prepojenie s existujúcim účtom podľa e-mailu je **predvolene vypnuté** (výnimka: účet založený cez SCIM POST); vždy len s dôveryhodným e-mailom, nikdy do admina, do zablokovaného účtu ani do účtu, ktorý už identitu u tohto poskytovateľa má (SEC-32). Používateľ (aj admin) si môže svoj účet prepojiť sám: `POST /api/v1/sso/link` z prihlásenej relácie (CSRF, opätovné overenie ako pri pridaní passkey) vráti adresu IdP – dokazuje obe strany naraz. Reset hesla alebo 2FA (SEC-25) zmaže spolu s passkeys aj prepojené SSO účty.
+- **Roly:** pri každom SSO prihlásení, ak sa skupina zhoduje, sa rola nastaví podľa nej (audit `user.update`). Admina SSO nikdy nevytvorí ani nezmení – admin je lokálny alebo prepojený účet. Granty per projekt sa zo skupín zatiaľ nemapujú.
+- **Relácia:** SSO relácia (`sessions.method = 'sso'`) preskakuje lokálne nastavenie hesla a 2FA – MFA robí IdP. Prihlásenie heslom toho istého účtu 2FA vyžaduje vždy. SSO účet má heslo, ktoré nikto nepozná (hash náhodnej hodnoty), kým mu admin heslo neresetuje.
+- **Opätovné overenie:** `?reauth=1` pošle `max_age=0` a `prompt=login`; prijme sa len čerstvý `auth_time` (≤ 5 min) a **tá istá identita**, s ktorou sa SSO relácia prihlásila (heslová relácia: ktorákoľvek identita toho používateľa). Zapnutie TOTP mimo prvého nastavenia vyžaduje opätovné overenie (SEC-30) – inak by si ukradnutá SSO relácia pridala faktor, ktorým prejde každou kontrolou. Návratová adresa len relatívna cesta na tomto webe (nie `//…`, nie `/api/…`).
+- **Len SSO:** zapnúť sa dá len z relácie prihlásenej cez SSO (overí, že funguje). Potom heslo a passkey odmietne (`sso_required`) všetkým okrem adminov (núdzový prístup) a ich heslové/passkey relácie hneď skončia. Reset hesla/2FA ne-admina je vtedy odmietnutý (`sso_enforced_reset`, SEC-35) – zmazal by prepojenie a účet by sa už neprihlásil; namiesto toho účet zablokovať.
+- **Poskytovateľ:** zmena `issuer`/`clientId` je odmietnutá, kým sú prepojené účty (`sso_provider_in_use`, SEC-34); vypnutie alebo zmazanie ukončí jeho SSO relácie. Po expirácii licencie ostáva možné vypnúť, zmazať, odvolať (SEC-33).
+- **Licencia:** po expirácii prihlásenie cez SSO funguje, nastavenia sú len na čítanie. **Bez platnej licencie** (žiadna, neplatná) SSO nefunguje a „len SSO“ sa ignoruje – lokálni admini sa prihlásia vždy; SSO používatelia bez hesla sa neprihlásia, kým admin licenciu neopraví alebo im neresetuje heslo.
+- **Tajomstvá:** client secret je v DB zapečatený kľúčom servera (AAD = organizácia + ID poskytovateľa), API ho nikdy nevracia; chyby IdP sa ďalej neposielajú (do logu ide len trieda chyby). Test: secret, ID tokeny ani kódy sa neobjavia v odpovediach, logoch, audite.
+- **Zatiaľ jedna organizácia:** poskytovateľ sa v adrese hľadá podľa `slug` naprieč inštaláciou; s viacerými organizáciami pribudne organizácia do adresy.
+- **Overenie s reálnym IdP** (Keycloak, Entra ID) zatiaľ neprebehlo – testy bežia proti falošnému IdP (`ee/server/test/fake-idp.ts`).
+
+**Na rozhodnutie:** názov a cena edícií a limit používateľov v Community (návrh: žiadny alebo veľkorysý – edície sa líšia funkciami, nie počtom ľudí). SSO je len v Enterprise; prvá verzia má OIDC (Keycloak, Entra ID, Google, Okta), SAML príde neskôr (F4c). Pri SSO: (1) či povoliť mapovanie skupiny na rolu Admin (dnes nie), (2) či prepojenie podľa e-mailu zapínať predvolene (dnes vypnuté), (3) či skupiny mapovať aj na granty per projekt/prostredie, (4) či odoberať rolu, keď používateľ zo skupín vypadne (dnes rola ostáva, kým sa nezhoduje iná skupina).
+
+## Enterprise funkcie
+
+Pravidlo delenia: do Enterprise patrí to, čo si pýta ten, kto platí (bezpečnosť, compliance, vedenie platformy) – nie to, čo potrebuje vývojár, aby nástroj vôbec použil. 2FA, passkeys, záloha koreňového kľúča, vault, Send, celé CLI a 90 dní auditu ostávajú v Community. Rozhodnutie 26. 11. 2026.
+
+| Funkcia | Obsah | Fáza |
+| --- | --- | --- |
+| Licenčný kľúč | Ed25519, offline, 30 dní lehota, deploye nikdy nezastaví | F4 |
+| SSO cez OIDC, vynútenie SSO, mapovanie skupín | pozri tabuľku vyššie | F4 |
+| SCIM | založenie a zrušenie účtu z firemného adresára | F4 |
+| Roly per projekt a prostredie | namiesto globálnych rolí | F4 |
+| **Schvaľovanie (štyri oči)** | zapína sa v organizácii, pozri nižšie | F4 |
+| Audit bez limitu + export do SIEM | webhook alebo syslog | F4 |
+| `envguard login` cez device flow IdP | | F4 |
+| Politiky organizácie | pravidlá nad schémami všetkých projektov (napr. v `prod` každý `secret` zo `source: vault:`, žiadne `# envguard:default`, max. vek secretu); vynucuje `check` aj publish, vývojár ich nevypne | F4b |
+| Just-in-time prístup a break-glass | dočasné zvýšenie roly so zdôvodnením (a schválením, ak je zapnuté), po uplynutí sa vráti; núdzové zobrazenie secretu s dôvodom a notifikáciou | F4b |
+| Prehľad prístupov a reporty pre audit | štvrťročné potvrdenie prístupov manažérom, export dôkazov (čítania secretov, zmeny rolí, skúšky obnovy) | F4b |
+| Audit odolný voči úprave | hash reťaz záznamov | F4b |
+| Drift a upozornenia vo flotile | server pravidelne spúšťa `check` na všetkých cieľoch, upozornenie do Slacku/Teams/PagerDuty; ručný `check` a stav v UI ostávajú v Community | F4b |
+| Viac organizácií v jednej inštalácii | agentúry, MSP, holdingy (entita `organization` už existuje) | F4b |
+| Report hygieny secretov | staré, nepoužívané, duplicitné a medzi prostrediami zdieľané secrets, premenné mimo schémy – z existujúcich snapshotov a odtlačkov | F4b |
+| Politiky Sendu | pozri sekciu Send | F4b |
+| SAML 2.0 | | F4c |
+| Koreňový kľúč v KMS / HSM (záloha C) | | F4c |
+| HA a offline inštalačný balík | viac inštancií servera, spoločné zámky v PostgreSQL; balík pre siete bez internetu | F4c |
+| Automatická rotácia cez API poskytovateľa, externý vault ako zdroj | | neskôr |
+
+Mimo kódu sa k Enterprise predáva LTS vetva s bezpečnostnými opravami a podpora so SLA. Do Community patrí aj workload identity (napr. GitHub Actions OIDC namiesto statického deploy tokenu) – zlepšuje bezpečnosť všetkých.
+
+**Schvaľovanie (štyri oči)**
+
+- **Zapnutie:** nastavenie organizácie, predvolene vypnuté. Admin určí chránené prostredia (predvolene `prod`) a akcie, ktoré vyžadujú schválenie: zápis a rollback hodnoty vo vaulte, publish manifestu, nasadenie verzie do chráneného prostredia, zmena rolí a tokenov s prístupom k nemu.
+- **Žiadosť:** akcia sa neuskutoční hneď, vznikne žiadosť (kto, čo, prečo, platnosť predvolene 24 h). Pri zápise do vaultu sa nová hodnota uloží zašifrovaná ako čakajúca verzia; schvaľovateľ vidí len metadáta a odtlačok, nie hodnotu.
+- **Schválenie:** nikdy nie vlastnou žiadosťou, schvaľovateľ potrebuje aspoň rolu Maintainer pre dané prostredie a opätovné overenie (2FA/SSO). Schválenie platí raz. Žiadosť, schválenie, zamietnutie aj expirácia idú do auditu.
+- **Vypnutie a zmena nastavenia:** kým je schvaľovanie zapnuté, aj jeho vypnutie, zúženie chránených prostredí alebo akcií je akcia, ktorú musí schváliť druhá osoba. Inak by ho admin vypol, urobil zmenu a znova zapol.
+- **Deploy:** CI nečaká na človeka. Schvaľuje sa vydanie (verzia manifestu → prostredie) vopred; `sync` deploy tokenom pre neschválenú verziu chráneného prostredia server odmietne. CLI vtedy skončí s exit kódom 9 (rozhodnutie 26. 11. 2026).
+- **Break-glass:** pri výpadku schvaľovateľov núdzová akcia s dôvodom; vykoná sa hneď, ale všetci admini dostanú upozornenie a v audite je označená.
+- **Licencia po expirácii:** schvaľovanie ostáva zapnuté (bezpečnejší stav), nastavenia sú len na čítanie – v súlade s pravidlom „deploye nikdy nezastaví“ sa už schválené vydania nasadiť dajú.
+
+**Export auditu do SIEM (Enterprise, `ee/server/src/audit-export.ts`, 27. 11. 2026)**
+
+- HTTPS webhook (len `https://`, bez mena/hesla v URL, presmerovania sa nenasledujú; nie loopback, link-local ani `localhost` – pri uložení aj pred odoslaním, SEC-29; súkromné siete áno). Zmena pôvodu URL zmaže uloženú hodnotu hlavičky, `/test` vyžaduje opätovné overenie a vracia len hrubý stav (SEC-41). Posielajú sa udalosti staršie ako 60 s (`occurred_at` vzniká pred commitom – SEC-40). Úloha na pozadí (len `envguard-server serve`, každých 30 s) posiela udalosti po kurzore (`occurred_at`, `id`) v dávkach po 500 – nikdy počas požiadavky. Pri chybe sa kurzor neposunie a tá istá dávka ide znova (príjemca dostane udalosť aspoň raz; deduplikuje podľa `id`). Odpoveď príjemcu sa neukladá ani nelogguje, len HTTP stav.
+- Podpis: `X-EnvGuard-Timestamp` a `X-EnvGuard-Signature: v1=<hex HMAC-SHA256(kľúč, timestamp + "." + telo)>`. Kľúč (`egs_…`) vygeneruje server a ukáže ho raz; v DB je zapečatený kľúčom servera rovnako ako voliteľná hlavička na prihlásenie (Splunk HEC `Authorization`, Datadog `DD-API-KEY`). HMAC cez `node:crypto` ako odtlačky – non-sumo libsodium má len HMAC-SHA512-256, ktorý SIEM neoverí.
+- Export začína od svojho vytvorenia (bez spätného dosypania). Telo: `{ source, organizationId, events: [{ id, occurredAt, action, actor { type, id, email }, targetId, project, env, key, fromVersion, toVersion, host }] }` – audit nikdy neobsahuje hodnoty secretov.
+- Bez licencie sa nič neposiela; po expirácii posielanie beží ďalej, nastavenia sú len na čítanie. Syslog zatiaľ nie.
+
+**SCIM 2.0 (Enterprise, `ee/server/src/scim.ts`, 27. 11. 2026)**
+
+- Endpointy `/scim/v2/Users` (GET so `filter=userName eq "…"` / `externalId eq "…"`, POST, GET/PUT/PATCH/DELETE `/:id`), `ServiceProviderConfig`, `ResourceTypes`; `Groups` vracia prázdny zoznam, zmeny 501 – roly idú zo SSO skupín pri prihlásení. Odpovede `application/scim+json`, chyby vo formáte SCIM.
+- Autentifikácia: `Bearer egc_…` (nový prefix tokenu – rozšírenie pravidla v CLAUDE.md, na serveri len SHA-256), vytvára a ruší admin v Používatelia → SSO (opätovné overenie, audit `scim.token.*`).
+- Založenie: rola Viewer, heslo nikto nepozná (prihlasuje sa cez SSO), `scim_external_id` = ID v IdP. Rovnaký e-mail → 409 `uniqueness`. E-mail (userName) sa nemení (`mutability`).
+- Zablokovanie (`active=false` aj ako `"False"` z Entra ID, PATCH s cestou aj bez, alebo DELETE – účet a jeho história ostávajú) ide rovnakou cestou ako v jadre: relácie skončia, osobné tokeny prestanú platiť. Audit `scim.user.*` s aktérom = SCIM token.
+- **Admina SCIM nikdy nezmení** (403) – núdzové účty zostávajú v rukách EnvGuard.
+- SSO: účet založený cez SCIM sa pri prvom SSO prihlásení prepojí podľa e-mailu, ak je e-mail overený (`email_verified`) alebo je poskytovateľ jediný zapnutý v organizácii (druhý IdP si nesmie privlastniť cudzí e-mail).
+
+**Hranica `ee/` – na rozhodnutie pred predajom (27. 11. 2026):** časť Enterprise je dnes v AGPL balíkoch: obrazovky webu (`packages/web/src/team/Sso.tsx`, `Approvals.tsx`, panel grantov v `Users.tsx`), vyhodnotenie grantov (`packages/server/src/access.ts`), tabuľky v schéme a háčiky jadra (`intercept`, SSO relácia, vynútenie SSO). Odchyľuje sa to od rozhodnutia „Enterprise kód žije v `ee/`“. Pod AGPL si navyše ktokoľvek môže napísať vlastné rozšírenie, ktoré hlási `enterprise` a tieto časti zapne. Možnosti: (a) ponechať – EE webu je len UI nad API v `ee/server`, jadro z nich bez `ee/` nič nespraví; (b) presunúť web EE do `ee/web` (samostatný bundle) a granty/vynútenie za háčik rozšírenia. Ochrana predaja aj tak stojí na licencii `ee/` a zmluve, nie na kóde (pozri Licencia).
+
+**Stav implementácie (27. 11. 2026, `ee/server/src/approvals.ts`, web „Schvaľovanie“):**
+
+- **Hotové:** nastavenie organizácie (`organizations.approval_envs`, null = vypnuté); zápis a rollback vo vaulte chráneného prostredia → žiadosť (HTTP 202, hodnota zapečatená **kľúčom projektu vo vaulte** – rovnaká hierarchia kľúčov ako uložené hodnoty, AAD viaže hodnotu na žiadosť; schvaľovateľ vidí len odtlačok; po rozhodnutí aj po vypršaní sa zapečatená hodnota maže – vypršaná pri najbližšej aktivite); schválenie vydania verzia → prostredie; oslabenie nastavení ako žiadosť (schvaľuje iný admin); break-glass (dôvod ≥ 10 znakov, audit `approval.break_glass` s dôvodom, riadok `BREAK-GLASS` v logu servera); expirácia čakajúcej žiadosti po 24 h; rozhodnutie atómové (dve súčasné rozhodnutia – vyhrá jedno).
+- **Kto schvaľuje:** zápis a vydanie – ktokoľvek s `vault:write` pre daný projekt/prostredie (Maintainer globálne alebo grant), nikdy žiadateľ – ani tvorca deploy tokenu, ktorým CI o vydanie požiadalo (inak by jeden človek nasadil sám); nastavenia – `system:manage`. Break-glass smie len žiadateľ, ktorý má rovnaké oprávnenie ako schvaľovateľ (preskočí sa druhá osoba, nikdy rola). *Na rozhodnutie:* či tvorcovi tokenu schválenie povoliť (dnes nie).
+- **Vydanie (SEC-36):** schvaľuje sa publikovaný manifest (odtlačok `sha256` v žiadosti; nepublikovaná verzia → 404), žiadať smie len token alebo používateľ s `env:report`/`vault:read` v tom prostredí, hodnoty vaultu sa vydajú len pre cesty, ktoré schválená verzia berie z vaultu, a schválenie tvorcom deploy tokenu pre ten token neplatí. Verzia podľa `isVersion` z core. Schválené vydanie sa dá odvolať (`POST /approvals/:id/revoke`, SEC-38). Pred vykonaním sa žiadosť overí znova (zablokovaný žiadateľ, odvolaný token, zmenené nastavenia → zrušená, `approval_stale`, SEC-37); žiadosť o oslabenie nastavení si pamätá východiskový stav. `envguard check` aj `sync` sa najprv opýtajú servera (`GET …/releases/check`). Neschválené vydanie chráneného prostredia → CLI samo založí žiadosť (opakovanie vráti tú istú) a skončí **exit 9** – aj keď `.env` nepotrebuje zmenu (inak by `check || sync` nasadil bez schválenia). Schválenie vydania platí 24 h pre všetky servery prostredia (nie „raz“ – jeden deploy často zasiahne viac hostov). Server navyše odmietne hodnoty vaultu pre chránené prostredie bez schváleného vydania (`GET …/vault/values` posiela `version`) – to je skutočná ochrana; brána v CLI je pre skripty. Community alebo starší server (404) sa CLI nijako nedotkne; nedostupný server = varovanie (kontrolu urobí čítanie vaultu).
+- **Bez licencie** (žiadna, neplatná) je schvaľovanie vypnuté – rovnako ako ostatné Enterprise funkcie.
+- **Zatiaľ nie:** schvaľovanie publish manifestu (manifest nepatrí jednému prostrediu – nasadenie do chráneného prostredia aj tak chráni schválenie vydania), zmien rolí, grantov a tokenov s prístupom k chránenému prostrediu, výber akcií (dnes vždy vault + vydanie), notifikácie (e-mail/Slack) o čakajúcich žiadostiach a o break-glass.
 
 ## Vault na API kľúče a secrets
 
@@ -562,8 +650,8 @@ PAYMENT_API_KEY:
 | --- | --- | --- |
 | Šifrované uloženie, verzie, `source: vault:…` v sync | áno | áno |
 | Jednorazové odkazy na zdieľanie a požiadavky na secret | áno | áno |
-| Koreňový kľúč v KMS / HSM | – | áno |
-| Schvaľovanie prístupu k produkčným secrets | – | áno |
+| Koreňový kľúč v KMS / HSM | – | áno (neskôr, F4c) |
+| Schvaľovanie zmien produkčných secrets (štyri oči, zapína sa v organizácii) | – | áno |
 | Automatická rotácia cez API poskytovateľa | – | áno |
 | Externý vault ako zdroj (Infisical, HashiCorp Vault, 1Password Connect) | – | áno |
 
@@ -626,7 +714,10 @@ Najväčšie riziko je rozsah: fáza 3 (server, tokeny, audit, web) je práce vi
 | 26. 11. 2026 | Zatiaľ self-hosted, neskôr aj cloud | Súbory (Send, zálohy) a kľúče idú cez rozhrania `BlobStore` a `KeyProvider`, aby cloud nevyžadoval prepis. |
 | 26. 11. 2026 | Schéma len v YAML | `env.schema.yaml` je jediný zdroj schémy pre všetky jazyky. Pre TypeScript generuje typy a validátor príkaz envguard codegen; Zod DSL sa nerobí. |
 | 26. 11. 2026 | Formát manifestu: čo najflexibilnejší a zároveň jednoduchý | Povinné sú len `key` a `kind`, zvyšok voliteľný s rozumnými predvolenými hodnotami. Rozdiely podľa prostredia a pole `source` (vault) sú v1. Neznáme polia sa ignorujú. |
-| 26. 11. 2026 | EnvGuard bude produkt, neskôr aj na predaj | Dátový model má od začiatku entitu `organization` (aj keď zatiaľ jedna). Enterprise kód žije v `ee/` od prvého commitu. Treba zvoliť licenciu jadra a pred verejným vydaním overiť názov a ochrannú známku. |
+| 26. 11. 2026 | EnvGuard bude produkt, neskôr aj na predaj | Dátový model má od začiatku entitu `organization` (aj keď zatiaľ jedna). Enterprise kód žije v `ee/` od prvého commitu. Licencia jadra: AGPL-3.0-only (rozhodnutie nižšie). Pred verejným vydaním overiť názov a ochrannú známku. |
+| 26. 11. 2026 | Exit kód 9 = čaká na schválenie | Nový kód pre štyri oči (Enterprise). Existujúce kódy 0–8 sa nemenia. |
+| 26. 11. 2026 | Obsah Enterprise | SSO len v Enterprise. F4: licencia, OIDC, SCIM, roly per prostredie, štyri oči (zapína sa v organizácii), audit do SIEM, device flow. F4b: politiky, JIT, reporty, drift, viac organizácií, hygiena. SAML, KMS a HA neskôr (F4c), ale v pláne. Detail v sekcii Enterprise funkcie. |
+| 26. 11. 2026 | Licencia jadra AGPL-3.0-only | Cloud poskytovateľ ani konkurencia nemôžu jadro ponúkať ako službu bez zverejnenia zmien. `-only`, nie `-or-later`, aby budúce verzie AGPL nezmenili podmienky. `ee/` má vlastnú licenciu, preto CLA pre prispievateľov. Závislosti len s kompatibilnou licenciou (dnes MIT, ISC, BSD, Apache-2.0, OFL pre fonty). Web musí ponúkať odkaz na zdrojový kód (§13). |
 | 26. 11. 2026 | Server na Hono, testy nad PGlite | Hono pracuje s `Request`/`Response` z Fetch API ako rozhranie `AuthProvider`. Testy servera bežia nad PGlite (PostgreSQL vo WASM, bez Dockera); ovládač `pg`, súbežné migrácie a celý web sa overujú na skutočnom PostgreSQL 17 (`docker compose`, `pnpm team:e2e`). |
 | 26. 11. 2026 | UUIDv7 generuje aplikácia | Server nevyžaduje PostgreSQL 18+ (`uuidv7()`). Primárne kľúče `(organization_id, id)` a zložené cudzie kľúče – odkaz na dáta inej organizácie nedovolí ani databáza. |
 | 26. 11. 2026 | Vlastný runner migrácií nad SQL z drizzle-kit | Odmietne upravenú, neznámu (DB novšia ako server) aj neskôr vloženú staršiu migráciu; test kontroluje, že schéma v kóde = migrácie. Partície auditu bez DEFAULT partície. |
@@ -670,7 +761,7 @@ Celý projekt v TypeScripte; použiteľné MVP vznikne po fázach 1 a 2, zhruba 
 | Jazyk a runtime | TypeScript, Node.js LTS | Jeden jazyk pre všetky balíky; schéma je jazykovo nezávislý YAML |
 | Monorepo | pnpm workspaces | Jednoduché zdieľanie `core` medzi balíkmi |
 | CLI | `citty` alebo `commander`, `@clack/prompts`, `picocolors` | Prehľadné interaktívne výbery šípkami a validácia priamo pri vstupe |
-| Distribúcia CLI | npm balík + samostatný spustiteľný súbor (Bun `--compile`) | Funguje aj na serveri bez Node.js |
+| Distribúcia CLI | npm balík + samostatný spustiteľný súbor (Bun `--compile`) | Funguje aj na serveri bez Node.js. *27. 11. 2026: vydávajú sa zatiaľ len binárky (GitHub Release) a image (GHCR) – npm scope `@envguard` je obsadený, npm až po kontrole názvu (`docs/RELEASE.md`).* |
 | Server | Hono alebo Fastify, Drizzle ORM, PostgreSQL | Ľahký, typový, dá sa nasadiť ako jeden kontajner |
 | Web | React + Vite + Tailwind | `core` beží priamo v prehliadači, diff sa nepočíta inak než v CLI |
 | Testy | Vitest, fast-check pre roundtrip parsera, zbierka reálnych `.env` súborov | Parser je najrizikovejšia časť |
@@ -684,10 +775,12 @@ Celý projekt v TypeScripte; použiteľné MVP vznikne po fázach 1 a 2, zhruba 
 | F3 · Server a web | 4–6 týždňov | register, 2FA, roly, tokeny, audit, snapshoty, migrácie DB |
 | **Brána Pred vaultom** | | záloha kľúča (balík / 3 z 5 / KMS) a skúška obnovy hotové |
 | F3v · Vault a Send | 5–7 týždňov | libsodium, verzie, source: vault v sync, zobrazenie s 2FA, Send |
-| F4 · Enterprise | 3–4 týždne | SSO (OIDC), SCIM, roly podľa prostredia, licencia, KMS |
-| **Brána Pred predajom** | | externý pentest · licencia jadra · kontrola názvu |
-| Neskôr | | rotácie kľúčov, SAML, cloud, import z iných nástrojov |
+| F4 · Enterprise | 4–6 týždňov | licencia, SSO (OIDC), SCIM, roly podľa prostredia, schvaľovanie (štyri oči), audit do SIEM, device flow |
+| **Brána Pred predajom** | | externý pentest · licencia `ee/` a CLA · kontrola názvu · hranica `ee/` (pozri nižšie) |
+| F4b · Enterprise 2 | 5–7 týždňov | politiky, JIT a break-glass, prehľad prístupov a reporty, audit s hash reťazou, drift a upozornenia, viac organizácií, report hygieny, politiky Sendu |
+| F4c · Enterprise 3 | podľa záujmu zákazníkov | SAML, KMS/HSM, HA, offline balík |
+| Neskôr | | rotácie kľúčov, automatická rotácia cez API, externý vault, cloud, import z iných nástrojov |
 
 Oproti pôvodnému plánu pribudla fáza 2b: lokálne `envguard ui` dodá Release Diff aj Inspector bez servera. Server (F3) príde hneď po MVP, keďže EnvGuard bude produkt.
 
-Lokálne účty s 2FA a roly (Community) sú súčasťou fázy 3. SSO, SCIM, roly per prostredie a licenčný kľúč tvoria samostatnú fázu F4 · Enterprise, odhadom 3–4 týždne. Medzi serverom a Enterprise je nová fáza F3v · Vault a Send (5–7 týždňov) – pred ňou musí byť navrhnutý postup zálohy a obnovy koreňového kľúča. Spolu 19–26 týždňov do predajnej verzie; pred predajom ešte externý penetračný test.
+Lokálne účty s 2FA a roly (Community) sú súčasťou fázy 3. SSO, SCIM, roly per prostredie, schvaľovanie a licenčný kľúč tvoria fázu F4 · Enterprise, odhadom 4–6 týždňov; F4b a F4c prídu po prvom predaji. Medzi serverom a Enterprise je nová fáza F3v · Vault a Send (5–7 týždňov) – pred ňou musí byť navrhnutý postup zálohy a obnovy koreňového kľúča. Spolu 20–28 týždňov do predajnej verzie; pred predajom ešte externý penetračný test.

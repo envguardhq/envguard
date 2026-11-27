@@ -10,7 +10,7 @@ import { profileEnvs } from '../config.js';
 import { context } from '../context.js';
 import { ExitCode } from '../exit-codes.js';
 import { CliError, type Io } from '../io.js';
-import { vaultAccess, vaultExists, vaultSources } from '../registry.js';
+import { releaseGate, vaultAccess, vaultExists, vaultSources } from '../registry.js';
 import { loadManifest, openTarget, profileName } from '../target.js';
 
 export const help = 'Check a target .env against a manifest (exit codes for scripts)';
@@ -106,6 +106,8 @@ export async function run(args: string[], io: Io): Promise<number> {
   const name = profileName(ctx);
   const target = openTarget(ctx, name);
   const manifest = await loadManifest(ctx, opts.manifest, opts.to);
+  // four-eyes (Enterprise): `check || sync` must not deploy an unapproved release just because the .env is current
+  await releaseGate(ctx, ctx.config.values.get('project')?.value ?? manifest.project, opts.env ?? target.env, manifest.version, (m) => io.stderr(`warning: ${m}\n`));
   const { text } = await target.driver.read();
   const doc = parseEnv(text);
   const result = checkEnv(manifest, doc, {

@@ -64,6 +64,55 @@
       "when": 1795709669250,
       "tag": "0008_fingerprint_scheme",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1795733174210,
+      "tag": "0009_role_grants",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1795734089942,
+      "tag": "0010_sso",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1795734818221,
+      "tag": "0011_approvals",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1795736033434,
+      "tag": "0012_audit_exports",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1795736482621,
+      "tag": "0013_scim",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1795737641978,
+      "tag": "0014_sso_trust_email",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1795739769740,
+      "tag": "0015_identities_user_provider",
+      "breakpoints": true
     }
   ]
 }

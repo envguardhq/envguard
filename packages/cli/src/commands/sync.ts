@@ -12,7 +12,7 @@ import { parse } from '../args.js';
 import { context } from '../context.js';
 import { ExitCode } from '../exit-codes.js';
 import { CliError, type Io } from '../io.js';
-import { registryOf, reportSnapshot, vaultAccess, vaultSources, vaultValues, type SyncSummary } from '../registry.js';
+import { registryOf, releaseGate, reportSnapshot, vaultAccess, vaultSources, vaultValues, type SyncSummary } from '../registry.js';
 import { loadManifest, openTarget, profileName } from '../target.js';
 import { buildSync, generatedValues, prepareSync, writeSync, type Removed, type SyncSettings } from '../sync-core.js';
 import { CHECK_OPTIONS } from './check.js';
@@ -73,6 +73,9 @@ export async function run(args: string[], io: Io): Promise<number> {
   const target = openTarget(ctx, name);
   const manifest = await loadManifest(ctx, opts.manifest, opts.to);
   const env = opts.env ?? target.env;
+  const project = ctx.config.values.get('project')?.value ?? manifest.project;
+  // four-eyes first: a deploy script must stop (exit 9) even when the .env needs no change
+  if (!opts['dry-run']) await releaseGate(ctx, project, env, manifest.version, (m) => io.stderr(`warning: ${m}\n`));
   const defaults = (opts.defaults as 'write' | 'skip' | undefined) ?? target.defaults;
   const prompter = io.isTTY && !opts['non-interactive'] ? io.prompter : undefined;
   const given = givenAnswers(io.cwd, manifest, env, opts.answers, opts.set);
@@ -108,7 +111,7 @@ export async function run(args: string[], io: Io): Promise<number> {
   const vaultKeys = vaultSources(manifest, plan.ask.filter((a) => given[a.key] === undefined).map((a) => a.key));
   const reg = vaultKeys.size ? await vaultAccess(ctx) : undefined;
   if (reg) {
-    const got = await vaultValues(reg, ctx.config.values.get('project')?.value ?? manifest.project, env, [...new Set(vaultKeys.values())]);
+    const got = await vaultValues(reg, project, env, [...new Set(vaultKeys.values())], manifest.version);
     for (const [key, path] of vaultKeys) {
       const value = got[path];
       if (value === null || value === undefined) continue;

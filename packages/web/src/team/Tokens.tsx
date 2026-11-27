@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { Badge, Message, PageHeader, Loader } from '../ui.js';
 import { Select } from '../Select.js';
-import { ago, api } from './api.js';
+import { ago, api, can, canAt, canIn } from './api.js';
 import { useProject } from './useProject.js';
 import type { Screen } from './TeamApp.js';
 import { EnvField, ErrorText, Field, OneTime, Panel, Table, btn, input, td } from './ui.js';
@@ -100,6 +100,9 @@ export function Tokens({ s }: { s: Screen }) {
   );
 }
 
+/** Scopes whose routes check the token's environment (server: ENV_SCOPES in routes/manage.ts). */
+const ENV_SCOPES = new Set(['env:report', 'env:read', 'vault:read']);
+
 function NewToken({ s, projects, reload, onCreated, allowed }: { s: Screen; projects: Project[] | null; reload: number; onCreated: (token: string) => void; allowed: string[] }) {
   const { t } = s;
   const [type, setType] = useState<'deploy' | 'pat'>('deploy');
@@ -112,7 +115,9 @@ function NewToken({ s, projects, reload, onCreated, allowed }: { s: Screen; proj
   const [error, setError] = useState<Error | null>(null);
   const [busy, setBusy] = useState(false);
   const proj = project ?? '';
-  const options = Object.keys(SCOPE_HINT).filter((x) => allowed.includes(x));
+  // QA-20: a grant (Enterprise) adds scopes for its project / environment – the same rule as the server (ENV_SCOPES)
+  const globalManager = can(s.me, 'tokens:manage');
+  const options = Object.keys(SCOPE_HINT).filter((x) => allowed.includes(x) || (!globalManager && type === 'deploy' && canAt(s.me, x, proj, ENV_SCOPES.has(x) ? env || null : null)));
   // the server's default name for the same body (manage.ts, POST /api/v1/tokens)
   const defaultName = [type, env, proj].filter(Boolean).join('-');
   // UX-11: the same known environments as the Vault form (snapshots ∪ vault ∪ tokens); a new token adds its own
@@ -135,7 +140,7 @@ function NewToken({ s, projects, reload, onCreated, allowed }: { s: Screen; proj
         }}
       >
         <div className="flex gap-0.5 bg-[#F2F4F7] rounded-lg p-[3px] self-start">
-          {(['deploy', 'pat'] as const).map((x) => (
+          {(globalManager ? (['deploy', 'pat'] as const) : (['deploy'] as const)).map((x) => (
             <button key={x} type="button" aria-pressed={type === x} onClick={() => setType(x)} className={`border-0 rounded-md px-3 min-h-8 text-xs font-semibold cursor-pointer ${type === x ? 'bg-white shadow-sm' : 'bg-transparent text-ink-2'}`}>
               {x === 'deploy' ? t('typeDeploy') : t('typePat')}
             </button>
@@ -146,7 +151,7 @@ function NewToken({ s, projects, reload, onCreated, allowed }: { s: Screen; proj
         </Field>
         <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-3">
           <Field label={t('project')}>
-            <Select label={t('project')} className={input} mono value={proj} onChange={setProject} options={(projects ?? []).map((p) => p.slug)} />
+            <Select label={t('project')} className={input} mono value={proj} onChange={setProject} options={(projects ?? []).filter((p) => globalManager || canIn(s.me, 'tokens:manage', p.slug)).map((p) => p.slug)} />
           </Field>
           <EnvField label={t('environment')} newHint={t('environmentNew')} value={env} onChange={setEnv} known={knownEnvs} none={t('environmentNone')} />
         </div>
