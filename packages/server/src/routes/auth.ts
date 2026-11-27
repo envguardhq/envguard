@@ -163,8 +163,22 @@ export function authRoutes(app: Hono<Env>, ctx: AppCtx) {
     if (!row) throw fail(404, 'User not found', { code: 'user_not_found' });
     if (row.totpEnabledAt) throw fail(409, 'Two-factor authentication is already active (reset it first)', { code: 'totp_already_active' });
     enrolFresh(c, u);
-    const secret = newTotpSecret();
-    await db.update(users).set({ totpSecretSealed: await sealTotp(ctx.serverKey, u.organizationId, u.id, secret) }).where(byId(u.organizationId, u.id));
+    // one pending secret until 2FA is on: a second start (double render, two tabs) gets the same one – else the QR on
+    // the page could show a secret another request has already replaced, and no code from the app would match
+    const fresh = newTotpSecret();
+    const [won] = await db
+      .update(users)
+      .set({ totpSecretSealed: await sealTotp(ctx.serverKey, u.organizationId, u.id, fresh) })
+      .where(and(byId(u.organizationId, u.id), isNull(users.totpSecretSealed), isNull(users.totpEnabledAt)))
+      .returning({ id: users.id });
+    const [pending] = won ? [] : await db.select().from(users).where(byId(u.organizationId, u.id));
+    if (pending?.totpEnabledAt) throw fail(409, 'Two-factor authentication is already active (reset it first)', { code: 'totp_already_active' });
+    let secret = won ? fresh : pending ? await totpSecret(pending).catch(() => null) : null;
+    if (!secret) {
+      // the pending secret was sealed with another server key: never enabled, so it is simply replaced
+      await db.update(users).set({ totpSecretSealed: await sealTotp(ctx.serverKey, u.organizationId, u.id, fresh) }).where(and(byId(u.organizationId, u.id), isNull(users.totpEnabledAt)));
+      secret = fresh;
+    }
     const uri = totpUri(secret, row.email);
     c.header('Cache-Control', 'no-store');
     return c.json({ secret, uri, qrSvg: await QRCode.toString(uri, { type: 'svg', margin: 1 }) });

@@ -54,8 +54,8 @@ function agent(app: { request: (input: string, init?: RequestInit) => Response |
   };
 }
 
-async function world(opts: { license?: 'valid' | 'expired' | 'none'; provider?: Record<string, unknown> } = {}) {
-  const idp = await fakeIdp();
+async function world(opts: { license?: 'valid' | 'expired' | 'none'; provider?: Record<string, unknown>; issuer?: string } = {}) {
+  const idp = await fakeIdp(opts.issuer);
   const lic = { state: opts.license ?? 'valid' };
   const ext: ServerExtension = {
     edition: () => ({ edition: lic.state === 'none' ? 'community' : 'enterprise', license: { state: lic.state as 'valid' } }),
@@ -117,6 +117,15 @@ describe('SSO sign-in', () => {
     expect(await w.db.select().from(users).where(eq(users.email, 'dev@corp.test'))).toHaveLength(1);
     const actions = (await w.db.select().from(auditEvents)).map((e) => [e.action, e.key]);
     expect(actions).toEqual(expect.arrayContaining([['user.create', 'sso:corp'], ['login', 'sso:corp'], ['user.update', 'role']]));
+  });
+
+  it('an issuer with a path and a trailing slash (authentik, Auth0) is kept exactly – discovery must match it', async () => {
+    const w = await world({ issuer: 'https://idp.test/application/o/envguard/' });
+    expect((await w.ab.req('GET', '/api/v1/sso')).json.providers[0].issuer).toBe('https://idp.test/application/o/envguard/');
+    const b = agent(w.app);
+    const r = await w.signIn(b, dev);
+    expect([r.status, errorOf(r.location)]).toEqual([302, null]);
+    expect((await b.req('GET', '/api/v1/auth/me')).json.user.email).toBe('dev@corp.test');
   });
 
   it('the authorization request uses PKCE S256, state and nonce, and the registered redirect URI', async () => {

@@ -366,7 +366,8 @@ export function ssoRoutes(app: Hono<Env>, ctx: AppCtx, opts: SsoOptions = {}) {
         url = null;
       }
       if (!url || url.protocol !== 'https:' || url.username || url.password || url.hash || url.search) throw bad('issuer', 'an https:// URL without credentials, query or fragment');
-      out.issuer = (b.issuer as string).replace(/\/+$/, '');
+      // exactly as the IdP states it: discovery's issuer must match byte for byte (authentik and Auth0 end with "/")
+      out.issuer = (b.issuer as string).trim();
     }
     if (!partial || has('clientId')) {
       if (typeof b.clientId !== 'string' || !b.clientId || b.clientId.length > 200) throw bad('clientId', '1–200 characters');

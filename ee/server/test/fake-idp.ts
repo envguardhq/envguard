@@ -20,7 +20,11 @@ export interface Tweak {
   foreignKey?: boolean;
 }
 
+/** `issuer` may have a path and a trailing slash (authentik, Auth0): the endpoints live under it. */
 export async function fakeIdp(issuer = 'https://idp.test') {
+  const at = issuer.replace(/\/+$/, ''); // base for the endpoints; `issuer` itself is sent exactly as given
+  const { origin } = new URL(at);
+  const prefix = new URL(at).pathname.replace(/\/$/, '');
   const { publicKey, privateKey } = await generateKeyPair('RS256');
   const forger = await generateKeyPair('RS256');
   const jwk = { ...(await exportJWK(publicKey)), kid: 'k1', alg: 'RS256', use: 'sig' };
@@ -32,16 +36,17 @@ export async function fakeIdp(issuer = 'https://idp.test') {
 
   const fetchFn = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = new URL(input instanceof Request ? input.url : String(input));
-    if (url.origin !== issuer) return new Response('unknown host', { status: 404 });
-    if (url.pathname === '/.well-known/openid-configuration') {
+    if (url.origin !== origin || !url.pathname.startsWith(prefix)) return new Response('unknown host', { status: 404 });
+    const path = url.pathname.slice(prefix.length);
+    if (path === '/.well-known/openid-configuration') {
       return json({
-        issuer, authorization_endpoint: `${issuer}/authorize`, token_endpoint: `${issuer}/token`, jwks_uri: `${issuer}/jwks`, end_session_endpoint: `${issuer}/logout`,
+        issuer, authorization_endpoint: `${at}/authorize`, token_endpoint: `${at}/token`, jwks_uri: `${at}/jwks`, end_session_endpoint: `${at}/logout`,
         response_types_supported: ['code'], subject_types_supported: ['public'], id_token_signing_alg_values_supported: ['RS256'],
         code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['client_secret_basic', 'client_secret_post'],
       });
     }
-    if (url.pathname === '/jwks') return json({ keys: [jwk] });
-    if (url.pathname === '/token') {
+    if (path === '/jwks') return json({ keys: [jwk] });
+    if (path === '/token') {
       const form = new URLSearchParams(typeof init?.body === 'string' ? init.body : init?.body instanceof URLSearchParams ? init.body.toString() : '');
       const auth = new Headers(init?.headers).get('authorization');
       const basic = auth?.startsWith('Basic ') ? Buffer.from(auth.slice(6), 'base64').toString().split(':').map(decodeURIComponent) : null;
@@ -73,7 +78,7 @@ export async function fakeIdp(issuer = 'https://idp.test') {
     /** The user signs in at the IdP: returns the callback path (with code and state) the IdP redirects to. */
     authorize(location: string, who: Who, tweak: Tweak = {}): string {
       const u = new URL(location);
-      if (u.origin !== issuer || u.pathname !== '/authorize') throw new Error(`not an IdP URL: ${location}`);
+      if (`${u.origin}${u.pathname}` !== `${at}/authorize`) throw new Error(`not an IdP URL: ${location}`);
       if (u.searchParams.get('client_id') !== clientId || u.searchParams.get('code_challenge_method') !== 'S256') throw new Error('bad authorization request');
       const code = randomBytes(16).toString('hex');
       codes.set(code, { who, tweak, challenge: u.searchParams.get('code_challenge') ?? '', nonce: u.searchParams.get('nonce') ?? '' });

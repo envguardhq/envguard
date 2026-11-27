@@ -7,6 +7,33 @@ import { hashPassword, openTotp, sealPlainTotpSecrets, sealTotp } from '../src/a
 import { newKey } from '../src/vault/crypto.js';
 
 describe('login and first-login setup', () => {
+  it('TOTP setup started twice at once (a double render, two tabs) shows one secret – the one that gets enabled', async () => {
+    const t = await setup();
+    const org = await t.org('A');
+    await t.db.insert(users).values({ organizationId: org, email: 'twice@example.com', name: 'Twice', role: 'viewer', passwordHash: await hashPassword('temp-pass-123456'), mustChangePassword: true });
+    const b = browser(t);
+    await b.login('twice@example.com', 'temp-pass-123456');
+    expect((await b.req('POST', '/api/v1/auth/password', { current: 'temp-pass-123456', password: 'a much longer password' })).status).toBe(200);
+    const [x, y] = await Promise.all([b.req('POST', '/api/v1/auth/totp/setup'), b.req('POST', '/api/v1/auth/totp/setup')]);
+    expect(x.json.secret).toBe(y.json.secret);
+    // whichever QR the page shows, its code enables 2FA
+    expect((await b.req('POST', '/api/v1/auth/totp/enable', { code: code(x.json.secret, t.clock.now) })).status).toBe(200);
+  });
+
+  it('a pending TOTP secret sealed with another server key is replaced, not a dead end', async () => {
+    const t = await setup();
+    const org = await t.org('A');
+    const [u] = await t.db.insert(users).values({ organizationId: org, email: 'rekey@example.com', name: 'Rekey', role: 'viewer', passwordHash: await hashPassword('temp-pass-123456'), mustChangePassword: true }).returning();
+    const b = browser(t);
+    await b.login('rekey@example.com', 'temp-pass-123456');
+    await b.req('POST', '/api/v1/auth/password', { current: 'temp-pass-123456', password: 'a much longer password' });
+    await t.db.update(users).set({ totpSecretSealed: await sealTotp(newKey(), org, u!.id, 'JBSWY3DPEHPK3PXP') }).where(eq(users.id, u!.id));
+    const r = await b.req('POST', '/api/v1/auth/totp/setup');
+    expect(r.status).toBe(200);
+    expect((await b.req('POST', '/api/v1/auth/totp/enable', { code: code(r.json.secret, t.clock.now) })).status).toBe(200);
+  });
+
+
   it('temporary password → must change password and enroll TOTP before anything else', async () => {
     const t = await setup();
     const org = await t.org('A');
