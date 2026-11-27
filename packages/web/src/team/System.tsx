@@ -122,7 +122,7 @@ function VaultCard({ s }: { s: Screen }) {
   const [v, setV] = useState<VaultInfo | null>(null);
   const [bundle, setBundle] = useState('');
   /** The server's answer, translated by its `code` when shown – so the text follows a language switch. */
-  const [msg, setMsg] = useState<{ ok: boolean; data: Record<string, unknown> } | null>(null);
+  const [msg, setMsg] = useState<Record<string, unknown> | null>(null); // a failed recovery test (success goes to the top)
   const [reload, setReload] = useState(0);
   useEffect(() => {
     api.get<VaultInfo>('/api/v1/vault').then(setV, () => {});
@@ -153,10 +153,11 @@ function VaultCard({ s }: { s: Screen }) {
               api.post<Record<string, unknown>>('/api/v1/vault/recovery-test', { bundle }).then(
                 (r) => {
                   setBundle('');
-                  setMsg({ ok: true, data: r });
+                  setMsg(null);
+                  s.notify({ title: codeText(lang, r, t('code_recovery_key_matches')) });
                   setReload((x) => x + 1);
                 },
-                (err: Error) => setMsg({ ok: false, data: err instanceof ApiFailure ? err.data : { error: err.message } }),
+                (err: Error) => setMsg(err instanceof ApiFailure ? err.data : { error: err.message }),
               );
             }}
           >
@@ -165,7 +166,7 @@ function VaultCard({ s }: { s: Screen }) {
               <input className={`${input} font-mono`} type="password" placeholder="EGRK1-…" value={bundle} onChange={(e) => setBundle(e.target.value)} aria-label={t('vaultTest')} />
               <button type="submit" className={btn.secondary}>{t('vaultTestRun')}</button>
             </div>
-            {msg && <span role={msg.ok ? 'status' : 'alert'} className={`text-sm ${msg.ok ? 'text-added' : 'text-removed'}`}>{codeText(lang, msg.data, typeof msg.data.error === 'string' ? msg.data.error : msg.ok ? t('code_recovery_key_matches') : t('errorTitle'))}</span>}
+            {msg && <span role="alert" className="text-sm text-removed">{codeText(lang, msg, typeof msg.error === 'string' ? msg.error : t('errorTitle'))}</span>}
           </form>
         )}
         <span className="mt-4 text-sm font-semibold">{t('vaultProjects')}</span>

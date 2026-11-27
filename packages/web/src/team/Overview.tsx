@@ -4,7 +4,7 @@ import { Badge, card, Message, PageHeader, Loader } from '../ui.js';
 import { ago, api, can } from './api.js';
 import { auditTitle, type AuditEvent } from './Audit.js';
 import type { Screen } from './TeamApp.js';
-import { ErrorText, Field, Panel, btn, input } from './ui.js';
+import { AskAdmin, ErrorText, Field, Panel, btn, input } from './ui.js';
 
 interface Project {
   slug: string;
@@ -52,7 +52,7 @@ export function Overview({ s }: { s: Screen }) {
         )}
       </PageHeader>
       {creating && <NewProject s={s} onDone={() => { setCreating(false); setReload((x) => x + 1); }} />}
-      {!projects.length && <Message title={t('noProjects')} text={t('noProjectsText')} />}
+      {!projects.length && <Message title={t('noProjects')} text={t('noProjectsText')} action={can(me, 'project:create') ? undefined : <AskAdmin s={s} who="maintainer" />} />}
       <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4">
         {projects.map((p) => (
           <article key={p.slug} className={`${card} p-5 flex flex-col gap-3`} data-testid={`project-${p.slug}`}>

@@ -5,7 +5,7 @@ import { Select } from '../Select.js';
 import { ago, api, can, canAt, canIn } from './api.js';
 import { useProject } from './useProject.js';
 import type { Screen } from './TeamApp.js';
-import { EnvField, ErrorText, Field, OneTime, Panel, Table, btn, input, td } from './ui.js';
+import { EnvField, ErrorText, Field, Panel, Table, btn, input, td } from './ui.js';
 
 interface TokenRow {
   id: string;
@@ -38,7 +38,6 @@ export function Tokens({ s }: { s: Screen }) {
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [reload, setReload] = useState(0);
-  const [created, setCreated] = useState<string | null>(null);
 
   useEffect(() => {
     api.get<{ tokens: TokenRow[] }>('/api/v1/tokens').then((r) => setRows(r.tokens), (e: Error) => setError(e));
@@ -92,8 +91,7 @@ export function Tokens({ s }: { s: Screen }) {
           <Panel title={t('personalTokens')} subtitle={t('personalTokensText')}>{rows ? table(rows.filter((r) => r.type === 'pat')) : null}</Panel>
         </div>
         <div className="flex flex-col gap-4">
-          <NewToken s={s} projects={projects} reload={reload} onCreated={(token) => { setCreated(token); setReload((x) => x + 1); }} allowed={me.permissions} />
-          {created && <OneTime title={t('tokenCreated')} value={created} note={t('tokenOnce')} copyLabel={t('copyValue')} copiedLabel={t('copied')} />}
+          <NewToken s={s} projects={projects} reload={reload} onCreated={(token) => { s.notify({ title: t('tokenCreated'), value: token, note: t('tokenOnce') }); setReload((x) => x + 1); }} allowed={me.permissions} />
         </div>
       </div>
     </>

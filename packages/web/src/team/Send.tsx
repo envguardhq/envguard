@@ -10,7 +10,7 @@ import { LangSwitch } from './Login.js';
 import { ago, api } from './api.js';
 import { MIN_PASSWORD, decryptSend, encryptSend, isPrivateKey, keyFromHash, lockKey, lockedFromHash, unlockKey, warmSodium, type SendPayload } from './sendCrypto.js';
 import type { Screen, T } from './TeamApp.js';
-import { ErrorText, Field, OneTime, Panel, Table, btn, input, td } from './ui.js';
+import { ErrorText, Field, Panel, Table, btn, input, td } from './ui.js';
 
 const MAX_BYTES = 10 * 1024 * 1024;
 const HOURS = [
@@ -64,7 +64,6 @@ export function Send({ s }: { s: Screen }) {
   const [busy, setBusy] = useState(false);
   const [phase, setPhase] = useState<SendPhase | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [link, setLink] = useState<string | null>(null);
   const [rows, setRows] = useState<SendRow[] | null>(null);
   const [reload, setReload] = useState(0);
   const loaded = useRef(false);
@@ -131,7 +130,8 @@ export function Send({ s }: { s: Screen }) {
       await paint();
       const q = new URLSearchParams({ hours: String(effHours), views: String(effViews), ...(pk ? { privateKey: '1' } : {}), ...(withPassword ? { password: '1' } : {}) });
       const r = await api.post<{ id: string }>(`/api/v1/send?${q}`, blob);
-      setLink(`${location.origin}/s/${r.id}#${fragment}`);
+      const link = `${location.origin}/s/${r.id}#${fragment}`;
+      s.notify({ title: t('sendLinkTitle'), value: link, note: withPassword ? t('sendLinkNotePw') : t('sendLinkNote') });
       setFile(null);
       setText('');
       setPw('');
@@ -252,7 +252,6 @@ export function Send({ s }: { s: Screen }) {
               const order: SendPhase[] = withPassword ? ['load', 'encrypt', 'kdf', 'upload'] : ['load', 'encrypt', 'upload'];
               return <Loader boxed messages={SEND_PHASES[phase].map((k) => t(k as never))} step={[order.indexOf(phase) + 1, order.length]} />;
             })()}
-            {link && <OneTime title={t('sendLinkTitle')} value={link} note={link.includes('#p=') ? t('sendLinkNotePw') : t('sendLinkNote')} copyLabel={t('copyValue')} copiedLabel={t('copied')} />}
           </div>
         </Panel>
         <div className="flex flex-col gap-5 min-w-0">

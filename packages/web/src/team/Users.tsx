@@ -9,7 +9,7 @@ import { Select } from '../Select.js';
 import { ago, api, can } from './api.js';
 import { SsoPanel } from './Sso.js';
 import type { Screen } from './TeamApp.js';
-import { ErrorText, Field, OneTime, Panel, Table, btn, input, td } from './ui.js';
+import { ErrorText, Field, Panel, Table, btn, input, td } from './ui.js';
 
 interface UserRow {
   id: string;
@@ -30,7 +30,7 @@ export function Users({ s }: { s: Screen }) {
   const [error, setError] = useState<Error | null>(null);
   const [reload, setReload] = useState(0);
   const [inviting, setInviting] = useState(false);
-  const [secret, setSecret] = useState<{ email: string; password: string } | null>(null);
+  const temporary = (email: string, password: string) => s.notify({ title: t('tempPasswordFor', { email }), value: password, note: t('tempPasswordOnce') });
 
   useEffect(() => {
     api.get<{ users: UserRow[] }>('/api/v1/users').then((r) => setRows(r.users), (e: Error) => setError(e));
@@ -40,7 +40,7 @@ export function Users({ s }: { s: Screen }) {
     setError(null);
     return s.run(() => api.patch<{ temporaryPassword?: string }>(`/api/v1/users/${u.id}`, body)).then(
       (r) => {
-        if (r.temporaryPassword) setSecret({ email: u.email, password: r.temporaryPassword });
+        if (r.temporaryPassword) temporary(u.email, r.temporaryPassword);
         setReload((x) => x + 1);
       },
       (e: Error) => setError(e),
@@ -56,12 +56,7 @@ export function Users({ s }: { s: Screen }) {
         subtitle={t('usersSubtitle')}
         actions={<button type="button" className={btn.primary} onClick={() => setInviting((x) => !x)}>+ {t('addUser')}</button>}
       >
-        {inviting && <Invite s={s} onDone={(email, password) => { setSecret({ email, password }); setInviting(false); setReload((x) => x + 1); }} />}
-        {secret && (
-          <div className="px-5 pb-5">
-            <OneTime title={t('tempPasswordFor', { email: secret.email })} value={secret.password} note={t('tempPasswordOnce')} copyLabel={t('copyValue')} copiedLabel={t('copied')} />
-          </div>
-        )}
+        {inviting && <Invite s={s} onDone={(email, password) => { temporary(email, password); setInviting(false); setReload((x) => x + 1); }} />}
         <ErrorText error={rows && error} />
         <Table head={[t('colUser'), t('colRole'), t('colSignIn'), t('colLastLogin'), '']}>
           {(rows ?? []).map((u) => (

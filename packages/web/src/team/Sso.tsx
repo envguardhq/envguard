@@ -8,7 +8,7 @@ import { Badge } from '../ui.js';
 import { Select } from '../Select.js';
 import { ago, api } from './api.js';
 import type { Screen } from './TeamApp.js';
-import { ErrorText, Field, OneTime, Panel, Table, btn, input, td } from './ui.js';
+import { ErrorText, Field, Panel, Table, btn, input, td } from './ui.js';
 
 interface Provider {
   id: string;
@@ -186,7 +186,6 @@ interface ScimToken { id: string; name: string; createdAt: string; lastUsedAt: s
 function Scim({ s }: { s: Screen }) {
   const { t, lang } = s;
   const [data, setData] = useState<{ tokens: ScimToken[]; baseUrl: string | null } | null>(null);
-  const [fresh, setFresh] = useState<string | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [reload, setReload] = useState(0);
   useEffect(() => {
@@ -194,7 +193,7 @@ function Scim({ s }: { s: Screen }) {
   }, [reload]);
   const create = () => {
     setError(null);
-    s.run(() => api.post<{ token: string }>('/api/v1/scim/tokens', { name: 'SCIM' })).then((r) => { setFresh(r.token); setReload((x) => x + 1); }, (e: Error) => setError(e));
+    s.run(() => api.post<{ token: string }>('/api/v1/scim/tokens', { name: 'SCIM' })).then((r) => { s.notify({ title: t('scimTokenOnce'), value: r.token, note: t('scimTokenNote') }); setReload((x) => x + 1); }, (e: Error) => setError(e));
   };
   const revoke = (id: string) => s.run(() => api.del(`/api/v1/scim/tokens/${encodeURIComponent(id)}`)).then(() => setReload((x) => x + 1), (e: Error) => setError(e));
   if (!data) return null;
@@ -209,7 +208,6 @@ function Scim({ s }: { s: Screen }) {
         </div>
         <button type="button" className={btn.secondary} onClick={create}>+ {t('scimNewToken')}</button>
       </div>
-      {fresh && <OneTime title={t('scimTokenOnce')} value={fresh} note={t('scimTokenNote')} copyLabel={t('copyValue')} copiedLabel={t('copied')} />}
       {active.map((x) => (
         <div key={x.id} className="flex items-center justify-between text-sm gap-3">
           <span>{x.name} · <span className="text-ink-2">{x.lastUsedAt ? t('scimUsed', { when: ago(x.lastUsedAt, lang) }) : t('scimNeverUsed')}</span></span>

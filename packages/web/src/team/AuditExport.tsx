@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { Badge } from '../ui.js';
 import { ago, api } from './api.js';
 import type { Screen } from './TeamApp.js';
-import { ErrorText, Field, OneTime, Panel, btn, input } from './ui.js';
+import { ErrorText, Field, Panel, btn, input } from './ui.js';
 
 interface Export {
   id: string;
@@ -21,7 +21,6 @@ export function AuditExportCard({ s }: { s: Screen }) {
   const [rows, setRows] = useState<Export[] | null>(null);
   const [adding, setAdding] = useState(false);
   const [f, setF] = useState({ name: '', url: 'https://', headerName: '', headerValue: '' });
-  const [secret, setSecret] = useState<string | null>(null);
   const [tested, setTested] = useState<Record<string, string>>({});
   const [error, setError] = useState<Error | null>(null);
   const [reload, setReload] = useState(0);
@@ -33,7 +32,7 @@ export function AuditExportCard({ s }: { s: Screen }) {
     setError(null);
     const body = { name: f.name, url: f.url, ...(f.headerName ? { headerName: f.headerName, headerValue: f.headerValue } : {}) };
     s.run(() => api.post<{ secret: string }>('/api/v1/audit/exports', body)).then((r) => {
-      setSecret(r.secret);
+      s.notify({ title: t('auditExportSecret'), value: r.secret, note: t('auditExportSecretNote') });
       setAdding(false);
       setF({ name: '', url: 'https://', headerName: '', headerValue: '' });
       setReload((x) => x + 1);
@@ -46,7 +45,6 @@ export function AuditExportCard({ s }: { s: Screen }) {
   return (
     <Panel title={<span className="flex items-center gap-2">{t('auditExportTitle')} <Badge tone="renamed">Enterprise</Badge></span>} subtitle={t('auditExportText')}>
       <div className="px-5 pb-5 flex flex-col gap-3">
-        {secret && <OneTime title={t('auditExportSecret')} value={secret} note={t('auditExportSecretNote')} copyLabel={t('copyValue')} copiedLabel={t('copied')} />}
         {rows.map((e) => (
           <div key={e.id} className="border border-line rounded-[12px] p-3 flex flex-col gap-1.5 text-sm">
             <div className="flex items-center gap-2 justify-between flex-wrap">
@@ -81,7 +79,7 @@ export function AuditExportCard({ s }: { s: Screen }) {
         ) : (
           <>
             <ErrorText error={error} />
-            <button type="button" className={`${btn.secondary} self-start`} onClick={() => { setSecret(null); setAdding(true); }}>+ {t('auditExportAdd')}</button>
+            <button type="button" className={`${btn.secondary} self-start`} onClick={() => setAdding(true)}>+ {t('auditExportAdd')}</button>
           </>
         )}
       </div>

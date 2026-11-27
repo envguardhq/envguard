@@ -10,7 +10,7 @@ import { ApiFailure, ago, api, can, canAt, canIn } from './api.js';
 import { actionLabel, type AuditEvent } from './Audit.js';
 import type { Screen, T } from './TeamApp.js';
 import { reasonText, type Lang } from '../i18n.js';
-import { EnvField, ErrorText, Field, Panel, btn, input } from './ui.js';
+import { AskAdmin, EnvField, ErrorText, Field, Panel, btn, input } from './ui.js';
 
 interface VaultStatus {
   state: 'disabled' | 'locked' | 'ready';
@@ -115,7 +115,7 @@ export function Vault({ s }: { s: Screen }) {
         <Message
           title={t('vaultDisabled')}
           text={t('vaultDisabledText')}
-          action={can(me, 'system:manage') ? <button type="button" className={btn.primary} onClick={() => go('/vault/setup')}>{t('vaultEnable')}</button> : undefined}
+          action={can(me, 'system:manage') ? <button type="button" className={btn.primary} onClick={() => go('/vault/setup')}>{t('vaultEnable')}</button> : <AskAdmin s={s} who="admin" />}
         />
       </>
     );
@@ -141,6 +141,7 @@ export function Vault({ s }: { s: Screen }) {
         {status.provider && <span>{t('vaultRootKey')}: {status.provider}</span>}
         <span className="ml-auto">{t('vaultOnlySync')}</span>
       </div>
+      {enabled && !canIn(me, 'vault:write', project ?? '') && <div className="mt-3"><AskAdmin s={s} who="maintainer" text="vaultReadOnly" /></div>}
       {!enabled ? (
         <Message
           title={t('vaultProjectOff')}
@@ -151,7 +152,9 @@ export function Vault({ s }: { s: Screen }) {
                 <button type="button" className={btn.primary} onClick={() => { setEnableError(null); s.run(() => api.post(`/api/v1/projects/${encodeURIComponent(project ?? '')}/vault/enable`)).then(() => setReload((x) => x + 1), (e: Error) => setEnableError(e)); }}>{t('vaultProjectEnable')}</button>
                 <ErrorText error={enableError} />
               </>
-            ) : undefined
+            ) : (
+              <AskAdmin s={s} who="admin" />
+            )
           }
         />
       ) : (

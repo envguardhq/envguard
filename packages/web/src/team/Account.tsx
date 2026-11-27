@@ -108,14 +108,12 @@ function Sessions({ s }: { s: Screen }) {
   const { t, lang } = s;
   const [rows, setRows] = useState<SessionRow[] | null>(null);
   const [error, setError] = useState<Error | null>(null);
-  const [note, setNote] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   useEffect(() => {
     api.get<{ sessions: SessionRow[] }>('/api/v1/auth/sessions').then((r) => setRows(r.sessions), (e: Error) => setError(e));
   }, [reload]);
   const act = (fn: () => Promise<unknown>) => {
     setError(null);
-    setNote(null);
     return s.run(fn).then(() => setReload((x) => x + 1), (e: Error) => setError(e));
   };
   const others = (rows ?? []).filter((r) => !r.current).length;
@@ -128,7 +126,7 @@ function Sessions({ s }: { s: Screen }) {
           type="button"
           className={btn.secondary}
           disabled={!others}
-          onClick={() => void act(() => api.post<{ revoked: number }>('/api/v1/auth/sessions/revoke-others').then((r) => setNote(t('accRevoked', { n: r.revoked }))))}
+          onClick={() => void act(() => api.post<{ revoked: number }>('/api/v1/auth/sessions/revoke-others').then((r) => s.notify({ title: t('accRevoked', { n: r.revoked }) })))}
         >
           {t('accRevokeOthers')}
         </button>
@@ -148,10 +146,9 @@ function Sessions({ s }: { s: Screen }) {
           </tr>
         ))}
       </Table>
-      {(error || note) && (
+      {error && (
         <div className="px-5 py-4">
           <ErrorText error={error} />
-          {note && <p role="status" className="m-0 text-sm text-added">{note}</p>}
         </div>
       )}
     </Panel>
@@ -160,22 +157,19 @@ function Sessions({ s }: { s: Screen }) {
 
 function PasswordPanel({ s, onDone }: { s: Screen; onDone: () => void }) {
   const { t } = s;
-  const [done, setDone] = useState(false);
   return (
     <Panel title={t('accPasswordTitle')} subtitle={t('accPasswordText')}>
       <div className="px-5 pb-5 flex flex-col gap-3">
         <PasswordForm
           t={t}
           submitLabel={t('accPasswordSubmit')}
-          onSubmit={(current, password) => {
-            setDone(false);
-            return s.run(() => api.post('/api/v1/auth/password', { current, password })).then(() => {
-              setDone(true);
+          onSubmit={(current, password) =>
+            s.run(() => api.post('/api/v1/auth/password', { current, password })).then(() => {
+              s.notify({ title: t('accPasswordDone') });
               onDone();
-            });
-          }}
+            })
+          }
         />
-        {done && <p role="status" className="m-0 text-sm text-added">✓ {t('accPasswordDone')}</p>}
       </div>
     </Panel>
   );

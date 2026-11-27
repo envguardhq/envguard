@@ -21,7 +21,7 @@ import { Vault } from './Vault.js';
 import { VaultSetup } from './VaultSetup.js';
 import { Tokens } from './Tokens.js';
 import { Users } from './Users.js';
-import { CodePrompt, btn } from './ui.js';
+import { CodePrompt, NoticeBar, btn, type Notice } from './ui.js';
 
 export type T = (key: Key, params?: Record<string, string | number>) => string;
 export interface Screen {
@@ -32,6 +32,8 @@ export interface Screen {
   edition: 'community' | 'enterprise';
   /** Runs an API call; if the server asks for a fresh TOTP code, asks for it, confirms and retries once. */
   run: <R>(fn: () => Promise<R>) => Promise<R>;
+  /** A confirmation at the top of the page (full width) until closed or another page opens. */
+  notify: (n: Notice) => void;
 }
 
 const PASSKEY = '__passkey__';
@@ -78,6 +80,8 @@ function SignedIn() {
   });
   const [error, setError] = useState<string | null>(null);
   const [path, setPath] = useState(location.pathname + location.search);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  useEffect(() => setNotice(null), [path]); // a confirmation belongs to the page it was made on
   const [prompt, setPrompt] = useState<{ resolve: (code: string | null) => void; error: string | null } | null>(null);
 
   const loadMe = useCallback(() => {
@@ -145,7 +149,7 @@ function SignedIn() {
   if (me === 'anonymous') return <Login t={t} lang={lang} setLang={setLang} onDone={loadMe} edition={edition} ssoError={ssoError} />;
   if (me.setupRequired.length) return <Setup t={t} me={me} onDone={loadMe} lang={lang} setLang={setLang} edition={edition} />;
 
-  const screen: Screen = { me, t, lang, go, run, edition };
+  const screen: Screen = { me, t, lang, go, run, edition, notify: setNotice };
   const allowed = (permission: string) => (ROUTES.find((r) => r.permission === permission)?.grantable ? canIn(me, permission) : can(me, permission));
   const pathname = path.split('?')[0] ?? '/';
   const route = routeOf(pathname);
@@ -212,6 +216,7 @@ function SignedIn() {
     <>
       <Layout t={t} lang={lang} setLang={setLang} page="diff" go={() => {}} project={null} nav={nav} active={route} onNavigate={go} footer={footer} top={top}>
         {ssoError && <div role="alert" className="mb-5 rounded-[12px] border border-[#FDA29B] bg-[#FEF3F2] px-4 py-3 text-sm text-removed">{codeText(lang, { code: ssoError }, t('code_sso_failed'))}</div>}
+        {notice && <NoticeBar notice={notice} t={t} onClose={() => setNotice(null)} />}
         {content}
       </Layout>
       {prompt && (

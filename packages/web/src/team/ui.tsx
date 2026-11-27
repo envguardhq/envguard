@@ -2,6 +2,13 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Select, type Option } from '../Select.js';
 import { card } from '../ui.js';
 import { ApiFailure } from './api.js';
+import type { Key } from '../i18n.js';
+import type { Screen, T } from './TeamApp.js';
+
+/** In place of an action the user may not take: who can, and the user's own role – not a silently missing button. */
+export function AskAdmin({ s, who, text = 'askRole' }: { s: Screen; who: 'admin' | 'maintainer'; text?: 'askRole' | 'vaultReadOnly' }) {
+  return <p className="m-0 text-sm text-ink-2">{s.t(text, { who: s.t(`role_${who}` as Key), role: s.t(`role_${s.me.user.role}` as Key) })}</p>;
+}
 
 export const btn = {
   primary: 'inline-flex items-center justify-center gap-2 min-h-11 px-5 rounded-[10px] border-0 bg-accent text-white text-[15px] font-semibold cursor-pointer hover:bg-[#4338CA] disabled:opacity-60 disabled:cursor-not-allowed',
@@ -87,25 +94,64 @@ export function EnvField({ label, newHint, value, onChange, known, none }: { lab
   );
 }
 
-/** A value shown exactly once (token, temporary password): dark panel + copy button. */
-export function OneTime({ title, value, note, copyLabel, copiedLabel }: { title: string; value: string; note: string; copyLabel: string; copiedLabel: string }) {
+/** A confirmation for the top of the page: a plain success, or a value shown exactly once (token, password, link). */
+export interface Notice {
+  title: string;
+  /** Shown once, with Copy – the server keeps only a hash or never had it. */
+  value?: string;
+  note?: string;
+}
+
+/**
+ * Every confirmation sits at the top of the content, full width, until closed or another page opens – a one-time value
+ * missed below the fold is lost for good. Scrolls itself into view; a one-time value gets the focus on Copy.
+ */
+export function NoticeBar({ notice, t, onClose }: { notice: Notice; t: T; onClose: () => void }) {
   const [copied, setCopied] = useState(false);
+  const panel = useRef<HTMLDivElement>(null);
+  const copy = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    setCopied(false);
+    panel.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+    copy.current?.focus({ preventScroll: true });
+  }, [notice]);
+  const close = (
+    <button type="button" className="border-0 bg-transparent p-0 text-sm font-semibold cursor-pointer opacity-80 hover:opacity-100 text-inherit" onClick={onClose}>
+      {t('close')}
+    </button>
+  );
+  if (notice.value === undefined) {
+    return (
+      <div ref={panel} role="status" className="mb-5 scroll-mt-4 rounded-[12px] border border-[#ABEFC6] bg-added-bg px-4 py-3 text-sm text-added flex items-start gap-3">
+        <div className="flex-1">
+          <strong>✓ {notice.title}</strong>
+          {notice.note && <div className="mt-0.5">{notice.note}</div>}
+        </div>
+        {close}
+      </div>
+    );
+  }
+  const value = notice.value;
   return (
-    <div className="bg-navy rounded-[16px] p-5 flex flex-col gap-3 text-white">
-      <span className="text-sm font-semibold text-[#4ADE80]">✓ {title}</span>
+    <div ref={panel} role="status" className="mb-5 scroll-mt-4 bg-navy rounded-[16px] p-5 flex flex-col gap-3 text-white">
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-sm font-semibold text-[#4ADE80]">✓ {notice.title}</span>
+        {close}
+      </div>
       <div className="flex items-center gap-3 bg-navy-2 border border-navy-line rounded-[10px] px-3.5 py-2.5">
         <code className="font-mono text-[13px] break-all flex-1" data-testid="one-time-value">
           {value}
         </code>
         <button
+          ref={copy}
           type="button"
           className="border-0 rounded-lg bg-accent-2 text-white text-xs font-semibold px-3 py-2 cursor-pointer"
           onClick={() => navigator.clipboard?.writeText(value).then(() => setCopied(true))}
         >
-          {copied ? copiedLabel : copyLabel}
+          {copied ? t('copied') : t('copyValue')}
         </button>
       </div>
-      <p className="m-0 text-[13px] text-[#FBBF24]">{note}</p>
+      {notice.note && <p className="m-0 text-[13px] text-[#FBBF24]">{notice.note}</p>}
     </div>
   );
 }

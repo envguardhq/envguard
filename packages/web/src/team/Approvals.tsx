@@ -130,7 +130,6 @@ function Settings({ s, onChanged }: { s: Screen; onChanged: () => void }) {
   const [cur, setCur] = useState<{ enabled: boolean; envs: string[] } | null>(null);
   const [enabled, setEnabled] = useState(false);
   const [envs, setEnvs] = useState('prod');
-  const [msg, setMsg] = useState<string | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [reload, setReload] = useState(0);
   useEffect(() => {
@@ -142,10 +141,9 @@ function Settings({ s, onChanged }: { s: Screen; onChanged: () => void }) {
   }, [reload]);
   const save = () => {
     setError(null);
-    setMsg(null);
     const list = envs.split(/[\s,]+/).filter(Boolean);
     s.run(() => api.put<{ pending?: boolean }>('/api/v1/approvals/settings', { enabled, envs: enabled ? list : [] })).then((r) => {
-      setMsg(r?.pending ? t('approvalSettingsPending') : t('saved'));
+      s.notify({ title: r?.pending ? t('approvalSettingsPending') : t('saved') });
       setReload((x) => x + 1);
       onChanged();
     }, (e: Error) => setError(e));
@@ -159,7 +157,6 @@ function Settings({ s, onChanged }: { s: Screen; onChanged: () => void }) {
           <input className={`${input} font-mono min-w-72`} value={envs} disabled={!enabled} onChange={(e) => setEnvs(e.target.value)} />
         </Field>
         <button type="submit" className={btn.primary}>{t('save')}</button>
-        {msg && <span role="status" className="text-sm text-added">{msg}</span>}
         <div className="w-full"><ErrorText error={error} /></div>
       </form>
     </Panel>
