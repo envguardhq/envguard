@@ -145,7 +145,7 @@
 - Modify: `packages/web/src/Layout.tsx` (`Page` gains `'schema'`, the default nav gets the Schema item after Release Diff, `ICONS.schema`), `packages/web/src/App.tsx` (`pageOf`: `/schema`; `go`: pushes `/schema`; renders `LocalSchema`), `packages/web/src/types.ts` (`Info.schemaWorking?: boolean`, `SchemaResponse`), `packages/web/src/ReleaseDiff.tsx:41` (field change `description` renders as `description: changed`, without the texts), `scripts/ui-shot.mjs` (also save `tmp/shots/Schema.png`: open `/schema?var=PAYMENT_API_KEY`, wait for `[data-ready="schema"]`, and assert as today that no secret reached the page)
 
 **Interfaces:**
-- Consumes: everything Task 3 produces, plus `specYaml` and `HIDDEN` from core.
+- Consumes: everything Task 3 produces, plus `specYaml` and `HIDDEN` from core. *Pozn. 30. 11. 2026: implementované cez `snippetYaml` z `./schemaView.js`. Komponent nesmie renderovať core `specYaml` priamo – `specYaml` nič nemaskuje, takže by vypísal heslo v URL; `snippetYaml` samo maskuje citlivé defaulty a heslá v URL.*
 - Produces:
   - `export function SchemaInspector(props: { t: T; versions: { value: string; label: string }[]; version: string; onVersion: (v: string) => void; manifest: Manifest | null; previous?: Manifest; history: Manifest[]; errors?: { line: number; col: number; path: string; message: string }[]; selected: string | null; onSelect: (key: string) => void; diffHref?: string; projectPicker?: ReactNode; meta?: { createdAt?: string; sha256?: string } }): JSX.Element`.
   - The component holds no data and does no fetching. Filter and query state are local `useState`. The root element carries `data-ready="schema"` once `manifest` is shown.
@@ -156,7 +156,7 @@
   - Keyboard: ↑/↓ move the selection, Enter selects.
   - An empty filter result shows "Zrušiť filtre".
   - The migrations section sits below the table.
-  - The detail shows name + "Kopírovať odkaz" (copies `location.href`), the label, the description block (or the empty hint), `ruleLines`, "Od verzie" (`sinceVersion`, or `schemaUnexported` for working-only keys), `overrideLines` (the section shows only if there are any), `specYaml` in `<pre>` with Kopírovať, and the Release Diff link when `diffHref` is set.
+  - The detail shows name + "Kopírovať odkaz" (copies `location.href`), the label, the description block (or the empty hint), `ruleLines`, "Od verzie" (`sinceVersion`, or `schemaUnexported` for working-only keys), `overrideLines` (the section shows only if there are any), `specYaml` in `<pre>` (*pozn. 30. 11. 2026: v kóde `snippetYaml(key, spec)`, nie priamo `specYaml` – ten nemaskuje heslá v URL*) with Kopírovať, and the Release Diff link when `diffHref` is set.
   - `errors` replace the table with a list `line:col path message`.
   - Below 900 px the detail goes under the table.
 - [ ] **Step 1: Run** `pnpm typecheck` after creating the files with their signatures. Expected: PASS (no implementation tests here; the logic was tested in Task 3).

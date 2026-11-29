@@ -20,7 +20,7 @@ The browser opens automatically in a terminal session; `--no-open` prints the UR
 
 ## What it shows
 
-- **Release Diff.** What moving from one version to another brings: added, changed, renamed and removed variables, and what a sync will do. Versions come from the project manifest and the older manifests in `history/` (add more directories with `--manifests <dir>`, repeatable).
+- **Release Diff.** What moving from one version to another brings: added, changed, renamed and removed variables, and what a sync will do. Versions come from the project manifest and the `*.json` manifests in `history/`. `--manifests <dir>` (repeatable) replaces `history/` with the directories you name; include `history` yourself if you still want it. The Schema Inspector uses the same versions.
 - **Schema Inspector.** Every variable of one version in a table (alphabetical), with the selected variable's description, its rules in plain words, per-environment overrides and a YAML snippet. Switch between versions, filter by secrets, vault, generated, new or deprecated, and search by name, label or description. It also offers the working copy, your current `env.schema.yaml`, and shows schema errors with line and column instead of the table. Defaults of secrets and vault-sourced variables are never shown. The screen reads only manifests and the schema, never a `.env`.
 - **Environment Inspector.** Your local `.env` compared with any profile, local or over SSH: different, missing, extra. Secrets appear only as short fingerprints; passwords inside URLs are masked.
 - **Sync.** You can run a sync from the UI. It asks for confirmation, and for a profile with `confirm = true` you type the environment name.

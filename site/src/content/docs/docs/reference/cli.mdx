@@ -209,7 +209,7 @@ Without `--device`, the token (created in the web under Tokens → Personal) is 
 
 ## envguard ui
 
-Starts the local web UI (Release Diff, Environment Inspector, sync) on `127.0.0.1`.
+Starts the local web UI (Release Diff, Schema Inspector, Environment Inspector, sync) on `127.0.0.1`.
 
 ```bash
 envguard ui
@@ -220,7 +220,7 @@ envguard ui --port 4870 --no-open
 | --- | --- |
 | `--port <n>` | Port to listen on. Default: a free port. |
 | `--no-open` | Do not open the browser. |
-| `--manifests <dir>` | Directory with older manifests for the Release Diff. Repeatable. Default: `history/` in the project. |
+| `--manifests <dir>` | Directory with older manifests for the Release Diff and the Schema Inspector. Repeatable; replaces the default `history/` in the project. |
 | `--profile <name>` | Profile selected when the UI opens. |
 
 Not available in the standalone binaries; use the npm package. See [Local UI](/docs/guides/local-ui/).

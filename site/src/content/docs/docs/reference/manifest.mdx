@@ -5,7 +5,7 @@ description: The env.manifest.json format – the compiled, immutable schema for
 
 This page describes `env.manifest.json`, the file `envguard export` builds from the schema for one release.
 
-`check`, `sync`, `diff` and the web UI never read `env.schema.yaml` directly; they compare a `.env` (or another manifest) against a manifest. You build one per release and, with a server, publish it to the registry.
+`check`, `sync` and `diff` never read `env.schema.yaml` directly; they compare a `.env` (or another manifest) against a manifest. The one exception is the Schema Inspector in the local `envguard ui`, which also shows your current `env.schema.yaml` as a read-only working copy. You build one per release and, with a server, publish it to the registry.
 
 ```bash
 envguard export --version 2.5.0             # writes env.manifest.json

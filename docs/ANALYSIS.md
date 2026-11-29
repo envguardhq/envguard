@@ -45,7 +45,7 @@ CLI je jediná časť, ktorá sa dotýka hodnôt v `.env`; register a web pracuj
 | `@envguardhq/core` | Parser a validátor YAML schémy, codegen pre TypeScript, typy manifestu, CST parser `.env`, diff engine, migrácie, generátor secrets | `yaml` (YAML 1.2); žiadne I/O, beží aj v prehliadači |
 | `@envguardhq/cli` | Príkazy `init`, `export`, `codegen`, `schema lint`, `check`, `sync`, `diff`, `config`, `send`, `login`, `ui`; loader `.envguardrc`; drivery `file` a `ssh` (neskôr `api`) | core, `@clack/prompts`, `picocolors`, libsodium (len `send`) |
 | `@envguardhq/web` | React aplikácia (jeden bundle pre lokálny aj tímový režim): Release Diff, Schema Inspector, Environment Inspector, Vault, Send, používatelia, tokeny, audit, systém | core, libsodium (len Send), `@simplewebauthn/browser` |
-| `@envguardhq/server` | REST API, používatelia a roly, tokeny, audit, snapshoty, vault, Send; servíruje aj web; príkaz `envguard-server` (`migrate`, `create-admin`, `seed-demo`, `recover`, `reset-2fa`, `serve`) | core, Hono, Drizzle + `pg`, libsodium, `@node-rs/argon2`, `otpauth`, `@simplewebauthn/server`, `shamir-secret-sharing` |
+| `@envguardhq/server` | REST API, používatelia a roly, tokeny, audit, snapshoty, vault, Send; servíruje aj web; príkaz `envguard-server` (`migrate`, `create-admin`, `create-project`, `create-token`, `seed-demo`, `recover`, `reset-2fa`, `serve`) | core, Hono, Drizzle + `pg`, libsodium, `@node-rs/argon2`, `otpauth`, `@simplewebauthn/server`, `shamir-secret-sharing` |
 
 ## Schéma (env.schema.yaml) a manifest
 
@@ -98,7 +98,7 @@ $migrations:
 | `default` | nie | Predvolená hodnota |
 | `options` | pri `select` | Povolené hodnoty |
 | `pattern`, `min`, `max` | nie | Validácia |
-| `generate` | pri `secret` | `hex:32`, `base64:32`, `alnum:24`, `uuid` |
+| `generate` | pri `secret` | `hex:N`, `base64:N`, `base64url:N` (N bajtov), `alnum:N` (N znakov), `uuid` – napr. `base64:32` |
 | `label`, `hint`, `placeholder` | nie | Texty pre sync a web |
 | `description` | nie | Neprázdny viacriadkový obyčajný text (bez Markdownu) o tom, čo premenná robí; zobrazí ho Schema Inspector a `codegen` ho dá do JSDoc. Nie je v override `env`. Je súčasťou manifestu, a teda aj jeho `sha256` – zmena samotného popisu je nová verzia; publikuj CLI, ktoré pole pozná (staršie CLI ho zahodí a vyrobí iný hash, druhý publish dostane 409) |
 | `env` | nie | Prepisy pre konkrétne prostredie |
@@ -257,7 +257,7 @@ Token sa vyberá v poradí: `ENVGUARD_TOKEN` (CI) → `//host/cesta/:_authToken`
 
 ## CLI príkazy
 
-Každý príkaz má čitateľný výstup pre človeka a `--json` pre skripty. Exit kódy rozlišujú „treba sync“ od „niečo je rozbité“, aby skript vedel, čo má urobiť.
+Každý príkaz má čitateľný výstup pre človeka; `check`, `diff` a `config list` majú navyše `--json` pre skripty. Exit kódy rozlišujú „treba sync“ od „niečo je rozbité“, aby skript vedel, čo má urobiť.
 
 **Jazyk:** výstup CLI je iba v angličtine (logy, `--json`, chybové hlásenia), aby sa dal jednoducho hľadať a parsovať. Webové rozhranie má prepínač SK/EN; texty sú v JSON slovníkoch (`sk.json`, `en.json`) a voľba sa pamätá v prehliadači.
 
@@ -297,7 +297,7 @@ Pole `needsInput` povie skriptu vopred, či sync zvládne bez človeka.
 
 1. Načíta cieľový manifest a zistí východiskovú verziu z hlavičky `.env` (alebo `--from`).
 2. Aplikuje migrácie `rename` – hodnota sa prenesie pod nový názov.
-3. Vygeneruje chýbajúce `secret` premenné (`crypto.randomBytes`; formáty `hex`, `base64`, `base64url`, `alnum`, `uuid`).
+3. Vygeneruje chýbajúce `secret` premenné (Web Crypto `crypto.getRandomValues`; formáty `hex`, `base64`, `base64url`, `alnum`, `uuid`).
 4. Pre `select` zobrazí výber šípkami s predvolenou hodnotou.
 5. Pre `string`, `url`, `number` vypýta hodnotu a hneď ju zvaliduje; chybu ukáže pod políčkom.
 6. Pri zastaraných premenných ponúkne *zakomentovať* (predvolené) alebo *odstrániť*.
@@ -386,12 +386,12 @@ Každá tabuľka má primárny kľúč `(organization_id, id)` a cudzie kľúče
 
 | Režim | Spustenie | Čo vidí |
 | --- | --- | --- |
-| Lokálny | `envguard ui` otvorí `http://127.0.0.1:<port>` s jednorazovým kódom v URL (`#code=…`, 2 min, raz; stránka ho vymení za token – SEC-20) | Živé porovnanie lokál vs. ľubovoľný profil cez drivery CLI; funguje bez servera |
+| Lokálny | `envguard ui` otvorí `http://127.0.0.1:<port>` s jednorazovým kódom v URL (`#code=…`, 2 min, raz; stránka ho vymení za token – SEC-20) | Release Diff a Schema Inspector (exportované verzie + rozpracovaný `env.schema.yaml`), živé porovnanie lokál vs. ľubovoľný profil cez drivery CLI a sync; funguje bez servera |
 | Tímový | Web na centrálnom serveri | Release Diff, Schema Inspector, posledné snapshoty prostredí a audit log |
 
 Lokálny režim zodpovedá tomu, čo si žiada časť 3.3 návrhu, a dá sa dodatíš už vo fáze 2. Tímový režim prináša prehľad pre viac ľudí a patrí do fázy 3.
 
-**Schema Inspector** (`/schema`) je obrazovka len na čítanie: tabuľka premenných jednej verzie vľavo, detail vybranej premennej vpravo (popis, pravidlá slovami, prepisy podľa prostredia, úryvok YAML, odkaz do Release Diffu), pod tabuľkou migrácie. Premenné a prepisy prostredí sú zoradené **abecedne**, migrácie podľa `since` (semver), v oboch režimoch – server ukladá manifest ako `jsonb`, ktorý poradie kľúčov nezachová, a jeho zachovanie by vyžadovalo migráciu DB. V lokálnom režime (`GET /api/schema`, len manifesty a `env.schema.yaml`, nikdy `.env`, vault ani snapshoty) ponúkne okrem exportovaných verzií aj **rozpracovanú** (`env.schema.yaml`; bez `sha256` a bez čísla verzie, „nové“ a „Od verzie“ sa počítajú voči poslednej exportovanej); chyby schémy (riadok, stĺpec, cesta, správa) ukáže namiesto tabuľky. V tímovom režime číta len `GET /api/v1/projects/:p/manifests` a `…/manifests/:version` (`manifest:read`), server sa nemení. **Predvolená hodnota citlivej premennej** (`kind: secret` alebo `source`, aj v prepise `env.<názov>`) sa nezobrazí nikdy: lokálne API ju v odpovedi nahradí maskou `•••`, tímové API vracia manifest celý, takže ju skrýva komponenta. Predvolené hodnoty typu `url` idú cez `maskUrlPassword`. Release Diff pri zmene popisu ukáže len „description: zmenený“ (EN „description: changed“).
+**Schema Inspector** (`/schema`) je obrazovka len na čítanie: tabuľka premenných jednej verzie vľavo, detail vybranej premennej vpravo (popis, pravidlá slovami, prepisy podľa prostredia, úryvok YAML, odkaz do Release Diffu), pod tabuľkou migrácie. Premenné a prepisy prostredí sú zoradené **abecedne**, migrácie podľa `since` (semver), v oboch režimoch – server ukladá manifest ako `jsonb`, ktorý poradie kľúčov nezachová, a jeho zachovanie by vyžadovalo migráciu DB. V lokálnom režime (`GET /api/schema`, len manifesty a `env.schema.yaml`, nikdy `.env`, vault ani snapshoty) ponúkne okrem exportovaných verzií aj **rozpracovanú** (`env.schema.yaml`; bez `sha256` a bez čísla verzie, „Nové“ sa počíta voči poslednej exportovanej verzii; „Od verzie“ je `since` premennej, inak najstaršia exportovaná verzia, ktorá ju obsahuje (aj pod starým názvom cez `$migrations`); premenná, ktorá v žiadnom exporte nie je, má „zatiaľ neexportovaná“); chyby schémy (riadok, stĺpec, cesta, správa) ukáže namiesto tabuľky. V tímovom režime číta len `GET /api/v1/projects`, `GET /api/v1/projects/:p/manifests` a `…/manifests/:version` (`manifest:read`), server sa nemení. **Predvolená hodnota citlivej premennej** (`kind: secret` alebo `source`, aj v prepise `env.<názov>`) sa nezobrazí nikdy: lokálne API ju v odpovedi nahradí maskou `•••`, tímové API vracia manifest celý, takže ju skrýva komponenta. Predvolené hodnoty typu `url` maskuje cez `maskUrlPassword` obrazovka (aj v úryvku YAML); lokálne API ich posiela nezmenené. Release Diff vo webe pri zmene popisu ukáže len „description: zmenený“ (EN „description: changed“); `envguard diff --from … --to …` vypíše starý aj nový text.
 
 **Spustenie sync z webu** je možné len v lokálnom režime (`envguard ui`), kde web beží nad CLI a jeho drivermi. Akcia vyžaduje potvrdenie; pri profile s `confirm = true` aj napísanie názvu prostredia. Tímový web na serveri k cieľovým serverom prístup nemá a mať nebude – namiesto tlačidla zobrazí príkaz na skopírovanie. V tímovom režime Inspector porovnáva dve prostredia zo snapshotov (napr. staging vs. prod) len podľa stavu (`set`/`empty`/`missing`) – každé prostredie má vlastný kľúč odtlačkov, nastavené hodnoty dvoch prostredí sú „neporovnateľné“ (SEC-06).
 

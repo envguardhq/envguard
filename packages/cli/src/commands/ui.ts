@@ -1,4 +1,4 @@
-/** envguard ui: the local web UI (Release Diff, Environment Inspector, sync) on 127.0.0.1. */
+/** envguard ui: the local web UI (Release Diff, Schema Inspector, Environment Inspector, sync) on 127.0.0.1. */
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
