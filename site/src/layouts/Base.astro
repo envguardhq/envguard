@@ -59,6 +59,12 @@ const ogImage = new URL(withBase('/og.png'), Astro.site).href;
     line-height: 1.6;
     color: var(--eg-navy);
     background: #fff;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+  main {
+    flex: 1;
   }
   h1,
   h2,
