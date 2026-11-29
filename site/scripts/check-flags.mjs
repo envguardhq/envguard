@@ -134,12 +134,19 @@ for (const cmd of commands) {
   }
 }
 
-// flags in prose and tables elsewhere: an inline span that starts with a flag (`--port 4870`) must be a flag of some command
+// flags in prose and tables elsewhere: an inline span (docs) or <code> (pages) that starts with a flag (`--port 4870`) must be a flag of some command
 const allFlags = new Set([...GLOBAL_FLAGS, ...[...commands].flatMap((c) => [...helpFor(SUBCOMMANDS[c] ? `${c} ${SUBCOMMANDS[c]}` : c)])]);
 for (const file of files) {
   readFileSync(join(docsDir, file), 'utf8').split('\n').forEach((text, i) => {
     for (const m of text.matchAll(/`(--[a-z][a-z0-9-]*)[^`]*`/g)) {
       if (!allFlags.has(m[1])) problems.push(`${file}:${i + 1}: ${m[1]} is not a flag of any envguard command`);
+    }
+  });
+}
+for (const file of pages) {
+  readFileSync(join(pagesDir, file), 'utf8').split('\n').forEach((text, i) => {
+    for (const m of text.matchAll(/<code>(--[a-z][a-z0-9-]*)/g)) {
+      if (!allFlags.has(m[1])) problems.push(`pages/${file}:${i + 1}: ${m[1]} is not a flag of any envguard command`);
     }
   });
 }
