@@ -47,5 +47,5 @@ test('PLANS carry the confirmed edition wording', () => {
   for (const p of ['Self-hosted, or managed cloud on request', 'Free for development and testing', 'Trial licence on request']) {
     assert.ok(ee.points.includes(p), p);
   }
-  assert.equal(ee.cta.href, 'https://github.com/envguardhq/envguard/issues/new?title=Enterprise%20inquiry');
+  assert.equal(ee.cta.href, 'mailto:contact@ferkof.com?subject=EnvGuard%20Enterprise');
 });

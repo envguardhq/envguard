@@ -1,6 +1,6 @@
 export const SITE_URL = 'https://envguardhq.github.io';
 export const BASE = '/envguard';
-export const CONTACT_URL = 'https://github.com/envguardhq/envguard/issues/new?title=Enterprise%20inquiry';
+export const CONTACT_URL = 'mailto:contact@ferkof.com?subject=EnvGuard%20Enterprise';
 export const GITHUB_URL = 'https://github.com/envguardhq/envguard';
 export const NPM_URL = 'https://www.npmjs.com/package/@envguardhq/cli';
 

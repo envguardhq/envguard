@@ -168,8 +168,7 @@ EnvGuard follows an **open-core** model. Anything a developer needs to use the t
 
 **On the Enterprise roadmap:** organisation-wide schema policies, just-in-time access and break-glass, access reviews and audit evidence, tamper-evident audit, fleet-wide drift alerts (Slack, Teams, PagerDuty), multiple organisations per installation, SAML 2.0, root key in KMS/HSM, HA and offline installation bundle.
 
-Enterprise code lives in [`ee/`](ee/) under the [EnvGuard Enterprise licence](ee/LICENSE). You can use it free for development and testing. Production use requires a subscription. **Interested in Enterprise or a trial licence?** Contact the team through [github.com/envguardhq](https://github.com/envguardhq).
-<!-- TODO: replace with the sales contact (e-mail / website) once it exists. -->
+Enterprise code lives in [`ee/`](ee/) under the [EnvGuard Enterprise licence](ee/LICENSE). You can use it free for development and testing. Production use requires a subscription. **Interested in Enterprise or a trial licence?** Write to [contact@ferkof.com](mailto:contact@ferkof.com?subject=EnvGuard%20Enterprise).
 
 ## Security
 
