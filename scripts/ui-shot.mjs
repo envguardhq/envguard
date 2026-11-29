@@ -4,7 +4,7 @@
  * 1. builds demo data in tmp/demo from examples/shop-backend (file profiles only – never ssh anywhere)
  * 2. starts the real CLI: node packages/cli/dist/index.js ui --no-open
  * 3. Playwright (Chromium, headless, 1440 px, SK) – every request outside 127.0.0.1 is blocked and fails the run
- * 4. saves tmp/shots/{Main,Inspector}.png, checks that no secret value reached the page
+ * 4. saves tmp/shots/{Main,Inspector,Schema}.png, checks that no secret value reached the page
  * 5. runs a sync on the demo prod profile through the dialog (SyncDialog.png) and checks the written file and backup
  * 6. stops the server with SIGINT while the page is still open (must exit 0)
  */
@@ -151,6 +151,11 @@ try {
   await page.click('button[aria-pressed]:has-text("SK")');
   await page.waitForSelector('text=Čo prinesie prechod na novú verziu');
   console.log('EN/SK switch: both screens translated');
+
+  // Schema Inspector: deep link to a vault variable (same tab – the session token stays in sessionStorage)
+  await page.goto(`${origin}/schema?var=PAYMENT_API_KEY`);
+  await shot('Schema', '[data-ready="schema"]');
+  if (!(await page.locator('aside h2', { hasText: 'PAYMENT_API_KEY' }).count())) throw new Error('Schema: ?var=PAYMENT_API_KEY was not selected');
 
   // leave tmp/demo ready to try the sync dialog by hand: prod.env back to its pre-sync state
   const backup = readdirSync(demo).filter((f) => f.startsWith('prod.env.bak.')).sort()[0];

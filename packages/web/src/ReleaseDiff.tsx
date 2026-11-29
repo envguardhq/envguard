@@ -38,6 +38,7 @@ function Description({ row, t }: { row: DiffRow; t: T }) {
       } else if (f.field === 'min' && f.after !== undefined) parts.push(t('newMin', { min: String(f.after) }));
       else if (f.field === 'max' && f.after !== undefined) parts.push(t('newMax', { max: String(f.after) }));
       else if (f.field === 'required' && f.after === undefined) parts.push(t('nowRequired'));
+      else if (f.field === 'description') parts.push(t('schemaDescriptionChanged')); // free text, often long: only the fact
       else if (f.field === 'label' || f.field === 'hint') parts.push(`${f.field}: ${show(f.before)} → ${show(f.after)}`);
       else if (f.field !== 'since') parts.push(<>{f.field}: <Mono>{show(f.before)}</Mono> → <Mono>{show(f.after)}</Mono></>);
     }

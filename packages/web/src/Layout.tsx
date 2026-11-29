@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { Key, Lang } from './i18n.js';
 import { LegalLinks } from './ui.js';
 
-export type Page = 'diff' | 'inspector';
+export type Page = 'diff' | 'schema' | 'inspector';
 export interface NavItem {
   id: string;
   href: string;
@@ -39,6 +39,7 @@ export const ICONS: Record<string, ReactNode> = {
       <circle cx="6" cy="6" r="2.5" /><circle cx="6" cy="18" r="2.5" /><circle cx="18" cy="9" r="2.5" /><path d="M6 8.5v7M18 11.5c0 3-3 3.5-6 4.5" />
     </svg>
   ),
+  schema: i(<><path d="M6 3h9l4 4v14H6z" /><path d="M14 3v5h5M9 12h6M9 16h6" /></>),
   inspector: (
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
       <rect x="3" y="4" width="18" height="16" rx="2" /><path d="M12 4v16" />
@@ -64,6 +65,7 @@ export function Layout(props: {
   const { t, lang, setLang, page, go } = props;
   const nav: NavItem[] = props.nav ?? [
     { id: 'diff', href: '/', label: t('navReleaseDiff'), icon: ICONS.diff },
+    { id: 'schema', href: '/schema', label: t('navSchema'), icon: ICONS.schema },
     { id: 'inspector', href: '/inspector', label: t('navInspector'), icon: ICONS.inspector },
   ];
   const active = props.active ?? page;

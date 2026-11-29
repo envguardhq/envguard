@@ -1,5 +1,5 @@
 /** Shapes of the envguard ui JSON API (packages/cli/src/ui/api.ts). */
-import type { ChangeAction, CompareItem, ManifestChange, ReleaseDiff, VarSpec } from '@envguardhq/core';
+import type { ChangeAction, CompareItem, Manifest, ManifestChange, ReleaseDiff, VarSpec } from '@envguardhq/core';
 
 export interface ProfileInfo {
   name: string;
@@ -14,7 +14,16 @@ export interface Info {
   project: string | null;
   versions: string[];
   latest: string | null;
+  /** env.schema.yaml exists (the Schema screen offers the working copy) */
+  schemaWorking?: boolean;
   profiles: ProfileInfo[];
+}
+
+/** GET /api/schema: exported manifests (redacted, semver ascending) and the compiled working copy or its errors. */
+export interface SchemaResponse {
+  manifests: Manifest[];
+  working: Manifest | null;
+  workingErrors: { line: number; col: number; path: string; message: string }[];
 }
 
 export type DiffRow = ManifestChange & { action: ChangeAction; spec: VarSpec | null };

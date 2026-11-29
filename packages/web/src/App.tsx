@@ -5,11 +5,12 @@ import { Layout, type Page } from './Layout.js';
 import { targetProfile } from './model.js';
 import { ReleaseDiff } from './ReleaseDiff.js';
 import { Inspector } from './Inspector.js';
+import { LocalSchema } from './LocalSchema.js';
 import { SyncDialog } from './SyncDialog.js';
 import type { Info } from './types.js';
 import { Message, Loader } from './ui.js';
 
-const pageOf = (path: string): Page => (path.startsWith('/inspector') ? 'inspector' : 'diff');
+const pageOf = (path: string): Page => (path.startsWith('/inspector') ? 'inspector' : path.startsWith('/schema') ? 'schema' : 'diff');
 
 export function App() {
   const [lang, setLangState] = useState<Lang>(initialLang);
@@ -41,7 +42,7 @@ export function App() {
     setLangState(l);
   };
   const go = (p: Page) => {
-    history.pushState(null, '', p === 'diff' ? '/' : '/inspector');
+    history.pushState(null, '', p === 'diff' ? '/' : `/${p}`);
     setPage(p);
   };
 
@@ -50,6 +51,8 @@ export function App() {
   else if (!token) content = <Message title={t('errorTitle')} text={t('tokenMissing')} />;
   else if (error) content = <Message title={t('errorTitle')} text={error} />;
   else if (!info) content = <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} />;
+  // the working copy is viewable before the first export
+  else if (page === 'schema' && (info.latest || info.schemaWorking)) content = <LocalSchema info={info} t={t} />;
   else if (!info.latest) content = <Message title={t('errorTitle')} text={t('noManifest')} />;
   else if (page === 'diff') content = <ReleaseDiff info={info} t={t} profile={targetProfile(info.profiles)} />;
   else content = <Inspector info={info} t={t} initialRight={targetProfile(info.profiles)} onSync={setSyncing} reloadKey={reloadKey} />;
