@@ -3,7 +3,7 @@
   "version": "0.1.2",
   "private": true,
   "license": "AGPL-3.0-only",
-  "description": "EnvGuard server: manifest registry, tokens, audit, snapshots (F3).",
+  "description": "EnvGuard server – keep your .env in sync with every release: manifest registry, web UI, encrypted vault and audit for teams.",
   "type": "module",
   "exports": {
     ".": {
