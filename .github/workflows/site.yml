@@ -18,6 +18,12 @@ on:
 permissions:
   contents: read
 
+# main runs queue up one after another (a newer site never gets overwritten by an older build);
+# pull request runs have their own group per PR and never wait for or cancel a deploy
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && github.ref || 'pages' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -50,10 +56,6 @@ jobs:
     if: github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-latest
-    # only deploys queue up behind each other; pull request runs never wait for or cancel one
-    concurrency:
-      group: pages
-      cancel-in-progress: false
     permissions:
       pages: write
       id-token: write
