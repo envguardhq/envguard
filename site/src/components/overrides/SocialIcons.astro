@@ -1,0 +1,45 @@
+---
+/** Starlight's social icons plus the marketing header's links, so docs pages reach Pricing / Security / Get started.
+ *  Rendered in the docs header (≥ 50rem) and in the mobile menu footer. */
+import Default from '@astrojs/starlight/components/SocialIcons.astro';
+import { withBase } from '../../config.ts';
+
+const links = [
+  { label: 'Pricing', href: withBase('/pricing/') },
+  { label: 'Security', href: withBase('/security/') },
+];
+---
+
+{links.map((l) => <a class="eg-link" href={l.href}>{l.label}</a>)}
+<a class="eg-link eg-cta" href={withBase('/docs/getting-started/quick-start/')}>Get started</a>
+<Default />
+
+<style>
+  .eg-link {
+    color: var(--sl-color-gray-2);
+    font-size: var(--sl-text-sm);
+    font-weight: 500;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .eg-link:hover {
+    color: var(--sl-color-white);
+  }
+  .eg-cta {
+    padding: 0.35rem 0.75rem;
+    border-radius: 8px;
+    background: var(--eg-indigo);
+    color: #fff;
+  }
+  .eg-cta:hover {
+    background: #4338ca;
+    color: #fff;
+  }
+  /* Docs header between the 50rem breakpoint and 64rem: no room for the button next to the theme select
+     (Quick start is in the sidebar). */
+  @media (min-width: 50rem) and (max-width: 63.99rem) {
+    .eg-cta {
+      display: none;
+    }
+  }
+</style>

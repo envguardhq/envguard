@@ -39,7 +39,10 @@ export default defineConfig({
       customCss: ['./src/styles/tokens.css', './src/styles/starlight.css'],
       // The site has its own 404 page (src/pages/404.astro).
       disable404Route: true,
-      components: { PageTitle: './src/components/overrides/PageTitle.astro' },
+      components: {
+        PageTitle: './src/components/overrides/PageTitle.astro',
+        SocialIcons: './src/components/overrides/SocialIcons.astro',
+      },
       sidebar: SIDEBAR,
       // Custom (non-Starlight) pages and endpoints cannot be validated by the plugin; Task 9's smoke test crawls them.
       plugins: [
