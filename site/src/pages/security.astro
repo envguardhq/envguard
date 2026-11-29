@@ -29,8 +29,8 @@ const advisories = `${GITHUB_URL}/security/advisories/new`;
       <p class="kicker">Security model</p>
       <h1>How EnvGuard handles secrets</h1>
       <p class="lead">
-        For whoever reviews EnvGuard before it touches production. What follows describes how the code behaves today;
-        where something is planned rather than built, it says so.
+        For whoever reviews EnvGuard before it touches production. It follows the design document and was checked
+        against the code; where something is planned rather than built, it says so.
       </p>
     </div>
   </header>
@@ -262,7 +262,7 @@ const advisories = `${GITHUB_URL}/security/advisories/new`;
               <ol>
                 <li>
                   <b>Project key</b>
-                  <span>Random, stored encrypted with the root key. Can be rotated without rewriting every value.</span>
+                  <span>Random, stored encrypted with the root key.</span>
                   <ol>
                     <li>
                       <b>Secret value</b>
@@ -405,7 +405,7 @@ const advisories = `${GITHUB_URL}/security/advisories/new`;
           </li>
           <li>
             <b>Limits.</b> Files up to 10 MB. Unused links are deleted after they expire. The ciphertext is stored outside
-            the database in files with mode 0600. The audit log records who sent what to whom and when – never the content.
+            the database in files with mode 0600. The audit log records who sent to whom and when – never the content.
             The sender can revoke a link until it is opened.
           </li>
           <li>

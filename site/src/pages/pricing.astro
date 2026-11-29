@@ -82,8 +82,8 @@ import { GITHUB_URL, withBase } from '../config.ts';
         <div>
           <h3>Where are my secrets stored?</h3>
           <p>
-            With you. The <code>.env</code> stays on the server where it always was. If you use the vault, values are
-            encrypted in your own PostgreSQL under a root key that is never stored in the database. Secret values never
+            With you, on a self-hosted installation. The <code>.env</code> stays on the server where it always was. If
+            you use the vault, values are encrypted in your own PostgreSQL under a root key that is never stored in the database. Secret values never
             go to logs, the audit log or <code>--json</code> output; snapshots hold only HMAC fingerprints.
             {' '}<a href={withBase('/security/')}>Read the security model</a>.
           </p>
