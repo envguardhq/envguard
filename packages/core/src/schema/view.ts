@@ -28,6 +28,7 @@ export function redactSensitiveDefaults(m: Manifest): Manifest {
   return { ...m, vars };
 }
 
+// New VarSpec fields must be listed here, otherwise specYaml drops them.
 const ORDER = [
   'kind', 'label', 'description', 'hint', 'placeholder', 'required', 'default', 'options',
   'pattern', 'min', 'max', 'generate', 'source', 'since', 'deprecated', 'env',
@@ -38,10 +39,14 @@ export function specYaml(key: string, spec: VarSpec): string {
   const ordered: Record<string, unknown> = {};
   for (const field of ORDER) if (spec[field] !== undefined) ordered[field] = spec[field];
   const doc = new Document({ [key]: ordered });
-  const def = doc.getIn([key, 'default'], true);
-  if (def instanceof Scalar && def.value === HIDDEN) {
-    def.type = Scalar.QUOTE_DOUBLE;
-    def.comment = ' hidden';
-  }
+  const hide = (path: string[]) => {
+    const def = doc.getIn(path, true);
+    if (def instanceof Scalar && def.value === HIDDEN) {
+      def.type = Scalar.QUOTE_DOUBLE;
+      def.comment = ' hidden';
+    }
+  };
+  hide([key, 'default']);
+  for (const env of Object.keys(spec.env ?? {})) hide([key, 'env', env, 'default']);
   return doc.toString();
 }

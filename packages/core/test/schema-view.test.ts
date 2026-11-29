@@ -31,6 +31,14 @@ describe('redactSensitiveDefaults', () => {
   });
 });
 
+describe('redactSensitiveDefaults (override only)', () => {
+  it('hides an env override default without adding a base default', () => {
+    const r = redactSensitiveDefaults(manifest({ S: { kind: 'secret', env: { prod: { default: 'p_SENTINEL' } } } }));
+    expect(r.vars.S!.env!.prod!.default).toBe(HIDDEN);
+    expect('default' in r.vars.S!).toBe(false);
+  });
+});
+
 describe('specYaml', () => {
   it('round-trips through loadSchema', () => {
     const spec: VarSpec = {
@@ -52,5 +60,10 @@ describe('specYaml', () => {
     const lines = specYaml('K', spec).split('\n');
     expect(lines.slice(0, 4).map((l) => l.split(':')[0])).toEqual(['K', '  kind', '  label', '  default']);
     expect(lines[3]).toBe('  default: "•••" # hidden');
+  });
+
+  it('marks hidden env override defaults too', () => {
+    const out = specYaml('K', { kind: 'secret', env: { prod: { default: HIDDEN } } });
+    expect(out.split('\n')).toContain('      default: "•••" # hidden');
   });
 });
