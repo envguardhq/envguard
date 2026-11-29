@@ -6,7 +6,8 @@
  * (example.json `secrets`, plus every value of a secret / generated / vault variable read back from the env files)
  * may appear in stdout or stderr. Every command must also appear verbatim on the example's docs page.
  * An example with `"needsServer": true` runs only when ENVGUARD_URL (and ENVGUARD_TOKEN) are set; otherwise it is skipped
- * with a message. Needs the built CLI (root `pnpm build`).
+ * with a message (its commands are still checked against its page). Running it reports a snapshot of its `prod` to that
+ * server, as every sync does. Needs the built CLI (root `pnpm build`).
  * Usage: node site/scripts/check-examples.mjs [--print] [slug…]
  *   --print  show each command's output and each checked file (temp dir shown as /home/me/<slug>, secret values as
  *            <secret>) – the source for the pages' output blocks
@@ -61,13 +62,15 @@ let ran = 0;
 const slugs = readdirSync(examplesDir).filter((s) => existsSync(join(examplesDir, s, 'example.json'))).sort();
 for (const slug of slugs.filter((s) => !only.length || only.includes(s))) {
   const example = JSON.parse(readFileSync(join(examplesDir, slug, 'example.json'), 'utf8'));
-  if (example.needsServer && !server) {
-    console.log(`- ${slug}: skipped (needs server – set ENVGUARD_URL and ENVGUARD_TOKEN to run it)`);
-    continue;
-  }
   const page = join(pagesDir, `${slug}.mdx`);
   const pageText = existsSync(page) ? readFileSync(page, 'utf8') : '';
+  const offPage = example.steps.map((s, i) => [i + 1, `envguard ${s.args.join(' ')}`]).filter(([, c]) => !pageText.includes(c));
   if (!pageText) failures.push(`${slug}: no docs page ${page}`);
+  else for (const [n, c] of offPage) failures.push(`${slug} step ${n} (${c}): not on the docs page ${slug}.mdx`);
+  if (example.needsServer && !server) {
+    console.log(`- ${slug}: skipped (needs server) – set ENVGUARD_URL and ENVGUARD_TOKEN to run it`);
+    continue;
+  }
 
   const work = realpathSync(mkdtempSync(join(tmpdir(), `envguard-example-${slug}-`)));
   cpSync(join(examplesDir, slug), work, { recursive: true, filter: (f) => basename(f) !== 'example.json' });
@@ -78,12 +81,11 @@ for (const slug of slugs.filter((s) => !only.length || only.includes(s))) {
   const secrets = new Set([...(example.secrets ?? []), ...secretValues(work)]);
   let output = '';
   let shown = '';
-  let ok = Boolean(pageText);
+  let ok = offPage.length === 0;
   for (const [i, step] of example.steps.entries()) {
     const command = `envguard ${step.args.join(' ')}`;
     const where = `${slug} step ${i + 1} (${command})`;
     const problems = [];
-    if (pageText && !pageText.includes(command)) problems.push(`not on the docs page ${slug}.mdx`);
     const r = spawnSync(process.execPath, [cli, ...step.args], { cwd: work, env, encoding: 'utf8' });
     output += r.stdout + r.stderr;
     shown += `\n$ ${command}\n${(r.stdout + r.stderr).replaceAll(work, `/home/me/${slug}`)}[exit ${r.status}]\n`;

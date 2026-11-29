@@ -45,6 +45,8 @@ env     = prod
 set -eu
 VERSION="$1"
 
+envguard export --version "$VERSION"      # or fetch the published manifest from your registry
+
 set +e
 envguard check --profile prod --to "$VERSION"
 rc=$?

@@ -15,7 +15,7 @@ Same setup as [GitHub Actions](/docs/examples/github-actions/): tags such as `v1
 
 ## CI/CD variables
 
-In **Settings → CI/CD → Variables**, all masked and protected (tags must be protected for protected variables):
+In **Settings → CI/CD → Variables**, all protected (release tags must then be protected tags). Mask the two tokens; GitLab masks only single-line values without spaces, so the File variables stay unmasked and the job never prints them:
 
 | Variable | Type | Content |
 | --- | --- | --- |
