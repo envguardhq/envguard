@@ -1,0 +1,110 @@
+---
+title: Rename a variable without losing its value
+description: Rename MAIL_HOST to SMTP_HOST with a $migrations rename step – check reports it, sync carries the value over to the new name.
+sidebar:
+  label: Rename a variable
+---
+
+import { Code } from '@astrojs/starlight/components';
+import schema from '../../../../../examples/rename/env.schema.yaml?raw';
+import rc from '../../../../../examples/rename/.envguardrc?raw';
+import before from '../../../../../examples/rename/.env.before?raw';
+
+This example renames a variable in version 1.5.0 so that every existing `.env` keeps its value under the new name.
+
+## Situation
+
+Version 1.4.0 of the app read `MAIL_HOST`. Version 1.5.0 reads `SMTP_HOST` instead. Deleting the old variable and adding a new one would make every environment type the value in again; a `rename` step in `$migrations` moves it.
+
+## Files
+
+<Code code={schema} lang="yaml" title="env.schema.yaml" />
+
+<Code code={rc} lang="ini" title=".envguardrc" />
+
+The `.env` before the upgrade, last synced at 1.4.0:
+
+<Code code={before} lang="ini" title=".env" />
+
+## Commands and output
+
+Compile the schema into the manifest for 1.5.0:
+
+```bash
+envguard export --version 1.5.0
+```
+
+```text
+Wrote /home/me/rename/env.manifest.json (shop 1.5.0, 2 variables, sha256 772fec47fbf2)
+```
+
+Check the `.env` against it. Exit code 3: a sync is needed.
+
+```bash
+envguard check
+```
+
+```text
+◆ EnvGuard · shop
+  target   file:///home/me/rename/.env
+  version  v1.4.0 → v1.5.0
+
+  → MAIL_HOST      rename     → SMTP_HOST
+  ✓ 1 more variable OK
+
+  1 migration
+  Next: envguard sync --profile local --to 1.5.0
+  exit 3 (sync required)
+```
+
+Sync. A rename needs no input, so it runs unattended. Exit code 0.
+
+```bash
+envguard sync --non-interactive
+```
+
+```text
+┌  EnvGuard sync · shop → v1.5.0
+│  target   file:///home/me/rename/.env
+│
+◇  MAIL_HOST → SMTP_HOST  value carried over
+│
+◇  Backup created .env.bak.20261129T150728Z
+◇  Written file:///home/me/rename/.env
+└  ✓ check OK (exit 0)
+```
+
+The line is renamed in place; its value and every other line stay as they were:
+
+```ini title=".env"
+# envguard: version=1.5.0 synced=2026-11-29T15:07Z
+SMTP_HOST=smtp.example.com
+SMTP_PORT=2525
+```
+
+A second check exits 0:
+
+```bash
+envguard check
+```
+
+```text
+◆ EnvGuard · shop
+  target   file:///home/me/rename/.env
+  version  v1.5.0 → v1.5.0
+
+  ✓ 2 variables OK
+
+  up to date
+  exit 0 (OK)
+```
+
+## Notes
+
+- Keep the rename step in `$migrations` after the release. A `.env` several versions behind still needs it, and steps are applied in `since` order.
+- If the `.env` already has `SMTP_HOST`, that value is kept and `MAIL_HOST` is left untouched.
+
+## Related
+
+- [Schema: $migrations](/docs/reference/schema/#migrations)
+- [Remove a variable safely](/docs/examples/remove/)

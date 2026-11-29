@@ -1,0 +1,56 @@
+---
+title: Send
+description: Share a file or text through a one-time link that is encrypted on the client – from the web UI or with envguard send.
+---
+
+This page shows how to hand over a certificate, key or password with EnvGuard Send, a one-time link the server cannot read.
+
+Send is part of the [server](/docs/guides/self-hosting/) in every edition.
+
+## How it works
+
+1. Your browser (or `envguard send`) generates a random 256-bit key and encrypts the content, including its file name and type.
+2. Only the ciphertext goes to the server, with its settings: validity (1 hour to 7 days), number of views (default 1) and an optional extra password.
+3. The link looks like `https://envguard.example.com/s/7Qk2…#k=Zx9…`. The part after `#` is never sent to the server by a browser, so the server never sees the key.
+4. The recipient opens the page and clicks **Show**. Only that click uses up the link; the server returns the ciphertext and deletes it.
+5. The recipient's browser decrypts the content and offers the download. Opening the link again shows that it was already used.
+
+Loading the page does not use up the link, so link previews in Slack, Teams or Outlook do not burn it.
+
+## From the web UI
+
+**Send** → choose a file or paste text, set validity and views, optionally an extra password, and copy the link. Until it is opened you can revoke it; the list of sent links shows each one's state.
+
+## From the CLI
+
+Needs a registry and a personal token ([`envguard login`](/docs/reference/cli/#envguard-login)):
+
+```bash
+envguard send cert.pem --expires 24h --views 1
+envguard send notes.txt --expires 3d --views 2 --password
+```
+
+`--expires` takes `1h` to `7d` (default `24h`), `--views` 1 to 10 (default 1). `--password` asks for the extra password in the terminal; it is never taken from an argument or environment variable. Files up to 10 MB.
+
+## Extra password
+
+With an extra password, the key in the link is encrypted once more with a key derived from the password, so the link alone is not enough. Send the password over another channel (phone, SMS). The recipient's browser checks it before opening, so a wrong password does not use up the link. The server never sees the password.
+
+## Private keys
+
+A certificate (`.crt`) is not a secret; its private key is. When the content looks like a private key (any `-----BEGIN … PRIVATE KEY-----` block, including RSA, EC, OpenSSH and encrypted keys, or a `.pfx`/`.p12` file), Send enforces one view, at most 24 hours and an extra password. It also suggests the safer alternative: let the recipient generate the key and a certificate request (CSR) on their server, and send back only the signed certificate.
+
+After downloading, the recipient page explains how to put the key on the server with mode 0600 and delete it from Downloads. If a private key leaks, the only real fix is to revoke the certificate and issue a new one.
+
+## Limits
+
+A one-time link prevents reuse and old links leaking from mail or chat. It cannot stop the recipient from keeping the content after opening it. The audit log records who sent what to whom and when, never the content.
+
+## On the roadmap
+
+Notification when a link is opened, wrapping a private key into a password-protected `.pfx`, a reverse direction (a link through which someone uploads a file to you), and Send policies such as maximum validity, mandatory password, allowed recipient domains or SSO-only opening (Enterprise).
+
+## Related
+
+- [Security](/security/): how Send encrypts.
+- [Vault](/docs/guides/vault/): for values that `sync` should write into `.env`.

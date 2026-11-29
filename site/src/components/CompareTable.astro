@@ -1,0 +1,136 @@
+---
+import { COMPARE, type Cell } from '../data/editions.ts';
+---
+
+<div class="scroll" role="region" aria-labelledby="compare-caption" tabindex="0">
+  <table>
+    <caption id="compare-caption" class="sr-only">Community and Enterprise features</caption>
+    <thead>
+      <tr>
+        <th scope="col">Feature</th>
+        <th scope="col">Community <span>free, AGPL-3.0</span></th>
+        <th scope="col">Enterprise <span>subscription</span></th>
+      </tr>
+    </thead>
+    <tbody>
+      {
+        COMPARE.map((row) => (
+          <tr>
+            <th scope="row">{row.feature}</th>
+            {[row.community, row.enterprise].map((c: Cell) =>
+              c === true ? (
+                <td>
+                  <span class="yes" role="img" aria-label="Included">✓</span>
+                </td>
+              ) : c === false ? (
+                <td>
+                  <span class="no" aria-hidden="true">–</span>
+                  <span class="sr-only">Not included</span>
+                </td>
+              ) : (
+                <td class="text">{c}</td>
+              ),
+            )}
+          </tr>
+        ))
+      }
+    </tbody>
+  </table>
+</div>
+
+<style>
+  /* relative: keeps the absolutely positioned sr-only caption inside the scroll box */
+  .scroll {
+    position: relative;
+    overflow-x: auto;
+    border: 1px solid var(--eg-line);
+    border-radius: 16px;
+    background: var(--eg-card);
+  }
+  table {
+    width: 100%;
+    min-width: 560px;
+    border-collapse: collapse;
+    font-size: 15px;
+  }
+  th,
+  td {
+    padding: 14px 20px;
+    border-top: 1px solid var(--eg-line-soft);
+    text-align: left;
+    vertical-align: top;
+  }
+  thead th {
+    border-top: 0;
+    background: var(--eg-bg-alt);
+    font-family: var(--eg-font-head);
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--eg-fg);
+  }
+  thead th span {
+    display: block;
+    font-family: var(--eg-font-body);
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--eg-fg-muted);
+  }
+  thead th:not(:first-child),
+  td {
+    width: 24%;
+    text-align: center;
+  }
+  tbody th {
+    font-weight: 500;
+    color: var(--eg-fg-body);
+  }
+  /* The first row (deployment) is the one people look for first. */
+  tbody tr:first-child > * {
+    background: var(--eg-ren-bg);
+    font-weight: 600;
+    color: var(--eg-fg);
+  }
+  /* Narrow screens: the feature column stays put while the edition columns scroll beside it. */
+  @media (max-width: 719px) {
+    tr > :first-child {
+      position: sticky;
+      left: 0;
+      z-index: 1;
+      width: 150px;
+      min-width: 150px;
+      padding-right: 14px;
+      background: var(--eg-card);
+      box-shadow: inset -1px 0 0 var(--eg-line);
+    }
+    thead th:first-child {
+      background: var(--eg-bg-alt);
+    }
+    /* The first row's tint is translucent in the dark theme: lay it over the card colour so the columns
+       scrolling under the sticky cell don't show through. */
+    tbody tr:first-child > :first-child {
+      background: linear-gradient(var(--eg-ren-bg), var(--eg-ren-bg)), var(--eg-card);
+    }
+    th,
+    td {
+      padding-left: 14px;
+    }
+    table {
+      min-width: 430px;
+    }
+    thead th:not(:first-child),
+    td {
+      width: 140px;
+    }
+  }
+  .yes {
+    color: var(--eg-add);
+    font-weight: 700;
+  }
+  .no {
+    color: #98a2b3;
+  }
+  .text {
+    font-size: 14px;
+    color: var(--eg-fg);
+  }
+</style>

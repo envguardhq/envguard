@@ -1,0 +1,125 @@
+---
+title: Secret from the vault
+description: "Let sync write PAYMENT_API_KEY into the prod .env from the EnvGuard vault (source: vault:payments/gateway) with a deploy token that has vault:read."
+sidebar:
+  label: Secret from the vault
+---
+
+import { Code } from '@astrojs/starlight/components';
+import schema from '../../../../../examples/vault-source/env.schema.yaml?raw';
+import rc from '../../../../../examples/vault-source/.envguardrc?raw';
+import prodBefore from '../../../../../examples/vault-source/prod.env.before?raw';
+
+This example fills a production API key from the EnvGuard vault, so it never has to be typed in or kept in an answers file.
+
+## Situation
+
+Release 1.30.0 adds `PAYMENT_API_KEY`. The production key is already stored in the vault on the EnvGuard [server](/docs/guides/self-hosting/), at the path `payments/gateway` for the environment `prod` (see [Vault](/docs/guides/vault/) for setting it up). The deploy should take it from there.
+
+You need:
+
+- a server with the vault enabled for the project `shop-backend` and a value at `payments/gateway` in `prod`,
+- a deploy token for that project, bound to `prod`, with the scopes `manifest:read`, `env:report` and `vault:read`.
+
+## Files
+
+<Code code={schema} lang="yaml" title="env.schema.yaml" />
+
+<Code code={rc} lang="ini" title=".envguardrc" />
+
+<Code code={prodBefore} lang="ini" title="prod.env" />
+
+The server URL and the token come from the environment:
+
+```bash
+export ENVGUARD_REGISTRY=https://envguard.example.com/
+export ENVGUARD_TOKEN="$DEPLOY_TOKEN"     # egd_…, prod, vault:read
+```
+
+## Commands and output
+
+The output below is from a run against a local server.
+
+```bash
+envguard export --version 1.30.0
+```
+
+```text
+Wrote /home/me/vault-source/env.manifest.json (shop-backend 1.30.0, 2 variables, sha256 58e5d96c54d7)
+```
+
+`check` exits 3: the key is missing from `prod.env`. It asks the server only whether the path has a value, never for the value; when it has one, `PAYMENT_API_KEY` is not listed in `needsInput` of `check --json`.
+
+```bash
+envguard check --profile prod
+```
+
+```text
+◆ EnvGuard · shop-backend
+  target   file:///home/me/vault-source/prod.env
+  version  v1.29.0 → v1.30.0
+
+  ✗ PAYMENT_API_KEY  missing    string · external key
+  ✓ 1 more variable OK
+
+  1 missing
+  Next: envguard sync --profile prod --to 1.30.0
+  exit 3 (sync required)
+```
+
+`sync` reads the value for `prod` from the vault, validates it against the manifest (here the `pattern`) and writes it. No answers needed. Exit code 0:
+
+```bash
+envguard sync --profile prod --non-interactive --confirm prod
+```
+
+```text
+┌  EnvGuard sync · shop-backend → v1.30.0
+│  target   file:///home/me/vault-source/prod.env
+│
+◇  PAYMENT_API_KEY  from vault payments/gateway · SET · 5452b684
+│
+◇  Backup created prod.env.bak.20261129T151133Z
+◇  Written file:///home/me/vault-source/prod.env
+◇  Snapshot sent to http://localhost:8097 (prod, 2 keys, fingerprints only)
+└  ✓ check OK (exit 0)
+```
+
+The key is appended with its label; the value is replaced by `…` here:
+
+```ini title="prod.env"
+# envguard: version=1.30.0 synced=2026-11-29T15:11Z
+DATABASE_URL=postgres://shop:change-me@db.example.com:5432/shop
+
+# --- added by envguard 1.30.0 (2026-11-29) ---
+# Payment gateway key
+PAYMENT_API_KEY=…
+```
+
+After the sync the CLI reports a snapshot of the environment to the server: key names and fingerprints, never values.
+
+```bash
+envguard check --profile prod
+```
+
+```text
+◆ EnvGuard · shop-backend
+  target   file:///home/me/vault-source/prod.env
+  version  v1.30.0 → v1.30.0
+
+  ✓ 2 variables OK
+
+  up to date
+  exit 0 (OK)
+```
+
+## When the vault cannot be used
+
+- No value at the path in that environment: `sync` asks for it as for any other variable (without a terminal it exits 3).
+- A token without `vault:read`: the vault is not used at all, and `sync` asks for the value.
+- A token with `vault:read` that the server refuses exits 8; a locked vault exits 6. The sync stops, so nobody types a production key by hand instead.
+
+## Related
+
+- [Vault](/docs/guides/vault/): root key backup, enabling the vault, storing values.
+- [Deploy integration](/docs/guides/deploy/): tokens and publishing manifests.

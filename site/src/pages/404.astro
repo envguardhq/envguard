@@ -1,0 +1,43 @@
+---
+import Base from '../layouts/Base.astro';
+import { withBase } from '../config.ts';
+---
+
+<Base title="Page not found – EnvGuard" description="This page does not exist.">
+  <section class="container nf" aria-labelledby="nf-title">
+    <p class="code">404</p>
+    <h1 id="nf-title">Page not found</h1>
+    <p>The page you are looking for does not exist or has moved.</p>
+    <p class="links">
+      <a href={withBase('/')}>Home</a>
+      <a href={withBase('/docs/')}>Documentation</a>
+      <a href={withBase('/docs/#search')}>Search the docs</a>
+    </p>
+  </section>
+</Base>
+
+<style>
+  .nf {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding-top: 96px;
+    padding-bottom: 120px;
+    color: var(--eg-fg-muted);
+  }
+  .code {
+    font-family: var(--eg-font-mono);
+    font-weight: 600;
+    color: var(--eg-link);
+  }
+  h1 {
+    font-size: clamp(32px, 6vw, 48px);
+    color: var(--eg-fg);
+  }
+  .links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 24px;
+    font-weight: 600;
+  }
+</style>

@@ -1,0 +1,41 @@
+---
+title: Exit codes
+description: The stable envguard exit codes, which commands return them, and what a deploy script should do with each.
+---
+
+import ExitCodes from '../../../../components/ExitCodes.astro';
+
+This page lists the `envguard` exit codes. They are a stable contract for scripts: a code never changes its meaning.
+
+<ExitCodes />
+
+## What a deploy script should do
+
+| Code | Action |
+| --- | --- |
+| `0` | Continue the deploy. |
+| `3` | Run `envguard sync` (interactively, or with `--answers` / `--set` in CI), then continue. |
+| `4` | Run `envguard sync` to fix the values, or stop. `4` wins over `3` when both apply; `sync` fixes both. |
+| `5` | Only with `--strict`: decide by policy (deprecated variables, unused `env:` overrides). |
+| `9` | Stop. A second person approves the release in the web UI, then deploy again (Enterprise). |
+| `1`, `2`, `6`, `7`, `8` | Stop the deploy. Do not run `sync`. |
+
+A full `deploy.sh` is in [Deploy integration](/docs/guides/deploy/).
+
+## Which commands return which codes
+
+| Command | Codes |
+| --- | --- |
+| `check` | `0`, `3`, `4`, `5` (with `--strict`), `6`, `7`, `8`, `9` |
+| `sync` | `0` after a successful write and re-check, `3` when input is missing without a terminal, `4` for an invalid `--set`/`--answers`/vault value, `6`, `7`, `8`, `9` |
+| `schema lint` | `0`, `5` (with `--strict`), `2` for schema errors |
+| `export` | `0`, `2` for schema errors or a missing `--version`; with `--publish` also `6` and `8` |
+| `diff` | `0`, `2`, `6` (profile over SSH, or registry unreachable), `7` (manifest not found), `8` (registry refused the token) |
+| `config list`, `init`, `codegen` | `0`, `2` |
+| `send`, `login` | `0`, `2`, `6`, `8` |
+
+Every command returns `2` for invalid flags or configuration and `1` for an unexpected error.
+
+## Where the code also appears
+
+`envguard check --json` repeats the code in the `exitCode` field and sets `"ok": true` only for `0`. The human-readable output ends with a line such as `exit 3 (sync required)`.

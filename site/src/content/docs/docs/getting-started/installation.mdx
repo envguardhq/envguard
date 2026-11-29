@@ -1,0 +1,77 @@
+---
+title: Installation
+description: Install the envguard CLI from npm or as a standalone binary (with SHA256SUMS verification), and get the server Docker image.
+---
+
+This page shows how to install the `envguard` CLI and where to get the server image.
+
+The CLI is all you need to start; the server is optional.
+
+## CLI from npm
+
+Requires Node.js 22 or newer.
+
+```bash
+npm install -g @envguardhq/cli
+envguard --version
+```
+
+Or run it without installing:
+
+```bash
+npx @envguardhq/cli init
+```
+
+The npm package includes the web UI for [`envguard ui`](/docs/guides/local-ui/).
+
+## Standalone binaries
+
+Every [GitHub Release](https://github.com/envguardhq/envguard/releases) has self-contained binaries that need no Node.js:
+
+| File | System |
+| --- | --- |
+| `envguard-linux-x64`, `envguard-linux-arm64` | Linux with glibc (Debian, Ubuntu, RHEL) |
+| `envguard-linux-x64-musl`, `envguard-linux-arm64-musl` | Alpine Linux (needs `apk add libstdc++`) |
+| `envguard-darwin-x64`, `envguard-darwin-arm64` | macOS (Intel, Apple silicon) |
+
+Download the binary and `SHA256SUMS` from the same release, verify the checksum, then install it:
+
+```bash
+VERSION=1.0.0   # the release you want
+BASE=https://github.com/envguardhq/envguard/releases/download/v$VERSION
+curl -fLO "$BASE/envguard-linux-x64"
+curl -fLO "$BASE/SHA256SUMS"
+sha256sum --check --ignore-missing SHA256SUMS     # macOS: shasum -a 256 --check --ignore-missing SHA256SUMS
+chmod +x envguard-linux-x64
+sudo mv envguard-linux-x64 /usr/local/bin/envguard
+envguard --version
+```
+
+`sha256sum --check` must print `envguard-linux-x64: OK`. Do not install a binary whose checksum does not match.
+
+The binaries contain every command except [`envguard ui`](/docs/guides/local-ui/): the web UI files are not bundled. Use the npm package for the local UI.
+
+## Server image
+
+The server (registry, web UI, vault, Send) is one Docker image for `linux/amd64` and `linux/arm64`:
+
+```bash
+docker pull ghcr.io/envguardhq/envguard-server:latest
+```
+
+Tags: `X.Y.Z` for each release and `latest` for the newest stable one. The same image runs as Community, or as Enterprise with a licence key. It needs PostgreSQL; see [Self-hosting the server](/docs/guides/self-hosting/).
+
+## From source
+
+```bash
+git clone https://github.com/envguardhq/envguard.git && cd envguard
+corepack enable
+pnpm install
+pnpm build
+node packages/cli/dist/index.js --version
+```
+
+## Next
+
+- [Quick start](/docs/getting-started/quick-start/): a new project from the first variable.
+- [Adopt in an existing project](/docs/getting-started/existing-project/): start from your current `.env`.

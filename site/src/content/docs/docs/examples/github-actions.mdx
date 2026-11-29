@@ -1,0 +1,110 @@
+---
+title: GitHub Actions
+description: Publish the manifest when a release tag is pushed, then check and sync the prod .env over SSH in the deploy job – ENVGUARD_TOKEN, pinned host key, answers from a secret.
+sidebar:
+  label: GitHub Actions
+---
+
+This example adds EnvGuard to a GitHub Actions release workflow: the manifest is published to your EnvGuard server when a tag is pushed, and the deploy job brings the production `.env` up to date before the release goes live.
+
+This workflow is not run by the site's example check; its commands and flags are checked against `envguard --help`. The `sync` step behaves as in [CI without prompts](/docs/examples/answers-ci/).
+
+## Situation
+
+- Releases are tags such as `v1.30.0`.
+- An EnvGuard server runs at `https://envguard.example.com/`.
+- Production is one server reached over SSH, with the `prod` profile from [Deploy over SSH](/docs/examples/ssh-deploy/) (`confirm = true`).
+
+## Secrets
+
+Create these in **Settings → Secrets and variables → Actions** (or in a `production` environment):
+
+| Secret | Content |
+| --- | --- |
+| `ENVGUARD_PUBLISH_TOKEN` | Token with `manifest:publish` for the project. |
+| `ENVGUARD_DEPLOY_TOKEN` | Deploy token `egd_…` bound to the project and `prod` (`manifest:read`, `env:report`, plus `vault:read` if you use the [vault](/docs/examples/vault-source/)). |
+| `SSH_PRIVATE_KEY` | Private key of the `deploy` user. |
+| `SSH_KNOWN_HOSTS` | The verified `known_hosts` line of `app1.example.com` (see [SSH targets](/docs/guides/ssh/#uses-your-system-ssh)). Never fetch it with `ssh-keyscan` during the deploy. |
+| `ENVGUARD_ANSWERS_PROD` | JSON object with values for new variables, for example `{ "MAILER": "ses", "SMTP_PASSWORD": "…" }`. May be `{}` when nothing is needed. |
+
+## Workflow
+
+```yaml title=".github/workflows/release.yml"
+name: release
+on:
+  push:
+    tags: ['v*']
+
+env:
+  ENVGUARD_REGISTRY: https://envguard.example.com/
+
+jobs:
+  manifest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install -g @envguardhq/cli
+      - name: Publish the manifest
+        env:
+          ENVGUARD_TOKEN: ${{ secrets.ENVGUARD_PUBLISH_TOKEN }}
+        run: envguard export --version "${GITHUB_REF_NAME#v}" --git-sha "$GITHUB_SHA" --publish
+
+  deploy:
+    needs: manifest
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      SSH_AUTH_SOCK: /tmp/ssh-agent.sock
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install -g @envguardhq/cli
+      - name: SSH key and pinned host key
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh-agent -a "$SSH_AUTH_SOCK" > /dev/null
+          printf '%s\n' "$SSH_PRIVATE_KEY" | ssh-add -
+      - name: Check and sync the prod .env
+        env:
+          ENVGUARD_TOKEN: ${{ secrets.ENVGUARD_DEPLOY_TOKEN }}
+          ENVGUARD_ANSWERS: ${{ secrets.ENVGUARD_ANSWERS_PROD }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/answers.json"' EXIT
+          printf '%s' "$ENVGUARD_ANSWERS" > "$RUNNER_TEMP/answers.json"
+          set +e
+          envguard check --profile prod --to "$VERSION"
+          rc=$?
+          set -e
+          case $rc in
+            0) ;;
+            3|4) envguard sync --profile prod --to "$VERSION" --non-interactive --answers "$RUNNER_TEMP/answers.json" --confirm prod ;;
+            *) exit "$rc" ;;
+          esac
+      - name: Deploy
+        run: ./deploy-release.sh "${GITHUB_REF_NAME#v}"   # your existing release steps
+```
+
+## Notes
+
+- `check` and `sync` fetch the manifest of `--to` from the registry, so the deploy job does not need to run `export`.
+- `--confirm prod` is required because the profile has `confirm = true`; without it `sync` exits 2 in CI.
+- If a new variable has no value in the answers secret (and no default or vault value), `sync` writes nothing and exits 3, naming the variable. Add the value to the secret and re-run the job.
+- After the sync the CLI sends the server a snapshot of the environment (names and fingerprints, never values). `--no-report` turns it off.
+- `envguard` never prints secret values, so they do not end up in the job log.
+
+## Related
+
+- [GitLab CI](/docs/examples/gitlab-ci/): the same pipeline for GitLab.
+- [Deploy integration](/docs/guides/deploy/): tokens and publishing at release time.
+- [Exit codes](/docs/reference/exit-codes/)

@@ -1,0 +1,66 @@
+---
+title: Using EnvGuard with AI agents
+description: Rules for AI coding agents in an EnvGuard project – edit env.schema.yaml, never read .env values, run check --json and act on the exit code – and the Markdown versions of these docs.
+sidebar:
+  label: AI agents
+---
+
+An AI coding agent (Claude Code, Cursor, Copilot and others) works with environment variables in an EnvGuard project the way a developer does: through `env.schema.yaml`. It never needs to see a value. `envguard check --json` tells it the state of a `.env` by variable name, kind and status only.
+
+## Rules for your agent
+
+Paste this block into the project's `AGENTS.md` or `CLAUDE.md` and replace `<profile>` with the profile the agent checks, usually `local`.
+
+```markdown
+## Environment variables (EnvGuard)
+
+This project manages environment variables with EnvGuard.
+Full documentation for agents: https://envguardhq.github.io/envguard/llms-full.txt
+
+- `env.schema.yaml` is the single source of truth. Add, change, rename and remove variables there. Never edit `.env` by hand.
+- Never read, print, paste, log or commit `.env`, `.env.bak.*` or `.envguardrc.local`, or any secret value. Refer to variables by name only. Never ask the user to paste a secret.
+- A new variable needs only a name and `kind`. Secrets use `kind: secret`; add `generate: base64:32` (or `hex:N`, `alnum:N`, `uuid`) when the value can be random, so nobody has to type it.
+- Rename: rename the key in the schema and add `- { since: <next version>, rename: OLD_NAME, to: NEW_NAME }` under `$migrations`. Remove: delete the key and add `- { since: <next version>, remove: OLD_NAME, reason: <why> }`. `sync` carries values over or comments the old line out.
+- Quote versions and values that YAML could misread: `since: "1.30"`, `default: "08"`.
+- After editing the schema, run `envguard schema lint` (exit 2 = schema error, fix it), then `envguard export` to rebuild the manifest. It takes the version from `package.json`; without one, ask the user for the release version and pass `--version`.
+- To see the state of the `.env`, run `envguard check --json --profile <profile>`. The JSON has names, kinds and statuses, never values. Act on the exit code:
+
+| Code | Meaning | What to do |
+| --- | --- | --- |
+| `0` | OK | Nothing. |
+| `1` | unexpected error | Stop and report the error message. |
+| `2` | invalid usage | Fix the command or the schema error it names. |
+| `3` | sync needed | Do not run `sync`. Report the keys in `items` that are not `ok` and the keys in `needsInput`, and ask the user to run `envguard sync --profile <profile>`. |
+| `4` | invalid values | Tell the user which variables `items` marks `invalid`; they fix the values. Do not look at them. |
+| `5` | warnings only (with --strict) | Report `warnings`. |
+| `6` | target unreachable | Stop and report. Do not change SSH options. |
+| `7` | manifest not found | Run `envguard export`, then check again. |
+| `8` | authentication | Ask the user to run `envguard login`. Never handle the token yourself. |
+| `9` | waiting for approval (Enterprise) | Stop; a second person must approve the release in the web UI. |
+
+- Never run `envguard sync` yourself; the user runs it.
+- Never pass a secret value on the command line (`--set KEY=…`) or write one into an answers file. The user enters it when they run `sync`.
+- Never use `envguard diff --reveal`. Never disable SSH host key checking.
+- JSON Schema of `env.schema.yaml` for validation: https://envguardhq.github.io/envguard/schema/v1.json
+```
+
+## Why these rules
+
+- **The schema, not the `.env`.** `sync` writes `.env` with a lock, a backup and an atomic rename, and keeps every line it does not manage. A hand edit skips all of that, and the schema, the manifest and every other environment never learn about the variable. See [Quick start → Every next variable](/docs/getting-started/quick-start/#5-every-next-variable).
+- **Names, never values.** EnvGuard never prints a secret value: `check` reports names and statuses, `diff` masks secrets, `sync` shows `SET` and a one-time fingerprint. The agent gets everything it needs without values entering its context, its logs or the model provider.
+- **Renames through `$migrations`.** A plain diff sees a rename as one variable removed and one added, so the value would have to be entered again. A rename step carries it over on every server. See [Schema → $migrations](/docs/reference/schema/#migrations) and the [rename example](/docs/examples/rename/).
+- **The user runs `sync`.** `sync` writes a real `.env` (over SSH for an `ssh` profile), can generate secrets or fetch them from the vault, and sends a snapshot of key states to the registry. That is a change for a person to make, not an agent.
+- **Exit code first.** The exit code is the same with and without `--json`, and `needsInput` lists what `sync` will ask the user for. The full JSON shape is in [Machine-readable check](/docs/examples/json-check/); all exit codes per command are in [Exit codes](/docs/reference/exit-codes/).
+- **No `--reveal`, no host key bypass.** `diff --reveal` shows differing secret values in plain text and is meant for a person at a terminal. The `ssh` driver relies on `known_hosts` like any other SSH client: see [SSH targets](/docs/guides/ssh/).
+
+## These docs for agents
+
+- [`/llms.txt`](/llms.txt): what EnvGuard is and a link to every docs page ([llmstxt.org](https://llmstxt.org) format).
+- [`/llms-full.txt`](/llms-full.txt): the complete documentation as one Markdown file.
+- Every docs page as plain Markdown: add `.md` to its path, for example `https://envguardhq.github.io/envguard/docs/guides/ai-agents.md`. Each page also has **Copy page as Markdown** and **View as Markdown** below its title.
+- [`/schema/v1.json`](/schema/v1.json): the JSON Schema of `env.schema.yaml`. Reference it in the schema so editors and agents can validate it:
+
+```yaml
+# env.schema.yaml
+$schema: https://envguardhq.github.io/envguard/schema/v1.json
+```

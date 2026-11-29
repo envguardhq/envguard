@@ -1,0 +1,20 @@
+{
+  "steps": [
+    { "args": ["export", "--version", "1.0.0"], "exit": 0, "stdoutIncludes": ["(shop 1.0.0, 3 variables"] },
+    { "args": ["check"], "exit": 3, "stdoutIncludes": ["LOG_LEVEL", "1 missing"] },
+    { "args": ["check", "--profile", "prod"], "exit": 3, "stdoutIncludes": ["SENTRY_DSN", "url · needs a value", "2 missing"] },
+    {
+      "args": ["sync", "--non-interactive", "--accept-defaults"],
+      "exit": 0,
+      "stdoutIncludes": ["LOG_LEVEL  debug", "check OK (exit 0)"],
+      "fileIncludes": { "path": ".env", "text": ["# envguard:default\nLOG_LEVEL=debug"] }
+    },
+    { "args": ["sync", "--profile", "prod", "--non-interactive", "--accept-defaults", "--confirm", "prod"], "exit": 3 },
+    {
+      "args": ["sync", "--profile", "prod", "--non-interactive", "--accept-defaults", "--confirm", "prod", "--set", "SENTRY_DSN=https://key@sentry.example.com/1"],
+      "exit": 0,
+      "stdoutIncludes": ["LOG_LEVEL  warn", "SENTRY_DSN  https://key@sentry.example.com/1", "check OK (exit 0)"],
+      "fileIncludes": { "path": "prod.env", "text": ["# envguard:default\nLOG_LEVEL=warn", "SENTRY_DSN=https://key@sentry.example.com/1"] }
+    }
+  ]
+}

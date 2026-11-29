@@ -1,0 +1,86 @@
+---
+title: GitLab CI
+description: Publish the manifest on a release tag and check/sync the prod .env over SSH in a GitLab CI deploy job – ENVGUARD_TOKEN, file variables, pinned host key.
+sidebar:
+  label: GitLab CI
+---
+
+This example adds EnvGuard to a GitLab CI pipeline: publish the manifest when a release tag is pushed, then bring the production `.env` up to date before deploying.
+
+This pipeline is not run by the site's example check; its commands and flags are checked against `envguard --help`. The `sync` step behaves as in [CI without prompts](/docs/examples/answers-ci/).
+
+## Situation
+
+Same setup as [GitHub Actions](/docs/examples/github-actions/): tags such as `v1.30.0`, an EnvGuard server at `https://envguard.example.com/`, and the `prod` SSH profile from [Deploy over SSH](/docs/examples/ssh-deploy/) with `confirm = true`.
+
+## CI/CD variables
+
+In **Settings → CI/CD → Variables**, all protected (release tags must then be protected tags). Mask the two tokens; GitLab masks only single-line values without spaces, so the File variables stay unmasked and the job never prints them:
+
+| Variable | Type | Content |
+| --- | --- | --- |
+| `ENVGUARD_PUBLISH_TOKEN` | Variable | Token with `manifest:publish`. |
+| `ENVGUARD_DEPLOY_TOKEN` | Variable | Deploy token `egd_…` bound to the project and `prod`. |
+| `SSH_PRIVATE_KEY` | File | Private key of the `deploy` user. |
+| `SSH_KNOWN_HOSTS` | File | The verified `known_hosts` line of `app1.example.com`. |
+| `ENVGUARD_ANSWERS_PROD` | File | JSON object with values for new variables; `{}` when nothing is needed. |
+
+A **File** variable is written to a temporary file by the runner and the variable holds its path, so the answers never pass through a command line.
+
+## Pipeline
+
+```yaml title=".gitlab-ci.yml"
+stages: [manifest, deploy]
+
+variables:
+  ENVGUARD_REGISTRY: https://envguard.example.com/
+
+default:
+  image: node:22
+  before_script:
+    - npm install -g @envguardhq/cli
+
+publish-manifest:
+  stage: manifest
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+  script:
+    - export ENVGUARD_TOKEN="$ENVGUARD_PUBLISH_TOKEN"
+    - envguard export --version "${CI_COMMIT_TAG#v}" --git-sha "$CI_COMMIT_SHA" --publish
+
+deploy-prod:
+  stage: deploy
+  environment: production
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+  script:
+    - export ENVGUARD_TOKEN="$ENVGUARD_DEPLOY_TOKEN" VERSION="${CI_COMMIT_TAG#v}"
+    - install -d -m 700 ~/.ssh
+    - cp "$SSH_KNOWN_HOSTS" ~/.ssh/known_hosts
+    - eval "$(ssh-agent -s)"
+    - chmod 600 "$SSH_PRIVATE_KEY" && ssh-add "$SSH_PRIVATE_KEY"
+    - |
+      set +e
+      envguard check --profile prod --to "$VERSION"
+      rc=$?
+      set -e
+      case $rc in
+        0) ;;
+        3|4) envguard sync --profile prod --to "$VERSION" --non-interactive --answers "$ENVGUARD_ANSWERS_PROD" --confirm prod ;;
+        *) exit "$rc" ;;
+      esac
+    - ./deploy-release.sh "$VERSION"   # your existing release steps
+```
+
+## Notes
+
+- The job needs the OpenSSH client (`ssh`, `ssh-agent`, `ssh-add`) in its image. The Debian-based `node:22` image has it; on Alpine images add `apk add openssh-client`.
+- Host keys come only from the `SSH_KNOWN_HOSTS` variable. Never fetch them with `ssh-keyscan` during the deploy.
+- `--confirm prod` is required for a `confirm = true` profile without a terminal; without it `sync` exits 2.
+- A missing value makes `sync` exit 3 without writing; the job fails and names the variable.
+
+## Related
+
+- [GitHub Actions](/docs/examples/github-actions/)
+- [Deploy integration](/docs/guides/deploy/)
+- [Exit codes](/docs/reference/exit-codes/)

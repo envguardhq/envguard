@@ -1,0 +1,12 @@
+{
+  "steps": [
+    { "args": ["export", "--version", "2.5.0"], "exit": 0, "stdoutIncludes": ["(shop 2.5.0, 4 variables"] },
+    {
+      "args": ["check", "--json"],
+      "exit": 3,
+      "stdoutIncludes": ["\"ok\": false", "\"exitCode\": 3", "\"status\": \"rename\"", "\"from\": \"MAIL_HOST\"", "\"status\": \"deprecated\"", "\"needsInput\": [\n    \"SESSION_TTL\"\n  ]"]
+    },
+    { "args": ["sync", "--non-interactive", "--accept-defaults"], "exit": 0, "stdoutIncludes": ["check OK (exit 0)"] },
+    { "args": ["check", "--json"], "exit": 0, "stdoutIncludes": ["\"ok\": true", "\"exitCode\": 0", "\"needsInput\": []"] }
+  ]
+}

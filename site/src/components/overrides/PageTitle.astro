@@ -1,0 +1,69 @@
+---
+/** Starlight's page title plus "Copy page as Markdown" and "View as Markdown" (the page's .md, src/lib/markdown.ts). */
+import Default from '@astrojs/starlight/components/PageTitle.astro';
+import { withBase } from '../../config.ts';
+import { mdPath } from '../../lib/markdown.ts';
+
+const md = withBase(mdPath(Astro.locals.starlightRoute.entry.id));
+---
+
+<Default />
+<div class="md-actions">
+  <button type="button" data-copy-md={md}>Copy page as Markdown</button>
+  <a href={md}>View as Markdown</a>
+  <span class="sr-only" role="status"></span>
+</div>
+
+<script>
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('button[data-copy-md]')) {
+    const status = btn.parentElement!.querySelector<HTMLElement>('[role="status"]')!;
+    const label = btn.textContent;
+    let timer: ReturnType<typeof setTimeout>;
+    btn.addEventListener('click', async () => {
+      const text = fetch(btn.dataset.copyMd!).then((r) => {
+        if (!r.ok) throw new Error(String(r.status));
+        return r.text();
+      });
+      try {
+        // A ClipboardItem with a promise keeps the click's user activation across the fetch (Safari needs this).
+        if (typeof ClipboardItem === 'function') {
+          const blob = text.then((t) => new Blob([t], { type: 'text/plain' }));
+          await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })]);
+        } else await navigator.clipboard.writeText(await text);
+        btn.textContent = 'Copied';
+        status.textContent = 'Page copied to clipboard as Markdown';
+      } catch {
+        status.textContent = 'Copy failed, use View as Markdown and copy the page manually';
+      }
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        btn.textContent = label;
+        status.textContent = '';
+      }, 2000);
+    });
+  }
+</script>
+
+<style>
+  .md-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+    margin-top: 0.75rem;
+    font-size: var(--sl-text-sm);
+  }
+  button {
+    min-height: 2.25rem;
+    padding: 0.25rem 0.75rem;
+    border: 1px solid var(--sl-color-gray-5);
+    border-radius: 0.5rem;
+    background: transparent;
+    color: var(--sl-color-white);
+    font: inherit;
+    cursor: pointer;
+  }
+  button:hover {
+    border-color: var(--sl-color-accent);
+  }
+</style>

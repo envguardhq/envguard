@@ -1,0 +1,13 @@
+---
+/**
+ * Wraps Starlight's <Code> so the sample keeps Expressive Code's dark theme whatever the page theme:
+ * EC follows <html data-theme>, except on a block that carries data-theme="dark" itself.
+ * Done at build time (a client script would flash the light theme first).
+ */
+const MARKUP = '<div class="expressive-code';
+const html = await Astro.slots.render('default');
+// Fail the build rather than ship a sample that silently follows the light theme (e.g. after an EC update).
+if (!html.includes(MARKUP)) throw new Error(`DarkCode: expected Expressive Code markup "${MARKUP}" in its slot`);
+---
+
+<Fragment set:html={html.replace(MARKUP, '<div data-theme="dark" class="expressive-code')} />

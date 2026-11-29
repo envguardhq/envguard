@@ -1,0 +1,12 @@
+project  = shop
+manifest = ./env.manifest.json
+
+[profile.local]
+driver = file
+path   = ./.env
+
+[profile.prod]
+driver  = file
+path    = ./prod.env
+env     = prod
+confirm = true

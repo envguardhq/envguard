@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.astro/
+# Root .gitignore ignores data/ (server data); site data modules are source.
+!src/data/
+# Example fixtures (fake values) – the root .gitignore ignores .env.*
+!examples/*/.env.before

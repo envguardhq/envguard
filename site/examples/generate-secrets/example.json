@@ -1,0 +1,14 @@
+{
+  "steps": [
+    { "args": ["export", "--version", "1.0.0"], "exit": 0, "stdoutIncludes": ["(api 1.0.0, 5 variables"] },
+    { "args": ["check"], "exit": 3, "stdoutIncludes": ["APP_KEY", "secret · will be generated", "4 missing", "exit 3 (sync required)"] },
+    {
+      "args": ["sync", "--non-interactive"],
+      "exit": 0,
+      "stdoutIncludes": ["APP_KEY  generated base64:32 · SET · ", "SESSION_SECRET  generated hex:32", "WEBHOOK_TOKEN  generated alnum:40", "INSTANCE_ID  generated uuid", "check OK (exit 0)"],
+      "fileIncludes": { "path": ".env", "text": ["# Application encryption key\nAPP_KEY=", "# generated", "DATABASE_URL=postgres://api:change-me@localhost:5432/api"] }
+    },
+    { "args": ["check"], "exit": 0, "stdoutIncludes": ["5 variables OK", "up to date"] },
+    { "args": ["sync", "--non-interactive"], "exit": 0, "stdoutIncludes": ["Already up to date (v1.0.0) – nothing to write"] }
+  ]
+}

@@ -1,0 +1,45 @@
+---
+title: Device login
+description: Sign the envguard CLI in through the web UI and your company SSO with envguard login --device, instead of pasting a personal token. Enterprise.
+---
+
+This page shows how a developer signs the CLI in with `envguard login --device`, using the web UI and company SSO instead of copying a token. Enterprise edition.
+
+In Community, `envguard login` asks for a personal token created in the web (Tokens → Personal). With Enterprise you can skip the copy and paste.
+
+## Sign in
+
+```bash
+envguard login --registry https://envguard.example.com --device
+```
+
+Illustrative output (the code differs every time):
+
+```text
+Open https://envguard.example.com/device and enter the code BCDFGHJK
+Waiting for the confirmation…
+```
+
+1. Open the address and sign in to the web UI (password and 2FA, or SSO).
+2. Enter the code. The page shows the device name and IP address that asked: check them.
+3. Confirm with a fresh second-factor or SSO check.
+
+The CLI picks up the token and stores it in `~/.envguardrc` (mode 0600), like a normal `envguard login`. The token itself is never printed.
+
+## The token
+
+- An ordinary personal token (`egp_…`) with at most the scopes of your global role, except `vault:read` (reading the vault needs a deploy token bound to one environment).
+- Valid for 90 days. Its creation is in the audit log.
+- Like every personal token, it works only while your account is active and never exceeds your current role.
+
+## Limits
+
+- The code is 8 letters without vowels, valid for 10 minutes. Wrong guesses are limited per user.
+- If the code expires or is denied, `login` exits with 8. A Community server has no device sign-in; `login --device` then exits with 2 and tells you to create a personal token.
+
+Machines (CI, deploy servers) do not log in; they use a deploy token in `ENVGUARD_TOKEN`. See [Deploy integration](/docs/guides/deploy/).
+
+## Related
+
+- [CLI reference: envguard login](/docs/reference/cli/#envguard-login)
+- [SSO (OIDC)](/docs/enterprise/sso/)

@@ -1,0 +1,127 @@
+---
+title: CI without prompts
+description: Run sync in CI with --non-interactive, an answers file for new values and --confirm for a protected profile – exit 3 when input is missing, 2 without confirmation.
+sidebar:
+  label: CI without prompts
+---
+
+import { Code } from '@astrojs/starlight/components';
+import schema from '../../../../../examples/answers-ci/env.schema.yaml?raw';
+import rc from '../../../../../examples/answers-ci/.envguardrc?raw';
+import prodBefore from '../../../../../examples/answers-ci/prod.env.before?raw';
+import answers from '../../../../../examples/answers-ci/answers.json?raw';
+
+This example syncs a production `.env` from a CI job, where nobody can answer a prompt.
+
+## Situation
+
+Release 2.0.0 adds `MAILER` (a choice without a default) and `SMTP_PASSWORD` (a secret). The deploy job runs without a terminal. It must either finish with a correct `.env` or stop without writing anything.
+
+## Files
+
+<Code code={schema} lang="yaml" title="env.schema.yaml" />
+
+<Code code={rc} lang="ini" title=".envguardrc" />
+
+<Code code={prodBefore} lang="ini" title="prod.env" />
+
+The answers file is a JSON object of values. Keep it outside the repository; in CI, write it from a secret right before the sync (`umask 077`) and delete it afterwards. Values given with `--set KEY=VALUE` win over the file, but stay out of `--set` for secrets: the command line ends up in process lists and logs.
+
+<Code code={answers} lang="json" title="answers.json" />
+
+## Commands and output
+
+```bash
+envguard export --version 2.0.0
+```
+
+```text
+Wrote /home/me/answers-ci/env.manifest.json (shop 2.0.0, 4 variables, sha256 d2af74c8c83b)
+```
+
+`--quiet` prints nothing; the exit code says it all. 3: a sync is needed.
+
+```bash
+envguard check --profile prod --quiet
+```
+
+Without answers, `sync` writes nothing and exits 3, naming the variables it would have to ask for:
+
+```bash
+envguard sync --profile prod --non-interactive
+```
+
+```text
+┌  EnvGuard sync · shop → v2.0.0
+│  target   file:///home/me/answers-ci/prod.env
+│
+error: needs input: MAILER, SMTP_PASSWORD (use --set KEY=VALUE, --answers file.json, or run in a terminal)
+```
+
+With answers, but without confirmation for a `confirm = true` profile, it exits 2 before writing:
+
+```bash
+envguard sync --profile prod --non-interactive --answers answers.json
+```
+
+```text
+┌  EnvGuard sync · shop → v2.0.0
+│  target   file:///home/me/answers-ci/prod.env
+│
+◇  MAILER  ses
+◇  SMTP_PASSWORD  SET · 738cb85d
+error: Profile prod requires confirmation: pass --confirm prod
+```
+
+`--confirm` must equal the profile name. Exit code 0. The secret appears only as `SET` and a fingerprint:
+
+```bash
+envguard sync --profile prod --non-interactive --answers answers.json --confirm prod
+```
+
+```text
+┌  EnvGuard sync · shop → v2.0.0
+│  target   file:///home/me/answers-ci/prod.env
+│
+◇  MAILER  ses
+◇  SMTP_PASSWORD  SET · 5bf1369a
+│
+◇  Backup created prod.env.bak.20261129T151051Z
+◇  Written file:///home/me/answers-ci/prod.env
+└  ✓ check OK (exit 0)
+```
+
+```ini title="prod.env"
+# envguard: version=2.0.0 synced=2026-11-29T15:10Z
+DATABASE_URL=postgres://shop:change-me@db.example.com:5432/shop
+LOG_LEVEL=warn
+
+# --- added by envguard 2.0.0 (2026-11-29) ---
+# How e-mails are sent
+MAILER=ses
+SMTP_PASSWORD=…
+```
+
+```bash
+envguard check --profile prod --quiet
+```
+
+Exit code 0, no output.
+
+## In a pipeline
+
+| Exit code | Meaning in CI |
+| --- | --- |
+| 0 | `.env` is up to date; continue the deploy. |
+| 2 | Wrong usage, such as a missing `--confirm`. Fix the job. |
+| 3 | A value is missing. Add it to the answers secret (or the [vault](/docs/examples/vault-source/)). |
+| 4 | A value is invalid. |
+| 6, 7, 8 | Target unreachable, manifest not found, authentication failed. Stop. |
+
+Without a terminal, `sync` never prompts even without `--non-interactive`; the flag makes the intent explicit. `--accept-defaults` also fills every variable that has a default.
+
+## Related
+
+- [Deploy integration](/docs/guides/deploy/): the full flag table and a `deploy.sh`.
+- [GitHub Actions](/docs/examples/github-actions/) and [GitLab CI](/docs/examples/gitlab-ci/): the same in a workflow file.
+- [Exit codes](/docs/reference/exit-codes/)

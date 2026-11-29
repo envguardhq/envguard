@@ -1,0 +1,59 @@
+---
+title: Enterprise overview and licensing
+description: What EnvGuard Enterprise adds, how the licence key works, what happens when it expires, and what is on the roadmap.
+sidebar:
+  label: Overview & licensing
+---
+
+import { CONTACT_URL } from '../../../../config.ts';
+
+This page explains what the Enterprise edition adds to Community and how its licence key works.
+
+EnvGuard is open core. Everything a developer needs to use the tool well is in Community: the full CLI, local UI, server and web UI, vault, Send, 2FA and passkeys, and 90 days of audit log. Enterprise adds what security, compliance and platform teams ask for. Deployment: self-hosted, or managed cloud on request. Editions compared: [Pricing](/pricing/).
+
+## What Enterprise adds
+
+| Feature | Page |
+| --- | --- |
+| SSO via OIDC (Keycloak, Entra ID, Google, Okta, authentik), group → role mapping, enforced SSO | [SSO (OIDC)](/docs/enterprise/sso/) |
+| SCIM 2.0 user provisioning and deprovisioning | [SCIM 2.0](/docs/enterprise/scim/) |
+| Four-eyes approvals for vault changes and releases to protected environments | [Four-eyes approvals](/docs/enterprise/approvals/) |
+| Unlimited audit log and export to a SIEM (signed webhook) | [Audit export](/docs/enterprise/audit-export/) |
+| `envguard login --device` through the company IdP | [Device login](/docs/enterprise/device-login/) |
+| Roles per project and environment (instead of only global roles) | below |
+| LTS branch with security fixes, support with SLA | – |
+
+**Roles per project and environment.** An admin grants a user Maintainer, Operator or Viewer for one project (all its environments) or for one environment of a project, in addition to the user's global role. A grant only adds rights; it never restricts the global role. Admin stays a global role.
+
+## One image, two editions
+
+The official server image `ghcr.io/envguardhq/envguard-server` contains both editions. Without a licence key it runs as Community; a signed key unlocks Enterprise. There is nothing to reinstall.
+
+## Licence key
+
+The key is a signed text `EGL1.…` (customer, edition, validity, optional user count; Ed25519 signature). The server verifies it **offline** with a public key built into the code – no call home, so it works in networks without internet access.
+
+Provide it in one of these ways (first match wins):
+
+| Where | Example |
+| --- | --- |
+| `ENVGUARD_LICENSE` | the key as text |
+| `ENVGUARD_LICENSE_FILE` | path to a file with the key |
+| `<ENVGUARD_DATA_DIR>/license.key` | `/data/license.key` in the Docker image |
+
+The server re-reads the licence at most once a minute, so a renewed key applies without a restart. A missing, unreadable or invalid key never stops the server: it runs as Community and the admin sees the reason under **System**. Customer, validity and user limit are visible only to admins.
+
+## When the licence expires
+
+- **Deploys never stop.** `check` and `sync` keep working, and admins keep access.
+- For 30 days after expiry everything works as before. After that, Enterprise settings (SSO, SCIM, approvals, audit export, grants) become read-only. SSO sign-in still works; approvals stay switched on (the safer state); audit export keeps sending.
+- An expired licence never deletes data. The audit log stays unlimited.
+- The user limit is a warning only (red text under System); it never blocks sign-in, new users or deploys.
+
+## Licence terms
+
+Enterprise code lives in the `ee/` directory of the repository under the EnvGuard Enterprise licence. It is free for development and testing; production use requires a subscription. The core outside `ee/` is AGPL-3.0-only. Interested in Enterprise or a trial licence? <a href={CONTACT_URL}>Contact us</a>.
+
+## On the Enterprise roadmap
+
+Not available yet: organisation-wide schema policies, just-in-time access and break-glass for roles, access reviews and audit evidence, tamper-evident audit, fleet-wide drift alerts (Slack, Teams, PagerDuty), multiple organisations per installation, SAML 2.0, root key in KMS/HSM, HA and an offline installation bundle, Send policies, audit export over syslog.

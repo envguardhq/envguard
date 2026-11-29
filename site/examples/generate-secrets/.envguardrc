@@ -1,0 +1,6 @@
+project  = api
+manifest = ./env.manifest.json
+
+[profile.local]
+driver = file
+path   = ./.env

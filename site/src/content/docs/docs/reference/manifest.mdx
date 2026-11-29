@@ -1,0 +1,72 @@
+---
+title: Manifest
+description: The env.manifest.json format – the compiled, immutable schema for one release, with its cumulative migrations.
+---
+
+This page describes `env.manifest.json`, the file `envguard export` builds from the schema for one release.
+
+`check`, `sync`, `diff` and the web UI never read `env.schema.yaml` directly; they compare a `.env` (or another manifest) against a manifest. You build one per release and, with a server, publish it to the registry.
+
+```bash
+envguard export --version 2.5.0             # writes env.manifest.json
+envguard export --version 2.5.0 --publish   # and uploads it to the registry
+```
+
+## Example
+
+Output of `envguard export --version 2.5.0` for a schema with one rename and one removal, abridged (some variables left out, `sha256` shortened):
+
+```json
+{
+  "manifestVersion": 1,
+  "project": "shop",
+  "version": "2.5.0",
+  "gitSha": "3f2c1ab",
+  "createdAt": "2026-11-29T14:34:01.717Z",
+  "vars": {
+    "APP_ENV": { "kind": "select", "options": ["local", "staging", "production"] },
+    "APP_KEY": { "kind": "secret" },
+    "SMTP_HOST": { "kind": "string" },
+    "SENTRY_DSN": { "kind": "string", "required": false },
+    "SESSION_TTL": { "kind": "number", "default": 3600, "since": "2.5.0" }
+  },
+  "migrations": [
+    { "since": "2.5.0", "rename": "MAIL_HOST", "to": "SMTP_HOST" },
+    { "since": "2.5.0", "remove": "DEBUG", "reason": "Use LOG_LEVEL" }
+  ],
+  "sha256": "a47a498940e9…"
+}
+```
+
+## Fields
+
+| Field | Meaning |
+| --- | --- |
+| `manifestVersion` | Version of the file format (currently `1`). |
+| `project` | Project name (`--project`, else `project` in `.envguardrc`, else the directory name). |
+| `version` | Release version (semver). |
+| `gitSha` | Commit the manifest was built from, when known. |
+| `createdAt` | Build time (ISO 8601). |
+| `vars` | The compiled variables, with the same fields as in the [schema](/docs/reference/schema/#fields). |
+| `migrations` | All `$migrations` steps of the schema, ordered by `since`. |
+| `sha256` | SHA-256 (hex) of the canonical JSON of the manifest (keys sorted recursively) without `sha256` and `createdAt`. Building the same version from the same schema gives the same hash. |
+
+## Rules
+
+- **Immutable per version.** The registry refuses a second publish of the same version with different content; publishing identical content again is accepted. `export` warns when it overwrites a local manifest of the same version with different content: bump the version instead.
+- **Ordered by semver.** `1.30.0` is newer than `1.4.0`. A diff from `1.2.0` to `1.30.0` compares the two manifests and applies the migrations of every version in between.
+- **Forward compatible.** The CLI ignores fields it does not know and refuses only a manifest with a higher major `manifestVersion`, so the format can grow without breaking older installations.
+- **Validated on load.** A manifest whose `version` is not a valid version, whose variable names are invalid or reserved, or whose migrations lack a valid `since` or names is rejected (exit 7).
+
+## Where the CLI finds the manifest
+
+1. `--manifest <file>`, if given.
+2. The file named by `manifest` in `.envguardrc` (default `env.manifest.json`), when it is the requested `--to` version or no version was requested.
+3. Otherwise, with a registry configured, that version from the registry (the newest one without `--to`).
+
+If none applies, the command exits with 7. Committing `env.manifest.json` is optional: it is a build artifact, but without a registry it is what `check` and `sync` read.
+
+## Related
+
+- [Schema](/docs/reference/schema/): the source the manifest is compiled from.
+- [Self-hosting the server](/docs/guides/self-hosting/): the registry that stores published manifests.

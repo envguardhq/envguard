@@ -1,0 +1,106 @@
+---
+import { PLANS } from '../data/editions.ts';
+
+interface Props {
+  /** Heading level of the edition names: 3 under a section h2 (home), 2 right under the page h1 (pricing). */
+  level?: 2 | 3;
+}
+
+const { level = 3 } = Astro.props;
+const H = `h${level}` as 'h2' | 'h3';
+---
+
+<div class="editions">
+  {
+    PLANS.map((p) => (
+      <article class:list={['plan', p.id]} aria-labelledby={`plan-${p.id}`}>
+        <H id={`plan-${p.id}`} class="name">{p.name}</H>
+        <p class="price">{p.price}</p>
+        <p class="blurb">{p.blurb}</p>
+        <ul>
+          {p.points.map((t) => (
+            <li>{t}</li>
+          ))}
+        </ul>
+        <a class:list={['btn', p.id === 'community' ? 'btn-primary' : 'btn-outline']} href={p.cta.href}>
+          {p.cta.label}
+        </a>
+      </article>
+    ))
+  }
+</div>
+
+<style>
+  .editions {
+    display: grid;
+    gap: 20px;
+  }
+  @media (min-width: 720px) {
+    .editions {
+      grid-template-columns: 1fr 1fr;
+    }
+  }
+  .plan {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 28px;
+    border: 1px solid var(--eg-line);
+    border-radius: 16px;
+    background: var(--eg-card);
+    color: var(--eg-fg-muted);
+  }
+  .name {
+    font-size: 20px;
+    color: var(--eg-fg);
+  }
+  .price {
+    font-family: var(--eg-font-head);
+    font-size: 36px;
+    font-weight: 700;
+    line-height: 1.1;
+    color: var(--eg-fg);
+  }
+  .blurb {
+    min-height: 3.2em;
+  }
+  ul {
+    flex: 1;
+    margin: 8px 0 0;
+    padding: 16px 0 0;
+    border-top: 1px solid var(--eg-line-soft);
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  li {
+    position: relative;
+    padding-left: 26px;
+    color: var(--eg-fg-body);
+  }
+  li::before {
+    content: '✓';
+    position: absolute;
+    left: 2px;
+    color: var(--eg-add);
+    font-weight: 700;
+  }
+  /* The first point of each plan is how it is licensed or run – the line people compare first. */
+  li:first-child {
+    font-weight: 600;
+    color: var(--eg-fg);
+  }
+  .btn {
+    margin-top: 20px;
+    align-self: flex-start;
+  }
+  .btn-outline {
+    border-color: var(--eg-line);
+    color: var(--eg-fg);
+  }
+  .btn-outline:hover {
+    border-color: var(--eg-link);
+    color: var(--eg-link);
+  }
+</style>

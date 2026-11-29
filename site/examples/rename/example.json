@@ -1,0 +1,13 @@
+{
+  "steps": [
+    { "args": ["export", "--version", "1.5.0"], "exit": 0, "stdoutIncludes": ["(shop 1.5.0, 2 variables"] },
+    { "args": ["check"], "exit": 3, "stdoutIncludes": ["v1.4.0 → v1.5.0", "MAIL_HOST", "→ SMTP_HOST", "exit 3 (sync required)"] },
+    {
+      "args": ["sync", "--non-interactive"],
+      "exit": 0,
+      "stdoutIncludes": ["MAIL_HOST → SMTP_HOST  value carried over", "check OK (exit 0)"],
+      "fileIncludes": { "path": ".env", "text": ["# envguard: version=1.5.0", "SMTP_HOST=smtp.example.com", "SMTP_PORT=2525"] }
+    },
+    { "args": ["check"], "exit": 0, "stdoutIncludes": ["up to date", "exit 0 (OK)"] }
+  ]
+}

@@ -1,0 +1,144 @@
+---
+title: Schema (env.schema.yaml)
+description: Every field of env.schema.yaml – kinds, validation, defaults, generated secrets, per-environment overrides, vault sources and $migrations.
+sidebar:
+  label: Schema
+---
+
+This page describes every field of `env.schema.yaml`, the single source of truth for your application's environment variables.
+
+The schema lives in your repository and is the same for PHP, WordPress, Node or anything else that reads `.env`. Only the variable name and `kind` are required. It is parsed as YAML 1.2, so `no` and `on` are strings, not booleans.
+
+```yaml
+# env.schema.yaml
+$schema: https://envguardhq.github.io/envguard/schema/v1.json   # editor autocomplete and validation
+
+APP_KEY:
+  kind: secret
+  generate: base64:32
+
+MAILER:
+  kind: select
+  options: [smtp, ses, log]
+  default: smtp
+  label: How e-mail is sent
+  since: 1.30.0
+
+SMTP_PORT:
+  kind: port
+  default: 587
+
+SENTRY_DSN:
+  kind: url
+  required: false
+  env:
+    prod: { required: true }               # required only in prod
+
+PAYMENT_API_KEY:
+  kind: string
+  pattern: ^sk_(live|test)_
+  source: vault:payments/gateway           # value comes from the vault
+
+$migrations:
+  - { since: 1.18.0, rename: MAIL_HOST, to: SMTP_HOST }
+  - { since: 1.30.0, remove: LEGACY_CACHE, reason: Replaced by Redis }
+```
+
+## Variable names
+
+Each top-level key is a variable name as it appears in `.env`: letters, digits and `_`, not starting with a digit. `__proto__`, `constructor` and `prototype` are rejected. Keys starting with `$` are reserved for EnvGuard (`$schema`, `$migrations`) and never clash with a variable.
+
+## Fields
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `kind` | yes | Value type, see [Kinds](#kinds). |
+| `required` | no (default `true`) | Whether the variable must have a non-empty value. |
+| `default` | no | Default value (string, number or boolean). `sync` offers it; see [`defaults`](/docs/reference/envguardrc/#defaults-write-or-skip) for whether it is written to `.env`. |
+| `options` | with `select` | Allowed values, a non-empty list of strings. |
+| `pattern` | no | Regular expression the value must match (Unicode flag). |
+| `min`, `max` | no | `number`, `port`: smallest and largest value. `string`, `secret`: shortest and longest length. |
+| `generate` | no, `secret` only | `sync` generates a missing value: `hex:N`, `base64:N`, `base64url:N` (N random bytes), `alnum:N` (N characters) or `uuid` (UUIDv4). Existing values are never replaced. |
+| `label` | no | Short human name, shown by `sync` and the web UI. |
+| `hint` | no | Help text shown when asking for the value. |
+| `placeholder` | no | Example shown in the empty input field. |
+| `env` | no | Per-environment overrides of `required` and `default`, see [Per-environment overrides](#per-environment-overrides). |
+| `source` | no | `vault:<path>`: `sync` takes the value from the EnvGuard vault. See [Vault](/docs/guides/vault/). |
+| `since` | no | Version that added the variable. Shown in the Release Diff. |
+| `deprecated` | no | Version or note. `sync` offers to comment the variable out. |
+
+A `default` must itself be a valid value (for `select`, one of the `options`). A field EnvGuard does not know produces a warning and is ignored.
+
+## Kinds
+
+| Kind | Valid values |
+| --- | --- |
+| `secret` | Any string. Never printed by the CLI, never sent to the server except the vault; compared only by HMAC fingerprints. |
+| `select` | One of `options`. `sync` shows a picker with the default pre-selected. |
+| `string` | Any string. |
+| `url` | An absolute URL with a scheme, e.g. `https://example.com` or `redis://cache:6379`. |
+| `email` | An e-mail address. |
+| `number` | A decimal number, optionally with exponent (`1.5`, `-3`, `1e3`). |
+| `port` | A whole number from 1 to 65535. |
+| `boolean` | `true`, `false`, `1`, `0`, `yes`, `no`, `on`, `off` (any case). |
+
+An empty value counts as missing unless `required: false`. A variable with `source: vault:…` is treated like a secret in output, whatever its kind. Validation messages never repeat the value.
+
+## Per-environment overrides
+
+`env` maps an environment name to overrides of `required` and `default`. The environment of a profile is its `env =` setting in `.envguardrc`, or the profile name; `--env` on `check` and `sync` overrides it.
+
+```yaml
+SENTRY_DSN:
+  kind: url
+  required: false
+  env:
+    prod: { required: true }
+    staging: { default: https://sentry.example.com/1 }
+```
+
+`envguard schema lint` and `envguard check` warn when an override names an environment that no profile uses, because such an override never applies.
+
+## $migrations
+
+`$migrations` is a list of steps that a plain diff cannot infer. They are cumulative: a manifest carries all of them, ordered by `since`, so a `.env` several versions behind is migrated through every intermediate step.
+
+| Step | Fields | What `sync` does |
+| --- | --- | --- |
+| Rename | `since`, `rename` (old name), `to` (new name) | Carries the value over to the new name. |
+| Remove | `since`, `remove` (name), optional `reason` | Comments the line out (default), removes it, or keeps it (`--removed`). |
+
+```yaml
+$migrations:
+  - { since: 1.18.0, rename: MAIL_HOST, to: SMTP_HOST }
+  - { since: 1.30.0, remove: LEGACY_CACHE, reason: Replaced by Redis }
+```
+
+## Versions
+
+`since` values are semver and compared as versions, not text: `1.30.0` is newer than `1.4.0`. Quote short versions: unquoted `1.30` is the YAML number `1.3`, and the schema reports it as an error.
+
+## YAML pitfalls
+
+`envguard schema lint` warns about unquoted values that other YAML tools read differently, such as `08`, `1e3` or `yes`. Quote them (`default: "08"`). Run it in CI:
+
+```bash
+envguard schema lint --strict
+```
+
+## Editor support
+
+The JSON Schema for `env.schema.yaml` gives autocomplete and validation in VS Code (with the YAML extension) and other editors. Point `$schema` at it, as in the first example on this page, or at a local copy:
+
+```yaml
+$schema: ./schema/envguard-schema-v1.json
+```
+
+`$schema` is for editors only; EnvGuard ignores its value. The file is [`schema/envguard-schema-v1.json`](https://github.com/envguardhq/envguard/blob/main/schema/envguard-schema-v1.json) in the repository.
+
+## Related
+
+- [Manifest](/docs/reference/manifest/): what `envguard export` compiles the schema into.
+- [TypeScript types](/docs/guides/typescript/): a typed loader generated from the schema.
+- [Adopt in an existing project](/docs/getting-started/existing-project/): a first schema from an existing `.env`.
+- Examples: [rename a variable](/docs/examples/rename/), [remove a variable](/docs/examples/remove/), [generate secrets](/docs/examples/generate-secrets/), [per-environment rules](/docs/examples/per-environment/), [secret from the vault](/docs/examples/vault-source/).

@@ -1,0 +1,14 @@
+{
+  "needsServer": true,
+  "steps": [
+    { "args": ["export", "--version", "1.30.0"], "exit": 0, "stdoutIncludes": ["(shop-backend 1.30.0, 2 variables"] },
+    { "args": ["check", "--profile", "prod"], "exit": 3, "stdoutIncludes": ["PAYMENT_API_KEY"] },
+    {
+      "args": ["sync", "--profile", "prod", "--non-interactive", "--confirm", "prod"],
+      "exit": 0,
+      "stdoutIncludes": ["PAYMENT_API_KEY  from vault payments/gateway", "check OK (exit 0)"],
+      "fileIncludes": { "path": "prod.env", "text": ["PAYMENT_API_KEY="] }
+    },
+    { "args": ["check", "--profile", "prod"], "exit": 0, "stdoutIncludes": ["up to date"] }
+  ]
+}

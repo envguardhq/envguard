@@ -1,0 +1,146 @@
+---
+title: Self-hosting the server
+description: Run envguard-server with Docker Compose and PostgreSQL on your own infrastructure – configuration, first admin, demo data, backups and upgrades.
+sidebar:
+  label: Self-hosting
+---
+
+This page shows how to run the EnvGuard server – manifest registry, web UI, vault and Send – on your own infrastructure.
+
+The server is optional: the CLI works without it. You need it for a team web UI, published manifests, snapshots, the vault and Send. It is one Docker image plus PostgreSQL in your network. There is no SaaS account and nothing calls home.
+
+## Try it locally first
+
+From a clone of the repository (Node.js 22+, pnpm, Docker):
+
+```bash
+git clone https://github.com/envguardhq/envguard.git && cd envguard
+pnpm install
+pnpm docker:up     # PostgreSQL + server with the web UI on http://localhost:8080
+pnpm docker:seed   # demo: admin, project shop-backend, versions 1.2.0 and 1.30.0, tokens
+```
+
+`docker:seed` prints the admin password and the tokens **only once**. Sign-in always takes the password plus a code from an authenticator app. The repository's `compose.yaml` is for local use only (fixed database password, ports on `127.0.0.1`).
+
+## Docker Compose
+
+An example production setup derived from the repository's `compose.yaml`. Adjust it to your environment; replace every `change-me` and put a TLS-terminating reverse proxy in front.
+
+```yaml
+# compose.yaml – example
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: envguard
+      POSTGRES_USER: envguard
+      POSTGRES_PASSWORD: change-me
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U envguard -d envguard"]
+      interval: 5s
+      retries: 30
+    restart: unless-stopped
+
+  server:
+    image: ghcr.io/envguardhq/envguard-server:1.0.0   # pin a release
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://envguard:change-me@postgres:5432/envguard
+      ENVGUARD_PUBLIC_URL: https://envguard.example.com
+      ENVGUARD_TRUST_PROXY: "1"        # only behind a proxy that sets X-Forwarded-For
+    ports:
+      - "127.0.0.1:8080:8080"          # the reverse proxy connects here
+    volumes:
+      - envguard-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+volumes:
+  pgdata: {}
+  envguard-data: {}
+```
+
+```bash
+docker compose up -d
+docker compose logs -f server
+```
+
+On start the server applies pending database migrations, then listens on port 8080. The container runs as user `node` (uid 1000) with a read-only file system and no capabilities.
+
+Serve it over HTTPS: the CLI sends tokens only to `https://` registries (plain `http://` only to localhost), and sessions and passkeys need a secure origin.
+
+## Configuration
+
+| Variable | Meaning |
+| --- | --- |
+| `DATABASE_URL` | Required. `postgres://user:password@host:5432/envguard`. PostgreSQL is the only supported database. |
+| `ENVGUARD_PUBLIC_URL` | The URL users open, e.g. `https://envguard.example.com`. Used for passkeys, SSO redirects and device-login links. |
+| `ENVGUARD_DATA_DIR` | Directory for the vault root key (`root.key`), the server key (`server.key`) and Send ciphertexts (`send/`). `/data` in the image. |
+| `ENVGUARD_ROOT_KEY`, `ENVGUARD_ROOT_KEY_FILE` | Provide the vault root key instead of `<data dir>/root.key`. |
+| `ENVGUARD_SERVER_KEY`, `ENVGUARD_SERVER_KEY_FILE` | Provide the server key (encrypts TOTP secrets) instead of `<data dir>/server.key`, which is created on first start. |
+| `ENVGUARD_TRUST_PROXY` | `1`: take the client IP from `X-Forwarded-For`. Set it only behind a proxy that overwrites that header. |
+| `ENVGUARD_LICENSE`, `ENVGUARD_LICENSE_FILE` | Enterprise licence key, or a file with it; default `<data dir>/license.key`. See [Enterprise](/docs/enterprise/). |
+| `PORT`, `HOST` | Listen address. `8080` and `0.0.0.0` in the image. |
+
+## First admin and projects
+
+There is no default password. Create the first admin on the server; the temporary password is printed once:
+
+```bash
+docker compose run --rm server create-admin --email admin@example.com
+```
+
+At the first sign-in you set a new password and enrol an authenticator app. Then create projects, users and tokens in the web UI. Other server commands:
+
+| Command | Does |
+| --- | --- |
+| `migrate [--dry-run]` | Apply (or list) pending migrations. `serve` does this on start. |
+| `create-project <slug>` | Create a project before any user exists. |
+| `create-token --project <slug> --scopes a,b [--env prod]` | Create a deploy token from the server shell (printed once). |
+| `seed-demo` | Demo data; only on an empty database. |
+| `recover` | Restore the vault root key from stdin, see [Vault](/docs/guides/vault/#backup-and-recovery). |
+| `reset-2fa --email <e-mail>` | Clear a user's TOTP, passkeys and sessions (lost phone, lost server key). |
+
+Run them with `docker compose run --rm server <command>`.
+
+## Connect the CLI
+
+Create a personal token in the web (Tokens → Personal), then:
+
+```bash
+envguard login --registry https://envguard.example.com
+envguard export --version 1.0.0 --publish
+```
+
+Set `registry` and `project` in the project `.envguardrc`. In CI, use a deploy token in `ENVGUARD_TOKEN`; see [Deploy integration](/docs/guides/deploy/#publishing-manifests-at-release-time).
+
+## Backups
+
+Back up two things, separately:
+
+- **The database** (`pg_dump`): projects, manifests, users, tokens (as hashes), audit log, encrypted vault values.
+- **The data volume** (`/data`): `root.key`, `server.key`, Send files. Keep it apart from database backups: a database backup alone cannot decrypt the vault.
+
+Before enabling the vault you also make a recovery backup of the root key (a recovery key or Shamir shares), see [Vault](/docs/guides/vault/).
+
+## Upgrades
+
+Pull the new image tag and restart. Migrations only go forward and run on start; one instance at a time applies them. Read the release notes on [GitHub Releases](https://github.com/envguardhq/envguard/releases) before a major upgrade.
+
+## On the roadmap
+
+Automatic database backup before upgrades, high-availability setups (multiple instances), an offline installation bundle (Enterprise).
+
+## Related
+
+- [Security](/security/): what the server stores and how.
+- [Vault](/docs/guides/vault/) and [Send](/docs/guides/send/).

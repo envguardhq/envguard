@@ -1,0 +1,59 @@
+---
+title: SSO (OIDC)
+description: Sign in to the EnvGuard web UI through your company identity provider with OpenID Connect – setup, group → role mapping, account linking and enforced SSO. Enterprise.
+---
+
+This page shows how to let users sign in to the EnvGuard web UI through your identity provider (IdP) with OpenID Connect. Enterprise edition.
+
+Supported: any OIDC provider with discovery, for example Keycloak, Microsoft Entra ID, Google, Okta and authentik. Tested end to end with Keycloak and authentik; Entra ID and Okta have not been verified against a real tenant yet.
+
+## Before you start
+
+`ENVGUARD_PUBLIC_URL` must be set on the server (for example `https://envguard.example.com`). The redirect URI is built only from it, never from the request's `Host` header; without it a provider cannot be added. See [Self-hosting](/docs/guides/self-hosting/#configuration).
+
+## Add a provider
+
+In the web UI, as admin: **Users → SSO → Add provider**.
+
+| Field | Meaning |
+| --- | --- |
+| Provider, Short name | Display name and the short name used in the sign-in address (lower-case letters and dashes). |
+| Issuer URL | Exactly as the IdP publishes it. Some (authentik, Auth0) end with `/`; it is compared byte for byte. |
+| Client ID, client secret | From the IdP. The secret is stored encrypted and never shown again. |
+| Groups claim | The ID token claim with the user's groups. |
+| Groups → roles | Rules mapping an IdP group to Maintainer, Operator or Viewer. The highest matching role wins. |
+| Role without a matching group | Role for new accounts that match no rule, or no access. |
+| Trust the IdP's e-mail | Treat the e-mail as verified even without `email_verified` (Entra ID does not send it; authentik sends `false`). |
+| Link existing accounts by verified e-mail | Off by default. |
+
+Register the URIs shown in the panel in your IdP:
+
+- **Redirect URI** – the callback for sign-in.
+- **After sign-out** – `ENVGUARD_PUBLIC_URL/`, the post-logout redirect URI (Keycloak: *Valid post logout redirect URIs*; authentik: a redirect URI of type *logout*, and the invalidation flow `default-invalidation-flow` so the IdP session ends too).
+
+## Accounts and roles
+
+- The first SSO sign-in creates the account (just in time) with the role from the group mapping, or the default role. Without a match and without a default role there is no access. Without a trusted e-mail no account is created.
+- At every SSO sign-in the role follows the matching group. SSO never creates or changes an **admin**: admins are local accounts or accounts linked by the admin.
+- Accounts are identified by provider and subject (`sub`), never by e-mail alone. Linking an existing account by e-mail is off by default and never links into an admin or a disabled account.
+- A signed-in user can link their own account to the IdP (**Link my account** next to the provider). It asks for a fresh second factor and then a sign-in at the IdP, which proves both sides.
+- MFA for SSO sessions is done by the IdP. Signing in to the same account with a password always requires EnvGuard's 2FA.
+- Sensitive actions (showing a vault value, creating tokens) ask the IdP to authenticate again and accept only a fresh sign-in of the same identity.
+- Signing out also signs out of the IdP when it supports it (RP-initiated logout). Google has no such endpoint; then only the EnvGuard session ends.
+
+## SSO only
+
+**Switch SSO only on** can be used only from a session signed in through SSO (which proves it works). Then passwords and passkeys are refused for everyone except admins, who keep local sign-in as emergency access if the IdP is down.
+
+## Licence
+
+After the licence expires, SSO sign-in keeps working and settings are read-only. Without a valid licence SSO is off and "SSO only" is ignored; local admins can always sign in.
+
+## On the roadmap
+
+SAML 2.0, mapping IdP groups to per-project or per-environment grants, back-channel logout initiated by the IdP.
+
+## Related
+
+- [SCIM 2.0](/docs/enterprise/scim/): create and disable accounts from the directory.
+- [Device login](/docs/enterprise/device-login/): CLI sign-in through SSO.

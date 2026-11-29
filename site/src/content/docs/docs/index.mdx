@@ -1,0 +1,54 @@
+---
+title: Introduction
+description: What EnvGuard does and the concepts you need – schema, manifest, registry, profile, driver and environment.
+---
+
+This page explains what EnvGuard does and the few concepts the rest of the documentation relies on.
+
+EnvGuard keeps an application's `.env` in sync with every release. A new version adds a variable, renames another and drops a third; the deploy passes and the app crashes on a missing `PAYMENT_API_KEY`, or someone edits production `.env` by hand. EnvGuard catches this **before** the deploy:
+
+- It knows what changed between two versions: added, changed, renamed and removed variables.
+- It knows what is missing or invalid in one specific `.env` on one specific server.
+- It fixes it: generates secrets, carries values over on rename, takes keys from the vault and asks for the rest (or reads them from `--answers` in CI).
+- It touches nothing else: comments, ordering and unknown lines stay byte-for-byte identical.
+
+Your `.env` stays on the server where it always was. EnvGuard does not change how you deploy; it adds a check before the deploy. The CLI works without any server; the optional server (one Docker image plus PostgreSQL) runs on your infrastructure.
+
+## How it works
+
+1. **Schema.** `env.schema.yaml` in your repository is the single source of truth.
+2. **Manifest.** At release time, `envguard export` compiles the schema into an immutable manifest for that version, including migrations such as renames.
+3. **Check.** `envguard check` compares the target `.env` with the manifest and returns an [exit code](/docs/reference/exit-codes/) your deploy script acts on.
+4. **Sync.** `envguard sync` makes a backup and fills in what is missing. Secret values are never printed.
+
+## Concepts
+
+| Term | What it is |
+| --- | --- |
+| **Schema** | `env.schema.yaml`: every variable with its `kind` and optional rules, defaults and migrations. Only the name and `kind` are required. [Reference](/docs/reference/schema/) |
+| **Manifest** | `env.manifest.json`: the schema compiled for one version. Never changes once published. [Reference](/docs/reference/manifest/) |
+| **Registry** | The EnvGuard server's store of published manifests. Optional; without it the CLI reads the local manifest file. [Self-hosting](/docs/guides/self-hosting/) |
+| **Profile** | A named target in `.envguardrc`, such as `local`, `staging` or `prod`: where its `.env` lives and how to reach it. [Reference](/docs/reference/envguardrc/) |
+| **Driver** | How a profile's `.env` is read and written: `file` (on this machine) or `ssh` (on a server, using your system `ssh`). [SSH targets](/docs/guides/ssh/) |
+| **Environment** | The name used for per-environment rules, tokens and snapshots. The profile name unless the profile sets `env =`. |
+
+The basic rule: **`.env` is not edited by hand.** A change starts in `env.schema.yaml`, continues with `envguard export` and ends with `envguard sync`.
+
+## What is in the box
+
+| Part | What it does |
+| --- | --- |
+| CLI `envguard` | `init`, `export`, `codegen`, `schema lint`, `check`, `sync`, `diff`, `config`, `send`, `login`, `ui`. Drivers `file` and `ssh`. [All commands](/docs/reference/cli/) |
+| Local UI `envguard ui` | Release Diff and Environment Inspector in the browser, without a server, on `127.0.0.1`. [Local UI](/docs/guides/local-ui/) |
+| Server and web | Manifest registry, users and roles, tokens, 2FA, audit log, environment snapshots (fingerprints only). [Self-hosting](/docs/guides/self-hosting/) |
+| Vault | Encrypted secrets with versions; `sync` fetches them via `source: vault:…`. [Vault](/docs/guides/vault/) |
+| Send | One-time links for a file or text, encrypted on the client. [Send](/docs/guides/send/) |
+
+The core is open source under AGPL-3.0. Enterprise adds SSO, SCIM, approvals and audit export; see [Enterprise](/docs/enterprise/) and [Pricing](/pricing/). How secrets are protected is described on the [Security](/security/) page.
+
+## Next steps
+
+- [Installation](/docs/getting-started/installation/)
+- [Quick start](/docs/getting-started/quick-start/) for a new project
+- [Adopt in an existing project](/docs/getting-started/existing-project/) that already has a `.env`
+- [Examples](/docs/examples/shop-backend/): complete recipes; the runnable ones are checked against the real CLI

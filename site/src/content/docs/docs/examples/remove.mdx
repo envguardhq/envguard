@@ -1,0 +1,149 @@
+---
+title: Remove a variable safely
+description: Retire LEGACY_CACHE with a $migrations remove step – check warns (exit 5 with --strict), sync comments the line out and keeps a backup.
+sidebar:
+  label: Remove a variable
+---
+
+import { Code } from '@astrojs/starlight/components';
+import schema from '../../../../../examples/remove/env.schema.yaml?raw';
+import rc from '../../../../../examples/remove/.envguardrc?raw';
+import before from '../../../../../examples/remove/.env.before?raw';
+
+This example retires a variable in version 2.0.0 without deleting anyone's value by surprise.
+
+## Situation
+
+Version 2.0.0 replaces Memcached with Redis, so `LEGACY_CACHE` is no longer read. Simply dropping it from the schema would leave the line in every `.env` as an unknown extra. A `remove` step in `$migrations` marks it deprecated, with a reason, and lets `sync` clean it up.
+
+## Files
+
+<Code code={schema} lang="yaml" title="env.schema.yaml" />
+
+<Code code={rc} lang="ini" title=".envguardrc" />
+
+The `.env` before the upgrade:
+
+<Code code={before} lang="ini" title=".env" />
+
+## Commands and output
+
+```bash
+envguard export --version 2.0.0
+```
+
+```text
+Wrote /home/me/remove/env.manifest.json (shop 2.0.0, 1 variables, sha256 4ec5c2bbeb38)
+```
+
+A deprecated variable is a warning, not an error. `check` exits 0:
+
+```bash
+envguard check
+```
+
+```text
+◆ EnvGuard · shop
+  target   file:///home/me/remove/.env
+  version  v1.9.0 → v2.0.0
+
+  ! LEGACY_CACHE   deprecated since v2.0.0 · Replaced by Redis
+  ✓ 1 more variable OK
+
+  1 deprecated
+  exit 0 (OK)
+```
+
+With `--strict`, warnings fail the run with exit code 5:
+
+```bash
+envguard check --strict
+```
+
+```text
+◆ EnvGuard · shop
+  target   file:///home/me/remove/.env
+  version  v1.9.0 → v2.0.0
+
+  ! LEGACY_CACHE   deprecated since v2.0.0 · Replaced by Redis
+  ✓ 1 more variable OK
+
+  1 deprecated
+  exit 5 (warnings only)
+```
+
+Preview the sync. `--dry-run` writes nothing:
+
+```bash
+envguard sync --non-interactive --dry-run
+```
+
+```text
+┌  EnvGuard sync · shop → v2.0.0
+│  target   file:///home/me/remove/.env
+│
+◇  LEGACY_CACHE  commented out (deprecated since v2.0.0: Replaced by Redis)
+│
+└  Dry run – nothing was written
+```
+
+Sync. Exit code 0:
+
+```bash
+envguard sync --non-interactive
+```
+
+```text
+┌  EnvGuard sync · shop → v2.0.0
+│  target   file:///home/me/remove/.env
+│
+◇  LEGACY_CACHE  commented out (deprecated since v2.0.0: Replaced by Redis)
+│
+◇  Backup created .env.bak.20261129T151052Z
+◇  Written file:///home/me/remove/.env
+└  ✓ check OK (exit 0)
+```
+
+The line is commented out, not deleted, so the old value is still there if you need it:
+
+```ini title=".env"
+# envguard: version=2.0.0 synced=2026-11-29T15:10Z
+REDIS_URL=redis://cache.example.com:6379
+# [envguard] deprecated since 2.0.0: Replaced by Redis
+# LEGACY_CACHE=memcached://127.0.0.1:11211
+```
+
+```bash
+envguard check --strict
+```
+
+```text
+◆ EnvGuard · shop
+  target   file:///home/me/remove/.env
+  version  v2.0.0 → v2.0.0
+
+  ✓ 1 variable OK
+
+  up to date
+  exit 0 (OK)
+```
+
+## Other choices
+
+`--removed` decides what `sync` does with a deprecated variable:
+
+| Value | Effect |
+| --- | --- |
+| `comment` | Comment the line out with the reason (default, shown above). |
+| `remove` | Delete the line. The backup still has it. |
+| `keep` | Leave the line as it is. |
+
+```bash
+envguard sync --non-interactive --removed remove
+```
+
+## Related
+
+- [Schema: $migrations](/docs/reference/schema/#migrations)
+- [Rename a variable](/docs/examples/rename/)
+- [Exit codes](/docs/reference/exit-codes/): 5 for warnings with `--strict`.

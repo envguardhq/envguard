@@ -1,0 +1,80 @@
+@import '@fontsource-variable/inter';
+@import '@fontsource/space-grotesk/500.css';
+@import '@fontsource/space-grotesk/700.css';
+@import '@fontsource-variable/jetbrains-mono';
+
+/* Brand colours. Navy is also the surface of the always-dark blocks (hero, CTA, headers on navy). */
+:root {
+  --eg-navy: #0b1220;
+  --eg-navy-active: #1e2a44;
+  --eg-indigo: #4f46e5;
+  --eg-indigo-2: #6366f1;
+
+  --eg-font-body: 'Inter Variable', system-ui, sans-serif;
+  --eg-font-head: 'Space Grotesk', 'Inter Variable', system-ui, sans-serif;
+  --eg-font-mono: 'JetBrains Mono Variable', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+}
+
+/* Semantic colours, light theme. The dark set below follows data-theme (src/scripts/theme.ts). */
+:root {
+  --eg-bg: #fff;
+  --eg-bg-alt: #f6f7f9; /* alternating bands, footer */
+  --eg-card: #fff;
+  --eg-line: #e4e7ec;
+  --eg-line-soft: #eef0f3; /* dividers inside cards */
+  --eg-line-strong: #c4cad4;
+  --eg-fg: var(--eg-navy); /* headings, emphasis */
+  --eg-fg-body: #344054;
+  --eg-fg-muted: #475467;
+  --eg-fg-subtle: #667085;
+  --eg-link: var(--eg-indigo);
+  --eg-link-hover: #3730a3;
+  /* Ring around dark blocks (terminals, code, navy cards): only needed where the page is dark too. */
+  --eg-edge: transparent;
+
+  --eg-add-bg: #ecfdf3;
+  --eg-chg-bg: #fffaeb;
+  --eg-ren-bg: #eef4ff;
+  --eg-rem-bg: #fef3f2;
+  --eg-sec-bg: #f4f3ff;
+}
+
+/* Diff colours for light backgrounds. The hero grid is dark in both themes and tints these itself
+   (src/scripts/env-grid.ts), so it keeps the light set in the dark theme too. */
+:root,
+#env-grid {
+  --eg-add: #067647;
+  --eg-chg: #b54708;
+  --eg-ren: #3538cd;
+  --eg-rem: #b42318;
+  --eg-sec: #5925dc;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --eg-bg: #0b1220;
+  --eg-bg-alt: #0f1729;
+  --eg-card: #131c2e;
+  --eg-line: #1f2a3f;
+  --eg-line-soft: #1f2a3f;
+  --eg-line-strong: #2e3b55;
+  --eg-fg: #e6eaf2;
+  --eg-fg-body: #c9d1dd;
+  --eg-fg-muted: #98a2b3;
+  --eg-fg-subtle: #98a2b3;
+  --eg-link: #818cf8;
+  --eg-link-hover: #a5b4fc;
+  --eg-edge: #1f2a3f;
+
+  /* Lighter tints of the diff hues (the terminal colours), AA on the dark cards. */
+  --eg-add: #4ade80;
+  --eg-chg: #fbbf24;
+  --eg-ren: #a5b4fc;
+  --eg-rem: #f87171;
+  --eg-sec: #c4b5fd;
+  --eg-add-bg: color-mix(in srgb, #4ade80 12%, transparent);
+  --eg-chg-bg: color-mix(in srgb, #fbbf24 12%, transparent);
+  --eg-ren-bg: color-mix(in srgb, #a5b4fc 12%, transparent);
+  --eg-rem-bg: color-mix(in srgb, #f87171 12%, transparent);
+  --eg-sec-bg: color-mix(in srgb, #c4b5fd 12%, transparent);
+}

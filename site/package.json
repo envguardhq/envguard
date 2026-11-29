@@ -1,0 +1,27 @@
+{
+  "name": "envguard-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro check && astro build",
+    "examples": "node scripts/check-examples.mjs",
+    "preview": "astro preview",
+    "shots": "node scripts/shots.mjs",
+    "smoke": "node scripts/smoke.mjs",
+    "test": "node --test \"test/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@astrojs/starlight": "^0.43.2",
+    "@fontsource-variable/inter": "^5.3.0",
+    "@fontsource-variable/jetbrains-mono": "^5.3.0",
+    "@fontsource/space-grotesk": "^5.3.0",
+    "astro": "^7.4.13"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.12",
+    "sharp": "^0.35.5",
+    "starlight-links-validator": "0.27.1",
+    "typescript": "^6.0.3"
+  }
+}

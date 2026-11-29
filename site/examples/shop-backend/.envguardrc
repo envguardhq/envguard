@@ -1,0 +1,21 @@
+; Project config – committed to git, never contains tokens.
+project  = shop-backend
+manifest = ./dist/env.manifest.json
+
+[profile.local]
+driver   = file
+path     = ./.env
+defaults = skip
+
+[profile.staging]
+driver = ssh
+host   = deploy@staging.example.com
+path   = /srv/shop/.env
+
+[profile.prod]
+driver  = ssh
+host    = deploy@app1.example.com
+path    = /srv/shop/.env
+sudo    = shop
+confirm = true
+env     = prod   ; name used for `env:` overrides in env.schema.yaml, tokens and snapshots

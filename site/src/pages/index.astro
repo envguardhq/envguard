@@ -1,0 +1,817 @@
+---
+import { Code } from '@astrojs/starlight/components';
+import Base from '../layouts/Base.astro';
+import CopyCommand from '../components/CopyCommand.astro';
+import Terminal from '../components/Terminal.astro';
+import DarkCode from '../components/DarkCode.astro';
+import Shot from '../components/Shot.astro';
+import releaseDiff from '../assets/shots/ReleaseDiff.webp';
+import inspector from '../assets/shots/Inspector.webp';
+import projects from '../assets/shots/Projects.webp';
+import vault from '../assets/shots/Vault.webp';
+import audit from '../assets/shots/Audit.webp';
+import EditionCards from '../components/EditionCards.astro';
+import { EXIT_CODES } from '../data/exit-codes.ts';
+import { GITHUB_URL, withBase } from '../config.ts';
+
+const quickStart = withBase('/docs/getting-started/quick-start/');
+
+// From README.md → "How it works".
+const schemaYaml = `APP_KEY:
+  kind: secret
+  generate: base64:32              # sync generates it
+
+MAILER:
+  kind: select
+  options: [smtp, ses, log]
+  default: smtp
+  since: 1.30.0
+
+PAYMENT_API_KEY:
+  kind: string
+  pattern: ^sk_(live|test)_
+  source: vault:payments/gateway   # value comes from the vault, not the operator
+
+SENTRY_DSN:
+  kind: url
+  required: false
+  env:
+    prod: { required: true }       # required only in prod
+
+$migrations:
+  - { since: 1.18.0, rename: MAIL_HOST, to: SMTP_HOST }    # value is carried over
+  - { since: 1.30.0, remove: LEGACY_CACHE, reason: Replaced by Redis }`;
+
+const deploySh = `envguard check --profile prod --to "$VERSION"
+case $? in
+  0) ;;                                                     # all good
+  3) envguard sync --profile prod --to "$VERSION" \\
+       --non-interactive --answers /secure/prod.json ;;     # needs sync
+  9) echo "waiting for approval (Enterprise)" >&2; exit 1 ;; # a second person approves in the web UI
+  *) exit 1 ;;                                              # invalid values, target unreachable…
+esac`;
+
+// Terminal output below is from real runs of CLI 1.0.0 in a copy of examples/shop-backend
+// (manifest exported as 1.30.0, APP_KEY and PAYMENT_API_KEY removed from .env).
+// Only the working directory was replaced with /home/dev/shop-backend.
+const diffOut = [
+  { text: '$ envguard diff --from history/env.manifest-1.2.0.json --manifest dist/env.manifest.json', tone: 'dim' },
+  { text: '' },
+  { text: '◆ EnvGuard · shop-backend  v1.2.0 → v1.30.0', tone: 'ren' },
+  { text: '' },
+  { text: '  + MAILER           added    select', tone: 'add' },
+  { text: '  + QUEUE_DRIVER     added    select', tone: 'add' },
+  { text: '  + SENTRY_DSN       added    url', tone: 'add' },
+  { text: '  ~ DATABASE_URL     changed  placeholder: – → postgres://user:pass@host:5432/db', tone: 'chg' },
+  { text: '  ~ LOG_LEVEL        changed  options: ["debug","info","warn","error"] → ["trace","debug","info","warn","error"]', tone: 'chg' },
+  { text: '  ~ PAYMENT_API_KEY  changed  label: – → Payment gateway key, source: – → vault:payments/gateway', tone: 'chg' },
+  { text: '  ~ SESSION_TTL      changed  default: 3600 → 7200, min: – → 300', tone: 'chg' },
+  { text: '  → MAIL_HOST        renamed  → SMTP_HOST (since v1.18.0)', tone: 'ren' },
+  { text: '  - LEGACY_CACHE     removed  since v1.30.0 · Replaced by Redis', tone: 'rem' },
+  { text: '' },
+  { text: '  3 added · 4 changed · 1 renamed · 1 removed · 3 unchanged' },
+] as const;
+
+const exportOut = [
+  { text: '$ envguard export --version 1.30.0', tone: 'dim' },
+  { text: 'Wrote /home/dev/shop-backend/dist/env.manifest.json (shop-backend 1.30.0, 11 variables, sha256 cb37051c9a3e)' },
+] as const;
+
+const checkOut = [
+  { text: '$ envguard check --profile local', tone: 'dim' },
+  { text: '◆ EnvGuard · shop-backend', tone: 'ren' },
+  { text: '  target   file:///home/dev/shop-backend/.env' },
+  { text: '  version  v1.2.0 → v1.30.0' },
+  { text: '' },
+  { text: '  ✗ APP_KEY          missing    secret · will be generated', tone: 'rem' },
+  { text: '  → MAIL_HOST        rename     → SMTP_HOST', tone: 'ren' },
+  { text: '  ✗ PAYMENT_API_KEY  missing    string · external key', tone: 'rem' },
+  { text: '  ! LEGACY_CACHE     deprecated since v1.30.0 · Replaced by Redis', tone: 'chg' },
+  { text: '  ✓ 8 more variables OK', tone: 'ok' },
+  { text: '' },
+  { text: '  2 missing · 1 migration · 1 deprecated' },
+  { text: '  Next: envguard sync --profile local --to 1.30.0', tone: 'dim' },
+  { text: '  exit 3 (sync required)', tone: 'chg' },
+] as const;
+
+const exitTone = (code: number) => (code === 0 ? 'add' : code >= 3 && code <= 5 ? 'chg' : code === 9 ? 'ren' : 'rem');
+---
+
+<Base
+  title="EnvGuard – keep your .env in sync with every release"
+  description="Self-hosted, open-source tool that checks and syncs .env files at deploy time: schema in code, an immutable manifest per version, safe writes with backups."
+  dark
+>
+  <section id="hero" class="hero" aria-labelledby="hero-title">
+    <canvas id="env-grid" aria-hidden="true"></canvas>
+    <div class="container hero-inner">
+      <p class="badge">Self-hosted · Open source</p>
+      <h1 id="hero-title">Keep your <code>.env</code> in sync with every&nbsp;release.</h1>
+      <p class="lead">Schema in code · immutable manifest per version · safe check &amp; sync at deploy time</p>
+      <p class="local">Runs on your infrastructure – your values never leave it.</p>
+      <CopyCommand command="npx @envguardhq/cli init" />
+      <div class="actions">
+        <a class="btn btn-primary" href={quickStart}>Get started</a>
+        <a class="btn btn-ghost" href={GITHUB_URL}>View on GitHub</a>
+      </div>
+    </div>
+  </section>
+
+  <section id="problem" class="section" aria-labelledby="problem-title">
+    <div class="container split">
+      <div class="prose">
+        <p class="eyebrow">The problem</p>
+        <h2 id="problem-title">The deploy passes. Then the app crashes.</h2>
+        <p>
+          A new release adds a variable, renames another and drops a third. The deploy passes, the app crashes on a
+          missing <code>PAYMENT_API_KEY</code>, and someone hand-edits <code>.env</code> in production.
+        </p>
+        <p>
+          EnvGuard catches this <strong>before</strong> the deploy. It knows what changed between two versions and
+          what is missing or invalid in the <code>.env</code> on a specific server.
+        </p>
+      </div>
+      <Terminal title="shop-backend · release diff" lines={diffOut} />
+    </div>
+  </section>
+
+  <section id="how" class="section alt" aria-labelledby="how-title">
+    <div class="container">
+      <p class="eyebrow">How it works</p>
+      <h2 id="how-title">Schema → Manifest → Check → Sync</h2>
+      <ol class="steps">
+        <li class="step">
+          <div class="step-text">
+            <span class="num">01</span>
+            <h3>Schema</h3>
+            <p><code>env.schema.yaml</code> in your repo is the single source of truth. Only the name and <code>kind</code> are required.</p>
+          </div>
+          <div class="code"><DarkCode><Code code={schemaYaml} lang="yaml" title="env.schema.yaml" /></DarkCode></div>
+        </li>
+        <li class="step">
+          <div class="step-text">
+            <span class="num">02</span>
+            <h3>Manifest</h3>
+            <p>
+              At release time, <code>envguard export</code> compiles the schema into an immutable manifest for that
+              version, including migrations such as renames.
+            </p>
+          </div>
+          <Terminal title="release pipeline" lines={exportOut} />
+        </li>
+        <li class="step">
+          <div class="step-text">
+            <span class="num">03</span>
+            <h3>Check</h3>
+            <p>
+              <code>envguard check</code> compares the target <code>.env</code> with the manifest and returns an exit
+              code your script can act on.
+            </p>
+          </div>
+          <Terminal title="envguard check" lines={checkOut} />
+        </li>
+        <li class="step">
+          <div class="step-text">
+            <span class="num">04</span>
+            <h3>Sync</h3>
+            <p>
+              <code>envguard sync</code> makes a backup and fills in what is missing. Secret values are never printed.
+              In CI it reads answers from <code>--answers</code> instead of asking.
+            </p>
+          </div>
+          <div class="code"><DarkCode><Code code={deploySh} lang="bash" title="deploy.sh" /></DarkCode></div>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <section id="screenshots" class="section" aria-labelledby="shots-title">
+    <div class="container">
+      <p class="eyebrow">Screenshots</p>
+      <h2 id="shots-title">Release Diff, Inspector, Vault and audit log</h2>
+      <div class="shots">
+        <div class="wide">
+          <Shot
+            wide
+            src={releaseDiff}
+            alt="Release Diff screen for the shop-backend project, upgrading from v1.2.0 to v1.30.0. Counters show 3 added, 4 changed, 1 renamed and 1 removed variable, and a deploy readiness panel offers the sync command and an operator checklist. Below, the added variables MAILER, QUEUE_DRIVER and SENTRY_DSN are listed with their options."
+            caption="Release Diff: what the move to a new version brings"
+          />
+        </div>
+        <Shot
+          src={inspector}
+          alt="Environment Inspector comparing a local .env at v1.30.0 with a prod .env at v1.2.0. Variables are listed with their status: different, missing in prod, or only in prod. Secret values appear only as short fingerprints, and passwords inside URLs are masked."
+          caption="Environment Inspector: one .env on one server, checked against a version"
+        />
+        <Shot
+          src={projects}
+          alt="Team server overview with the shop-backend project card showing the latest manifest v1.30.0, a recent activity list of vault, token and two-factor events, and a quick start with the CLI commands to connect a project."
+          caption="Team overview: projects, recent activity and tokens in one place"
+        />
+        <Shot
+          src={vault}
+          alt="Vault screen listing the secret payments/gateway for prod. The value is masked, with only a short fingerprint visible, and Show, Copy and New version buttons. A note says showing a value needs a fresh confirmation and is written to the audit log."
+          caption="Vault: encrypted secrets with versions, shown only after a fresh confirmation"
+        />
+        <Shot
+          src={audit}
+          alt="Audit log table with filters for sync, vault, send, sign-ins, tokens, publish and admin. Rows show who did what and to which target, such as vault value saved, vault enabled, token created, two-factor enabled and sign-in."
+          caption="Audit log: who did what, and when"
+        />
+      </div>
+    </div>
+  </section>
+
+  <section id="why" class="section alt" aria-labelledby="why-title">
+    <div class="container">
+      <p class="eyebrow">Why EnvGuard</p>
+      <h2 id="why-title">A check before the deploy, nothing more</h2>
+      <div class="why">
+        <article class="selfhosted">
+          <div>
+            <h3>Self-hosted</h3>
+            <p class="big">No SaaS and no cloud account.</p>
+          </div>
+          <ul>
+            <li>The CLI works without any server. The local UI runs in your browser, bound to <code>127.0.0.1</code>.</li>
+            <li>The team server is one Docker image plus PostgreSQL, inside your network.</li>
+            <li>Your <code>.env</code> stays on the server where it always was.</li>
+            <li>Secret values go nowhere except your own vault.</li>
+          </ul>
+          <p class="note">Prefer not to run it? Enterprise is also available as managed cloud.</p>
+        </article>
+        <dl class="facts">
+          <div>
+            <dt>Knows what changed</dt>
+            <dd>
+              Between two versions:
+              <span class="chip add">added</span>
+              <span class="chip chg">changed</span>
+              <span class="chip ren">renamed</span>
+              <span class="chip rem">removed</span>
+            </dd>
+          </div>
+          <div>
+            <dt>Knows what is missing or invalid</dt>
+            <dd>In a specific <code>.env</code> on a specific server.</dd>
+          </div>
+          <div>
+            <dt>Fixes it</dt>
+            <dd>
+              Generates secrets, carries values over on rename, pulls keys from the vault and asks for the rest (or
+              reads them from <code>--answers</code> in CI).
+            </dd>
+          </div>
+          <div>
+            <dt>Touches nothing else</dt>
+            <dd>Comments, ordering and unknown lines stay byte-for-byte identical.</dd>
+          </div>
+          <div>
+            <dt>Installs nothing on the server</dt>
+            <dd>Over SSH it only needs standard POSIX tools: <code>sh</code>, <code>cat</code>, <code>cp</code>, <code>mv</code>, <code>rm</code>, <code>mkdir</code> and <code>rmdir</code>.</dd>
+          </div>
+          <div>
+            <dt>Keeps your deploy</dt>
+            <dd>EnvGuard doesn't change how you deploy. It adds a check before the deploy.</dd>
+          </div>
+        </dl>
+        <div class="exits">
+          <h3>Stable exit codes, meant for scripts</h3>
+          <ul>
+            {
+              EXIT_CODES.map((e) => (
+                <li class={`chip ${exitTone(e.code)}`}>
+                  <b>{e.code}</b> {e.meaning}
+                </li>
+              ))
+            }
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="included" class="section" aria-labelledby="included-title">
+    <div class="container">
+      <p class="eyebrow">What's included</p>
+      <h2 id="included-title">One CLI, one server image</h2>
+      <dl class="included">
+        <div>
+          <dt>CLI <code>envguard</code></dt>
+          <dd>
+            <code>init</code> (schema from an existing <code>.env</code>), <code>export</code>, <code>codegen</code>
+            (TypeScript types), <code>schema lint</code>, <code>check</code>, <code>sync</code>, <code>diff</code>,
+            {' '}<code>config</code>, <code>send</code>, <code>login</code>, <code>ui</code>. Drivers <code>file</code> and
+            {' '}<code>ssh</code>.
+          </dd>
+        </div>
+        <div>
+          <dt>Local UI <code>envguard ui</code></dt>
+          <dd>Release Diff and Environment Inspector in the browser, without a server, bound to <code>127.0.0.1</code>.</dd>
+        </div>
+        <div>
+          <dt>Server &amp; web</dt>
+          <dd>
+            Manifest registry, users and roles, deploy and personal tokens, 2FA (TOTP and passkeys), audit log,
+            environment snapshots (HMAC fingerprints only, never values). English and Slovak.
+          </dd>
+        </div>
+        <div>
+          <dt>Vault</dt>
+          <dd>
+            Encrypted secrets with versions and rollback. <code>sync</code> fetches them itself via
+            {' '}<code>source: vault:…</code>. Reading or writing a value requires 2FA again. The vault is only enabled after
+            you confirm a backup of the root key.
+          </dd>
+        </div>
+        <div>
+          <dt>Send</dt>
+          <dd>
+            One-time links for a file or text. Encrypted in the browser. The key lives only after <code>#</code> in the
+            URL, so the server never sees it.
+          </dd>
+        </div>
+      </dl>
+    </div>
+  </section>
+
+  <section id="security" class="section alt" aria-labelledby="security-title">
+    <div class="container split">
+      <div class="prose">
+        <p class="eyebrow">Security</p>
+        <h2 id="security-title">Security, briefly</h2>
+        <p>EnvGuard handles secrets, so these rules are enforced in code and covered by tests.</p>
+        <p><a class="more" href={withBase('/security/')}>Read the security model →</a></p>
+      </div>
+      <ul class="rules">
+        <li>A secret value never goes to stdout, <code>--json</code>, logs, the audit log or error messages. The only place it is sent to the server is the vault.</li>
+        <li>Secrets are compared only by HMAC-SHA256 fingerprints, never by plain SHA-256.</li>
+        <li>Encryption goes through libsodium (XChaCha20-Poly1305). There is no home-grown crypto.</li>
+        <li>Writing <code>.env</code>: lock → etag check → backup <code>.env.bak.&lt;ts&gt;</code> → temp file + <code>fsync</code> + <code>rename</code>. The last 5 backups are kept.</li>
+        <li>Tokens are prefixed (<code>egp_</code>, <code>egd_</code>, <code>egc_</code>) and stored only as hashes. SSH never skips host key checking.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="editions" class="section" aria-labelledby="editions-title">
+    <div class="container">
+      <p class="eyebrow">Editions</p>
+      <h2 id="editions-title">Community and Enterprise</h2>
+      <EditionCards />
+      <p class="after-cards"><a class="more" href={withBase('/pricing/')}>Compare editions →</a></p>
+    </div>
+  </section>
+
+  <section id="cta" class="cta" aria-labelledby="cta-title">
+    <div class="container cta-inner">
+      <h2 id="cta-title">Add a check before your next deploy.</h2>
+      <p>Start from the <code>.env</code> you already have: <code>init</code> writes a schema from it.</p>
+      <CopyCommand command="npx @envguardhq/cli init" />
+      <div class="actions">
+        <a class="btn btn-primary" href={quickStart}>Get started</a>
+        <a class="btn btn-ghost" href={withBase('/docs/')}>Read the docs</a>
+      </div>
+    </div>
+  </section>
+</Base>
+
+<script>
+  import { mountEnvGrid } from '../scripts/env-grid.ts';
+  import { mountSpotlight } from '../scripts/spotlight.ts';
+
+  const grid = document.getElementById('env-grid');
+  if (grid instanceof HTMLCanvasElement) mountEnvGrid(grid);
+  const cta = document.getElementById('cta');
+  if (cta) mountSpotlight(cta);
+</script>
+
+<style>
+  /* Hero ------------------------------------------------------------------ */
+  .hero {
+    position: relative;
+    overflow: hidden;
+    background: var(--eg-navy);
+    color: #fff;
+  }
+  /* On the dark page the navy hero would run into the next section. */
+  :global(:root[data-theme='dark']) .hero {
+    border-bottom: 1px solid var(--eg-line);
+  }
+  #env-grid {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 0;
+    color: #fff; /* ink of the grid names */
+  }
+  /* Scrim between the grid and the text: a soft navy plate under the copy keeps it AA over lit names
+     (centred on the text column, which starts at the container's left edge), and the grid fades out
+     towards the next section. On narrow screens the copy spans the full width, so the plate does too. */
+  .hero::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background:
+      linear-gradient(to bottom, transparent 70%, var(--eg-navy)),
+      radial-gradient(
+        ellipse 720px 560px at max(30%, calc(50% - 300px)) 55%,
+        color-mix(in srgb, var(--eg-navy) 92%, transparent) 50%,
+        transparent
+      );
+  }
+  @media (max-width: 719px) {
+    .hero::after {
+      background:
+        linear-gradient(to bottom, transparent 70%, var(--eg-navy)),
+        color-mix(in srgb, var(--eg-navy) 85%, transparent);
+    }
+  }
+  .hero-inner {
+    position: relative;
+    z-index: 1;
+    padding-top: 72px;
+    padding-bottom: 88px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 20px;
+  }
+  .badge {
+    padding: 4px 12px;
+    border-radius: 999px;
+    border: 1px solid #243049;
+    background: #141c2e;
+    color: #c7d2fe;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+  }
+  .hero h1 {
+    max-width: 15ch;
+    font-size: clamp(40px, 8vw, 72px);
+    font-weight: 700;
+  }
+  .hero h1 code {
+    color: #a5b4fc;
+    font-size: 0.92em;
+    font-weight: 600;
+  }
+  .lead {
+    max-width: 52ch;
+    font-size: 18px;
+    color: #c9d1dd;
+  }
+  .local {
+    color: #fff;
+    font-weight: 600;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  /* Sections -------------------------------------------------------------- */
+  .section {
+    padding: 72px 0;
+  }
+  .section.alt {
+    background: var(--eg-bg-alt);
+  }
+  .eyebrow {
+    margin-bottom: 8px;
+    color: var(--eg-link);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+  h2 {
+    font-size: clamp(28px, 4.5vw, 40px);
+    margin-bottom: 28px;
+  }
+  .prose {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    color: var(--eg-fg-body);
+  }
+  .prose h2 {
+    color: var(--eg-fg);
+    margin-bottom: 4px;
+  }
+  .prose strong {
+    color: var(--eg-fg);
+  }
+  :where(.section :not(pre)) > code {
+    white-space: nowrap;
+    font-size: 0.88em;
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: var(--eg-ren-bg);
+    color: var(--eg-ren);
+  }
+  .split {
+    display: grid;
+    gap: 32px;
+  }
+  .split > * {
+    min-width: 0;
+  }
+  @media (min-width: 960px) {
+    .split {
+      grid-template-columns: 5fr 7fr;
+      gap: 48px;
+      align-items: start;
+    }
+  }
+  .more {
+    font-weight: 600;
+    text-decoration: none;
+  }
+  .more:hover {
+    text-decoration: underline;
+  }
+
+  /* How it works ---------------------------------------------------------- */
+  .steps {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 40px;
+  }
+  .step {
+    display: grid;
+    gap: 16px;
+  }
+  .step > * {
+    min-width: 0;
+  }
+  @media (min-width: 960px) {
+    .step {
+      grid-template-columns: 4fr 8fr;
+      gap: 48px;
+      align-items: start;
+    }
+  }
+  .step-text {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-left: 16px;
+    border-left: 2px solid var(--eg-line);
+    color: var(--eg-fg-body);
+  }
+  .num {
+    font-family: var(--eg-font-mono);
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--eg-link);
+  }
+  .step h3 {
+    font-size: 24px;
+    color: var(--eg-fg);
+  }
+  /* DarkCode keeps Expressive Code on its dark theme. On a dark page EC resolves its colours from Starlight's
+     palette on :root (src/styles/starlight.css); on a light page it resolves them here, from Starlight's default
+     dark greys, so the light page looks as it did when it was the only theme. */
+  .code {
+    min-width: 0;
+    border-radius: 14px;
+    overflow: hidden;
+    box-shadow:
+      0 0 0 1px var(--eg-edge),
+      0 20px 40px -24px rgba(11, 18, 32, 0.55);
+    --sl-color-black: hsl(224, 10%, 10%);
+    --sl-color-gray-6: hsl(224, 14%, 16%);
+    --sl-color-gray-5: hsl(224, 10%, 23%);
+    --sl-color-text: hsl(224, 6%, 77%);
+    --sl-color-accent-high: #c7d2fe;
+  }
+
+  /* Screenshots ----------------------------------------------------------- */
+  .shots {
+    display: grid;
+    gap: 24px;
+  }
+  @media (min-width: 720px) {
+    .shots {
+      grid-template-columns: 1fr 1fr;
+    }
+  }
+  .shots > * {
+    min-width: 0;
+  }
+  @media (min-width: 720px) {
+    .wide {
+      grid-column: 1 / -1;
+    }
+  }
+
+  /* Why ------------------------------------------------------------------- */
+  .why {
+    display: grid;
+    gap: 20px;
+  }
+  .why > * {
+    min-width: 0;
+  }
+  @media (min-width: 960px) {
+    .why {
+      grid-template-columns: 5fr 7fr;
+    }
+    .exits {
+      grid-column: 1 / -1;
+    }
+  }
+  .selfhosted {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    padding: 28px;
+    border-radius: 16px;
+    background: var(--eg-navy);
+    box-shadow: 0 0 0 1px var(--eg-edge);
+    color: #c9d1dd;
+  }
+  .selfhosted h3 {
+    font-size: 28px;
+    color: #fff;
+    margin-bottom: 8px;
+  }
+  .big {
+    font-size: 19px;
+    color: #fff;
+  }
+  .selfhosted ul {
+    margin: 0;
+    padding-left: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .selfhosted li::marker {
+    color: #a5b4fc;
+  }
+  .selfhosted code {
+    background: var(--eg-navy-active);
+    color: #c7d2fe;
+    font-size: 0.88em;
+    padding: 1px 5px;
+    border-radius: 5px;
+  }
+  .note {
+    margin-top: auto;
+    padding-top: 16px;
+    border-top: 1px solid var(--eg-navy-active);
+    font-size: 14px;
+  }
+  .facts,
+  .included {
+    margin: 0;
+    background: var(--eg-card);
+    border: 1px solid var(--eg-line);
+    border-radius: 16px;
+    overflow: hidden;
+  }
+  .facts > div,
+  .included > div {
+    display: grid;
+    gap: 4px;
+    padding: 16px 20px;
+    border-top: 1px solid var(--eg-line-soft);
+  }
+  .facts > div:first-child,
+  .included > div:first-child {
+    border-top: 0;
+  }
+  dt {
+    font-weight: 600;
+    color: var(--eg-fg);
+  }
+  dd {
+    margin: 0;
+    color: var(--eg-fg-muted);
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .chip.add {
+    background: var(--eg-add-bg);
+    color: var(--eg-add);
+  }
+  .chip.chg {
+    background: var(--eg-chg-bg);
+    color: var(--eg-chg);
+  }
+  .chip.ren {
+    background: var(--eg-ren-bg);
+    color: var(--eg-ren);
+  }
+  .chip.rem {
+    background: var(--eg-rem-bg);
+    color: var(--eg-rem);
+  }
+  .exits {
+    padding: 20px;
+    background: var(--eg-card);
+    border: 1px solid var(--eg-line);
+    border-radius: 16px;
+  }
+  .exits h3 {
+    font-family: var(--eg-font-body);
+    font-size: 16px;
+    letter-spacing: 0;
+    margin-bottom: 12px;
+  }
+  .exits ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .exits .chip {
+    font-family: var(--eg-font-mono);
+    padding: 4px 10px;
+    white-space: normal;
+  }
+
+  /* What's included ------------------------------------------------------- */
+  @media (min-width: 720px) {
+    .included > div {
+      grid-template-columns: 240px 1fr;
+      gap: 24px;
+    }
+  }
+
+  /* Security -------------------------------------------------------------- */
+  .rules {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    background: var(--eg-card);
+    border: 1px solid var(--eg-line);
+    border-radius: 16px;
+  }
+  .rules li {
+    position: relative;
+    padding: 14px 20px 14px 44px;
+    border-top: 1px solid var(--eg-line-soft);
+    color: var(--eg-fg-body);
+  }
+  .rules li:first-child {
+    border-top: 0;
+  }
+  .rules li::before {
+    content: '✓';
+    position: absolute;
+    left: 20px;
+    color: var(--eg-add);
+    font-weight: 700;
+  }
+
+  /* Editions ------------------------------------------------------------- */
+  .after-cards {
+    margin-top: 20px;
+  }
+
+  /* Final CTA ------------------------------------------------------------- */
+  .cta {
+    background: var(--eg-navy);
+    box-shadow: inset 0 1px 0 var(--eg-edge);
+    color: #c9d1dd;
+  }
+  .cta-inner {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 20px;
+    padding-top: 80px;
+    padding-bottom: 80px;
+  }
+  .cta h2 {
+    color: #fff;
+    margin: 0;
+  }
+  .cta p code {
+    color: #c7d2fe;
+  }
+  .cta .actions {
+    justify-content: center;
+  }
+</style>
