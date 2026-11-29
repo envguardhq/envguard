@@ -1,0 +1,36 @@
+---
+title: SCIM 2.0
+description: Provision and deprovision EnvGuard accounts from your identity provider with SCIM 2.0 – endpoint, token, what is synced. Enterprise.
+---
+
+This page shows how to let your identity provider create and disable EnvGuard accounts automatically with SCIM 2.0. Enterprise edition.
+
+When someone leaves the company and is disabled in the directory, their EnvGuard account is disabled too: sessions end and personal tokens stop working.
+
+## Set up
+
+1. In the web UI, as admin: **Users → SSO → New SCIM token**. The token (`egc_…`) is shown once; the server stores only its hash.
+2. In your IdP, configure SCIM provisioning with:
+   - **Base URL:** `https://envguard.example.com/scim/v2` (your `ENVGUARD_PUBLIC_URL` + `/scim/v2`)
+   - **Authentication:** bearer token `egc_…`
+3. Assign the users (or groups of users) the IdP should provision.
+
+Tested with authentik, where the application's policy bindings decide whom SCIM sends.
+
+## What is synced
+
+| IdP action | In EnvGuard |
+| --- | --- |
+| Create user | Account with role Viewer and a password nobody knows (the user signs in through SSO). An existing e-mail is a conflict (409). |
+| Deactivate (`active: false`) or delete | The account is disabled; it and its history stay. Sessions end, personal tokens stop working. |
+| Update | Name and active state. The e-mail (`userName`) cannot change. |
+| Groups | Not provisioned through SCIM: roles come from the IdP groups at SSO sign-in ([SSO](/docs/enterprise/sso/#accounts-and-roles)). |
+
+SCIM never changes an **admin** account (403): emergency access stays in EnvGuard's hands. An account created through SCIM is linked to the SSO identity at its first SSO sign-in when the e-mail is verified, or when the provider is the only one enabled.
+
+Endpoints: `/scim/v2/Users` (list with `filter=userName eq "…"` or `externalId eq "…"`, create, get, replace, patch, delete), `ServiceProviderConfig` and `ResourceTypes`. Every change is in the audit log with the SCIM token as the actor.
+
+## Related
+
+- [SSO (OIDC)](/docs/enterprise/sso/)
+- [Enterprise overview](/docs/enterprise/)

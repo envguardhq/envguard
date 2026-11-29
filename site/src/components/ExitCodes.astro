@@ -1,0 +1,13 @@
+---
+/** The CLI exit codes as a table (data: src/data/exit-codes.ts, kept in sync with the README by a test). */
+import { EXIT_CODES } from '../data/exit-codes.ts';
+---
+
+<table>
+  <thead>
+    <tr><th scope="col">Code</th><th scope="col">Meaning</th></tr>
+  </thead>
+  <tbody>
+    {EXIT_CODES.map((e) => <tr><td><code>{e.code}</code></td><td>{e.meaning}</td></tr>)}
+  </tbody>
+</table>

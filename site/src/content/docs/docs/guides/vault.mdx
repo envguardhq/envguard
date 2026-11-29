@@ -1,0 +1,85 @@
+---
+title: Vault
+description: "Store API keys in the EnvGuard vault and let sync write them into .env – root key backup, enabling the vault, source: vault:… in the schema, deploy tokens and recovery."
+---
+
+This page shows how to keep external keys (payment gateway, SMTP, third-party APIs) in the EnvGuard vault so that `sync` writes them into `.env` itself.
+
+Your application still reads `.env`. The vault only removes copying keys by hand and keeping them in `--answers` files. It is optional, enabled per project, and needs the [server](/docs/guides/self-hosting/).
+
+## 1. Back up the root key
+
+Vault values are encrypted under a root key that is never stored in the database. Without it, a database backup is unreadable – nobody can recover the values. So the vault can be enabled only after an admin has confirmed a backup of the root key, in the web under **System → Set up the key backup**:
+
+| Option | How it works |
+| --- | --- |
+| A · Recovery key | The server shows the key once as text `EGRK1-…`. Store it in a safe or password manager, then confirm by retyping two random groups of characters. |
+| B · Shares | The key is split into 5 shares `EGRS1-…` for 5 people; any 3 restore it. Nobody holds the whole key. Confirm by entering 3 shares. |
+
+Root key in a KMS or HSM is on the Enterprise roadmap.
+
+## 2. Enable the vault and store a value
+
+1. **Vault** → enable it for the project.
+2. Choose the environment (for example `prod`) and the path, for example `payments/gateway`. The vault suggests paths used by `source:` in the latest manifest.
+3. Save the value. Writing asks for your second factor again.
+
+Every value has versions; you can restore an older one (also after a second-factor check). Showing a value needs a fresh second-factor check, hides it again after 30 seconds and is written to the audit log; copying works without showing it.
+
+When you save a value, the server checks it against the variables in the latest manifest that use this path (for example a `pattern`). If it does not match, the web UI warns you and saves only after you confirm. The warning names the variables and the reason, never the value.
+
+## 3. Point the schema at the vault
+
+```yaml
+PAYMENT_API_KEY:
+  kind: string
+  pattern: ^sk_(live|test)_
+  source: vault:payments/gateway    # path in the vault; the value depends on the environment
+```
+
+Export and publish a new version as usual. A variable with `source:` is treated as a secret in all output, whatever its `kind`.
+
+## 4. Deploy with a token that can read the vault
+
+Create a deploy token in the web (**Tokens**) for the project, bound to exactly one environment, with the scopes `manifest:read`, `env:report` and `vault:read`. A token with `vault:read` must be bound to one environment.
+
+```bash
+export ENVGUARD_TOKEN=egd_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+envguard check --profile prod --to 1.30.0   # PAYMENT_API_KEY is not in needsInput when the vault has it
+envguard sync --profile prod --to 1.30.0    # writes it from the vault
+```
+
+```text
+◇  PAYMENT_API_KEY  from vault payments/gateway · SET · 4be1c09a
+```
+
+How `check` and `sync` behave:
+
+- `check` asks the server only whether the path has a value, never for the value.
+- `sync` fetches the value for the profile's environment and validates it against the manifest before writing.
+- A path with no value in that environment is asked for as before (or exits 3 without a terminal).
+- A token without `vault:read` behaves as if there were no vault: the vault is never required for the workflow.
+- A token with `vault:read` that the server refuses (exit 8), or a locked vault (exit 6), stops the sync, so nobody types a production key by hand instead.
+
+When a vault value changes, the web UI shows which environments still have the old version (by fingerprint) and offers the sync command.
+
+## Backup and recovery
+
+If the root key is missing or wrong (for example on a new server), the vault is locked and everything else keeps working. Unlock it by piping the recovery key or 3 shares (one per line) into `recover` – never as a command-line argument, which would stay in the shell history:
+
+```bash
+docker compose run --rm -T server recover < recovery-key.txt
+```
+
+`recover` checks the key against the database before writing it and never overwrites a different existing key. In **System → Recovery test** you can check from time to time that your key or shares still work, without changing anything.
+
+Back up the data volume (`root.key`, `server.key`) separately from the database: [Self-hosting → Backups](/docs/guides/self-hosting/#backups).
+
+## On the roadmap
+
+Key rotation and reminders for old keys, a PDF of the recovery key (today: print from the browser), "secret requests" (a link through which a supplier puts a key straight into the vault), root key in KMS/HSM, external vaults as a source and automatic rotation through provider APIs (Enterprise).
+
+## Related
+
+- [Security](/security/): key hierarchy and encryption.
+- [Four-eyes approvals](/docs/enterprise/approvals/): approval of vault changes in protected environments (Enterprise).

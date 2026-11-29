@@ -1,11 +1,31 @@
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
+import starlightLinksValidator from 'starlight-links-validator';
 import { SITE_URL, BASE, GITHUB_URL } from './src/config.ts';
+
+/**
+ * Docs Markdown links are written base-less (`/docs/…`, `/security/`); this prefixes BASE so content never
+ * hard-codes it. An mdast plugin on Astro's Sätteri processor, so it runs before the links validator (hast).
+ */
+const baseLinks = {
+  name: 'base-links',
+  hooks: {
+    'astro:config:setup': ({ config }) => {
+      config.markdown.processor.options.mdastPlugins.push({
+        name: 'base-links',
+        link(node, ctx) {
+          if (/^\/(?!\/)/.test(node.url) && !node.url.startsWith(`${BASE}/`)) ctx.setField(node, 'url', BASE + node.url);
+        },
+      });
+    },
+  },
+};
 
 export default defineConfig({
   site: SITE_URL,
   base: BASE,
   integrations: [
+    baseLinks,
     starlight({
       title: 'EnvGuard',
       logo: { light: './src/assets/logo-light.svg', dark: './src/assets/logo-dark.svg', replacesTitle: true },
@@ -14,6 +34,54 @@ export default defineConfig({
       customCss: ['./src/styles/tokens.css', './src/styles/starlight.css'],
       // The site has its own 404 page (src/pages/404.astro).
       disable404Route: true,
+      // Order follows the spec's docs tree. Task 7 adds an "Examples" group between Reference and Enterprise.
+      sidebar: [
+        {
+          label: 'Getting started',
+          items: [
+            { label: 'Introduction', slug: 'docs' },
+            'docs/getting-started/installation',
+            'docs/getting-started/quick-start',
+            'docs/getting-started/existing-project',
+          ],
+        },
+        {
+          label: 'Guides',
+          items: [
+            'docs/guides/deploy',
+            'docs/guides/ssh',
+            'docs/guides/local-ui',
+            'docs/guides/self-hosting',
+            'docs/guides/vault',
+            'docs/guides/send',
+            'docs/guides/typescript',
+            'docs/guides/ai-agents',
+          ],
+        },
+        {
+          label: 'Reference',
+          items: [
+            'docs/reference/schema',
+            'docs/reference/manifest',
+            'docs/reference/envguardrc',
+            'docs/reference/cli',
+            'docs/reference/exit-codes',
+          ],
+        },
+        {
+          label: 'Enterprise',
+          items: [
+            { label: 'Overview & licensing', slug: 'docs/enterprise' },
+            'docs/enterprise/sso',
+            'docs/enterprise/scim',
+            'docs/enterprise/approvals',
+            'docs/enterprise/audit-export',
+            'docs/enterprise/device-login',
+          ],
+        },
+      ],
+      // Custom (non-Starlight) pages cannot be validated by the plugin; Task 9's smoke test crawls them.
+      plugins: [starlightLinksValidator({ exclude: [`${BASE}/security/`, `${BASE}/pricing/`] })],
       head: [
         {
           // `/docs/#search` (the "Search docs" link on non-docs pages) opens the search dialog.

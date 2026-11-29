@@ -1,0 +1,46 @@
+---
+title: Local UI
+description: Run envguard ui for a Release Diff and Environment Inspector in the browser, bound to 127.0.0.1, without a server.
+---
+
+This page explains `envguard ui`, the local web UI that runs on your machine without any server.
+
+A browser cannot read a local `.env` or open an SSH connection, so the CLI serves the UI itself and does the reading through its drivers. Run it in the project directory:
+
+```bash
+envguard ui
+```
+
+```text
+EnvGuard UI: http://127.0.0.1:53817/#code=…
+Listening on 127.0.0.1 only. Press Ctrl+C to stop.
+```
+
+The browser opens automatically in a terminal session; `--no-open` prints the URL only, `--port 4870` picks a fixed port. The local UI comes with the npm package; it is not in the standalone binaries ([Installation](/docs/getting-started/installation/)).
+
+## What it shows
+
+- **Release Diff.** What moving from one version to another brings: added, changed, renamed and removed variables, and what a sync will do. Versions come from the project manifest and the older manifests in `history/` (add more directories with `--manifests <dir>`, repeatable).
+- **Environment Inspector.** Your local `.env` compared with any profile, local or over SSH: different, missing, extra. Secrets appear only as short fingerprints; passwords inside URLs are masked.
+- **Sync.** You can run a sync from the UI. It asks for confirmation, and for a profile with `confirm = true` you type the environment name.
+
+![Release Diff in the local UI for shop-backend from v1.2.0 to v1.30.0: counters for added, changed, renamed and removed variables, a deploy readiness panel with the sync command, and the list of added variables with their options.](../../../../assets/shots/ReleaseDiff.webp)
+
+![Environment Inspector comparing a local .env with a prod .env: each variable is marked as different, missing in prod or only in prod; secret values appear only as short fingerprints.](../../../../assets/shots/Inspector.webp)
+
+## Security
+
+- Listens on `127.0.0.1` only, on a free port unless you pass `--port`.
+- The URL carries a one-time code after `#` (valid 2 minutes, usable once). The page exchanges it for a session token; every API request needs that token and the exact `Host` header, which blocks other local pages and DNS rebinding.
+- The page loads nothing from the internet.
+
+Stop it with Ctrl+C.
+
+## Team mode
+
+The same UI runs on the EnvGuard server for a team, with the Release Diff from the registry, the last known state of every environment (from snapshots, fingerprints only), the vault and the audit log. The server cannot reach your servers, so it never runs a sync; it shows the command to copy instead. See [Self-hosting the server](/docs/guides/self-hosting/).
+
+## Related
+
+- [CLI reference: envguard ui](/docs/reference/cli/#envguard-ui)
+- [Adopt in an existing project](/docs/getting-started/existing-project/): profiles to compare.

@@ -1,0 +1,57 @@
+---
+title: Four-eyes approvals
+description: Require a second person to approve vault changes and releases to protected environments; how deploys see it (exit code 9). Enterprise.
+---
+
+This page explains four-eyes approvals: a second person must approve vault changes and releases to protected environments. Enterprise edition.
+
+## Turn it on
+
+In the web UI, as admin: **Approvals → Settings → Turn approvals on**, and list the protected environments (for example `prod`, `prod-eu`). It is off by default.
+
+Once it is on, protected environments need approval for:
+
+- **Vault writes and rollbacks.** The change becomes a request. The new value is stored encrypted as a pending version; the approver sees only metadata and a fingerprint, never the value.
+- **Releases.** Deploying a published version to a protected environment needs an approved release (version → environment).
+
+While approvals are on, switching them off or narrowing the protected environments is itself a request another admin must approve; otherwise an admin could switch it off, make a change and switch it back on.
+
+## Requests and approval
+
+- A request records who, what and why, and expires after 24 hours.
+- Nobody approves their own request. Approving a vault write or a release needs vault write rights for that project and environment (Maintainer globally or by grant) and a fresh second-factor or SSO check. The creator of the deploy token that asked for a release cannot approve it either.
+- Requests, approvals, rejections and expiry are in the audit log.
+- An approved release is valid for 24 hours for all servers of that environment and can be revoked.
+
+## In the deploy
+
+CI does not wait for a person. Approve the release ahead of the deploy; when `check` or `sync` runs for a protected environment and the release is not approved yet, the CLI creates the request itself (repeating returns the same one) and exits with **9** – even when the `.env` needs no change, so `check || sync` cannot deploy an unapproved release:
+
+```bash
+set +e; envguard check --profile prod --to "$VERSION" --quiet; rc=$?; set -e
+case $rc in
+  0)   ;;
+  3|4) envguard sync --profile prod --to "$VERSION" --non-interactive --answers /secure/prod.json --confirm prod ;;
+  9)   echo "release $VERSION waits for approval – approve it in the web (Approvals), then deploy again" >&2; exit 1 ;;
+  *)   echo "envguard failed (exit $rc)" >&2; exit 1 ;;
+esac
+```
+
+The server also refuses vault values for a protected environment without an approved release; that is the actual protection, the exit code is for scripts. A Community server is not affected.
+
+## Break-glass
+
+If no approver is available, the requester (with the same rights an approver would need) can act immediately with a reason of at least 10 characters. The action is marked in the audit log and in the server log as `BREAK-GLASS`.
+
+## Licence
+
+Without a valid licence approvals are off. After expiry they stay on (the safer state) and settings are read-only; already approved releases can still be deployed.
+
+## On the roadmap
+
+Approvals for publishing manifests and for changes to roles, grants and tokens with access to protected environments; choosing which actions need approval; notifications (e-mail, Slack) about waiting requests and break-glass.
+
+## Related
+
+- [Exit codes](/docs/reference/exit-codes/)
+- [Vault](/docs/guides/vault/)

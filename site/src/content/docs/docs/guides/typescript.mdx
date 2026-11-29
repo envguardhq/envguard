@@ -1,0 +1,85 @@
+---
+title: TypeScript types
+description: Generate a typed, validated config loader from env.schema.yaml with envguard codegen --lang ts.
+---
+
+This page shows how to get typed, validated configuration in a TypeScript project from the same `env.schema.yaml`.
+
+There is no separate schema in code. `envguard codegen` turns the YAML schema into one self-contained TypeScript file with an `Env` type and a `loadEnv()` function that fails at startup with a clear error.
+
+```bash
+envguard codegen --lang ts --out src/env.ts
+```
+
+```text
+Wrote src/env.ts (2 variables)
+```
+
+For this schema:
+
+```yaml
+APP_KEY:
+  kind: secret
+  generate: base64:32
+
+MAILER:
+  kind: select
+  options: [smtp, ses, log]
+  default: smtp
+```
+
+the generated file contains:
+
+```ts
+export interface Env {
+  APP_KEY: string;
+  MAILER: "smtp" | "ses" | "log";
+}
+
+export function loadEnv(source?: Record<string, string | undefined>, options?: { env?: string }): Env;
+export class EnvError extends Error { readonly issues: { key: string; message: string }[] }
+```
+
+## Use it
+
+```ts
+// src/config.ts
+import { loadEnv } from './env.js';
+
+export const env = loadEnv();          // reads process.env; throws EnvError if anything is missing or invalid
+// env.MAILER is "smtp" | "ses" | "log"; numbers and ports are numbers, booleans are booleans
+```
+
+`loadEnv` reads `process.env` by default; load `.env` into it first, for example with `node --env-file=.env`. Pass another object as the first argument, and `{ env: 'prod' }` as the second to apply the schema's `env:` overrides for that environment.
+
+- Defaults from the schema apply when a variable is missing or empty.
+- Validation follows the same rules as `envguard check` (kinds, `pattern`, `min`, `max`, `options`).
+- `EnvError` lists every problem at once. Messages never contain the value.
+
+## Keep .env short with defaults = skip
+
+Because the generated code knows the defaults, the `.env` does not have to repeat them. Set `defaults = skip` in the profile:
+
+```ini
+[profile.local]
+driver   = file
+path     = ./.env
+defaults = skip
+```
+
+`sync` then writes only values that differ from the default, and `check` does not report a missing variable that has a default. See [defaults](/docs/reference/envguardrc/#defaults-write-or-skip).
+
+## Regenerate on every schema change
+
+Commit `src/env.ts` and regenerate it whenever `env.schema.yaml` changes, for example in a `prebuild` script:
+
+```json
+{ "scripts": { "prebuild": "envguard codegen --lang ts --out src/env.ts" } }
+```
+
+Only TypeScript is supported. PHP and WordPress projects call `envguard check --profile local` at startup or in the deploy script; a PHP generator is on the roadmap.
+
+## Related
+
+- [Schema reference](/docs/reference/schema/)
+- [CLI reference: envguard codegen](/docs/reference/cli/#envguard-codegen)

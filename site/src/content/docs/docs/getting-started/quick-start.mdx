@@ -1,0 +1,161 @@
+---
+title: Quick start (new project)
+description: Start a new project with EnvGuard – first variable, first release, first synced .env – in a few commands.
+sidebar:
+  label: Quick start
+---
+
+This page takes a new project from no `.env` to a synced, versioned `.env` with a generated secret.
+
+You need the CLI ([Installation](/docs/getting-started/installation/)). No server is required. Every command below was run as shown; paths in the output are shortened.
+
+## 1. Initialize
+
+In the project directory:
+
+```bash
+envguard init
+```
+
+```text
+Created env.schema.yaml with 0 variable(s) – check the guessed kinds.
+Created .envguardrc with profile local.
+Added .envguardrc.local to .gitignore.
+```
+
+Without a `.env`, `init` creates an empty `env.schema.yaml` and an `.envguardrc` with one profile:
+
+```ini
+project = shop
+manifest = ./env.manifest.json
+
+[profile.local]
+driver = file
+path = ./.env
+```
+
+Keep `.env` and its backups out of git. `init` only adds `.envguardrc.local`; add the rest to `.gitignore` yourself:
+
+```gitignore
+.env
+.env.*
+!.env.example
+```
+
+| File | In git | Why |
+| --- | --- | --- |
+| `env.schema.yaml` | yes | the single source of truth |
+| `.envguardrc` | yes | project, profiles, registry URL; never tokens |
+| `env.manifest.json` | optional | build artifact; without a registry, `check` and `sync` read it |
+| `.env`, `.env.bak.*`, `.envguardrc.local` | **no** | values, backups and personal tokens are secrets |
+
+## 2. Add the first variable
+
+Variables are added to the schema, never directly to `.env`. Only the name and `kind` are required:
+
+```yaml
+# env.schema.yaml
+APP_KEY:
+  kind: secret
+  generate: base64:32
+```
+
+## 3. Build the first version
+
+```bash
+envguard schema lint
+envguard export --version 0.1.0
+```
+
+```text
+env.schema.yaml: 1 variables, 0 warning(s)
+Wrote env.manifest.json (shop 0.1.0, 1 variables, sha256 61887eed7655)
+```
+
+`schema lint` catches YAML traps such as unquoted `08` or `yes`. `export` writes the manifest; without `--version` it takes `version` from `package.json`.
+
+## 4. Check and sync
+
+```bash
+envguard check --profile local
+```
+
+```text
+◆ EnvGuard · shop
+  target   file:///home/me/shop/.env
+  version  v0.1.0
+
+  ✗ APP_KEY        missing    secret · will be generated
+
+  1 missing
+  Next: envguard sync --profile local --to 0.1.0
+  exit 3 (sync required)
+```
+
+Exit code 3 means a sync is needed. Run it:
+
+```bash
+envguard sync --profile local
+```
+
+```text
+┌  EnvGuard sync · shop → v0.1.0
+│  target   file:///home/me/shop/.env
+│
+◇  APP_KEY  generated base64:32 · SET · 9fe72315
+│
+◇  Written file:///home/me/shop/.env
+└  ✓ check OK (exit 0)
+```
+
+In a terminal, `sync` shows this summary and asks before writing. The generated value is never printed: only `SET` and a one-time fingerprint. The new `.env`:
+
+```dotenv
+# envguard: version=0.1.0 synced=2026-11-29T14:33Z
+# --- added by envguard 0.1.0 (2026-11-29) ---
+APP_KEY=…
+```
+
+The header line records the version, so the next `sync` knows where to migrate from.
+
+## 5. Every next variable
+
+Each change goes through the same cycle: schema → `export` → `sync`.
+
+```yaml
+MAILER:
+  kind: select
+  options: [smtp, ses, log]
+  default: smtp
+  since: 0.2.0
+```
+
+```bash
+envguard export --version 0.2.0
+envguard sync --profile local        # asks for MAILER, smtp pre-selected
+```
+
+Without a terminal, `sync` cannot ask and exits 3 with `error: needs input: MAILER`. Pass the value with `--set MAILER=smtp`, a file with `--answers`, or take the default with `--accept-defaults`. Because `MAILER` was written from its default, `.env` marks it:
+
+```dotenv
+# --- added by envguard 0.2.0 (2026-11-29) ---
+# envguard:default
+MAILER=smtp
+```
+
+Before this second write, `sync` saved the previous file as `.env.bak.<timestamp>`; the last five backups are kept.
+
+**Renames and removals** go into `$migrations`, not into `.env`. `sync` carries the value over to the new name, or comments the old variable out:
+
+```yaml
+$migrations:
+  - { since: 0.3.0, rename: MAIL_HOST, to: SMTP_HOST }
+  - { since: 0.4.0, remove: LEGACY_CACHE, reason: Replaced by Redis }
+```
+
+## Next
+
+- **TypeScript:** generate a typed loader with [`envguard codegen`](/docs/guides/typescript/). PHP or WordPress: call `envguard check --profile local` at startup or in your deploy script.
+- **Deploy:** add `check` and `sync` to your deploy script: [Deploy integration](/docs/guides/deploy/).
+- **More environments:** add `staging` and `prod` profiles, local or over [SSH](/docs/guides/ssh/).
+- All schema fields: [Schema reference](/docs/reference/schema/).

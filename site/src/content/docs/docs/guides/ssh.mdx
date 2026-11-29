@@ -1,0 +1,85 @@
+---
+title: SSH targets
+description: Check and sync a .env on a remote server with the ssh driver – profile settings, server requirements, locking, backups and troubleshooting.
+---
+
+This page shows how to point a profile at a `.env` on a remote server and what the `ssh` driver does there.
+
+## Profile
+
+```ini
+; .envguardrc
+[profile.prod]
+driver  = ssh
+host    = deploy@app1.example.com
+path    = /srv/shop/.env
+sudo    = shop        ; optional: run the remote commands as this user
+confirm = true        ; sync asks you to type "prod" before writing
+```
+
+```bash
+envguard check --profile prod --to 1.30.0
+envguard sync --profile prod --to 1.30.0
+```
+
+| Key | Meaning |
+| --- | --- |
+| `host` | `user@host` or a `Host` alias from `~/.ssh/config`. Letters, digits and `_ . @ : % [ ] -` only; must not start with `-`. |
+| `path` | Absolute path of the `.env` on the server. Must be the real file, not a symlink. |
+| `sudo` | Runs `sudo -n -u <user> sh -s` on the server. Needs passwordless sudo for that user. |
+| `confirm` | `true` makes every write ask for the profile name; in CI pass `--confirm prod`. |
+
+A personal override, such as your own login name, goes into the git-ignored `.envguardrc.local` next to the project file:
+
+```ini
+; .envguardrc.local – not committed
+[profile.prod]
+host = alice@app1.example.com
+```
+
+## Uses your system ssh
+
+The driver runs the system `ssh` client, so it uses exactly what your deploy scripts already use: `~/.ssh/config`, the SSH agent, `ProxyJump`, ports and `known_hosts`. EnvGuard has no SSH settings of its own. The OpenSSH client that ships with Windows 10 and 11 works too.
+
+Host keys are checked as usual. EnvGuard never disables host key checking. Add the server to `known_hosts` before the first run, for example by connecting once with `ssh deploy@app1.example.com`, or in CI:
+
+```bash
+ssh-keyscan app1.example.com >> ~/.ssh/known_hosts   # then compare the fingerprint with the server's
+```
+
+## What the server needs
+
+Nothing is installed on the server. Every operation is one POSIX `sh` script sent over stdin (values never appear in the command line), using only:
+
+- `sh`, `cat`, `cp -p`, `mv`, `rm`, `mkdir`, `rmdir`
+- `flock` and `sync`, if present (used when available, not required)
+
+## How a write works
+
+A whole write is one remote run, so a dropped connection leaves the old `.env` intact:
+
+1. **Lock.** Create the directory `<path>.lock.d` (atomic everywhere), plus `flock` where available. A second run fails instead of waiting.
+2. **Compare.** Check that the file is still byte-for-byte what the CLI read. If someone changed it in the meantime, nothing is written.
+3. **Back up.** `cp -p` the file to `.env.bak.<timestamp>`, keeping mode and owner. The backup is created exclusively, never through an existing file or symlink.
+4. **Replace.** Write a temporary file with a random name from the client, `sync` it, then `mv` it over the `.env`.
+5. **Prune.** Keep the last 5 backups. They contain secrets, so they must not pile up.
+
+The new file keeps the owner, group and mode of the old one. If the remote user could not preserve the owner, the write stops and asks you to set `sudo` to the file's owner.
+
+## Troubleshooting
+
+| Message | Cause and fix |
+| --- | --- |
+| `… is locked by another envguard run` | Another run holds the lock. If none is running, a run was killed: remove the stale lock on the server with `rm -r /srv/shop/.env.lock.d`. |
+| `… changed since it was read; nothing was written` | The file changed during `sync`. Run it again. |
+| `… is a symlink` | Set `path` to the real file. |
+| `Writing … would change its owner or group` | Set `sudo` to the owner of the file. |
+| `ssh to … failed` | Exit 6. Run `ssh <host>` yourself to see the reason (host key, agent, network). |
+
+All of these exit with 6 (target unreachable) except the changed-file case (1), so a deploy script stops without syncing.
+
+## Related
+
+- [.envguardrc](/docs/reference/envguardrc/): all profile keys and the cascade.
+- [Deploy integration](/docs/guides/deploy/): `check` and `sync` in a deploy script.
+- [Security](/security/): how `.env` writes and backups are protected.

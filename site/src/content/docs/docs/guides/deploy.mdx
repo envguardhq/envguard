@@ -1,0 +1,118 @@
+---
+title: Deploy integration
+description: Add envguard check and sync to a deploy script or CI job – exit codes, non-interactive sync with --answers, confirmation, tokens and --json output.
+---
+
+This page shows how to put `envguard check` and `sync` into an existing deploy script or CI job.
+
+EnvGuard does not replace your deploy. It adds one step before it: check the target `.env` against the manifest of the version you are deploying, and sync it if needed.
+
+## deploy.sh
+
+```bash
+#!/bin/sh
+set -eu
+VERSION="1.30.0"
+
+set +e
+envguard check --profile prod --to "$VERSION" --quiet
+rc=$?
+set -e
+
+case $rc in
+  0)   echo "env OK" ;;
+  3|4) envguard sync --profile prod --to "$VERSION" ;;      # interactive; see CI below
+  9)   echo "release waits for approval (Enterprise) – approve it in the web, then deploy again" >&2; exit 1 ;;
+  *)   echo "envguard failed (exit $rc)" >&2; exit 1 ;;       # 6 target unreachable, 7 manifest not found… – do not sync
+esac
+
+# ... the rest of your deploy
+```
+
+`set +e` around `check` lets the script read the exit code instead of stopping. `3` means something is missing or must be renamed, `4` means a value is invalid; `sync` handles both. Every other non-zero code means stop. All codes: [Exit codes](/docs/reference/exit-codes/).
+
+`sync` exits `0` only when the `.env` is up to date afterwards (it re-checks after writing), so `set -e` stops the deploy if it fails.
+
+## In CI, without a terminal
+
+Without a terminal, `sync` never prompts (`--non-interactive` is implied). Give it everything it may need up front:
+
+| Flag | Use |
+| --- | --- |
+| `--answers <file.json>` | A JSON object with values: `{ "MAILER": "ses", "SMTP_PASSWORD": "change-me" }`. Keep the file outside the repository with tight permissions. |
+| `--set KEY=VALUE` | One value; repeatable; wins over `--answers`. |
+| `--accept-defaults` | Use schema defaults for anything else. |
+| `--confirm <profile>` | Required for a profile with `confirm = true`; must equal the profile name. Without it the sync exits 2. |
+| `--removed <action>` | `comment` (default), `remove` or `keep` for deprecated variables. |
+| `--dry-run` | Print the plan; write nothing. |
+
+```bash
+envguard sync --profile prod --to "$VERSION" \
+  --non-interactive --answers /secure/prod.json --confirm prod
+```
+
+If a value is still missing, `sync` writes nothing, exits `3` and names the variables:
+
+```text
+error: needs input: MAILER (use --set KEY=VALUE, --answers file.json or --accept-defaults, or run in a terminal)
+```
+
+Generated secrets (`generate:`), renames and vault values (`source: vault:…`) need no input. `check --json` tells you in advance: if `needsInput` is empty, `sync` can run unattended.
+
+## Publishing manifests at release time
+
+With a server, the release job publishes the manifest and the deploy job fetches it by version. Use a token with `manifest:publish` for the release and a deploy token for the target environment:
+
+```bash
+# release job
+export ENVGUARD_TOKEN="$PUBLISH_TOKEN"
+envguard export --version "$VERSION" --publish
+
+# deploy job
+export ENVGUARD_TOKEN="$DEPLOY_TOKEN"     # egd_…, bound to the project (and environment)
+envguard check --profile prod --to "$VERSION" --quiet
+```
+
+`ENVGUARD_REGISTRY` or `registry` in `.envguardrc` sets the server URL. Without a server, ship `env.manifest.json` with your build instead; `check` and `sync` read it from the path in `manifest`.
+
+After a successful `sync`, the CLI sends the registry a snapshot of the environment: key names, states and HMAC fingerprints, never values. `--no-report` turns this off.
+
+## Machine-readable output
+
+`envguard check --json` prints the result as JSON on stdout and never includes values. Abridged output for a `.env` at 2.4.0 checked against 2.5.0:
+
+```json
+{
+  "ok": false,
+  "exitCode": 3,
+  "project": "shop",
+  "profile": "local",
+  "target": "file:///home/me/shop/.env",
+  "fromVersion": "2.4.0",
+  "toVersion": "2.5.0",
+  "items": [
+    { "key": "APP_KEY", "status": "ok", "kind": "secret" },
+    { "key": "SMTP_HOST", "status": "rename", "kind": "string", "from": "MAIL_HOST", "autoFix": true },
+    { "key": "SESSION_TTL", "status": "missing", "kind": "number", "autoFix": false, "hasDefault": true },
+    { "key": "DEBUG", "status": "deprecated", "line": 10, "since": "2.5.0", "reason": "Use LOG_LEVEL" }
+  ],
+  "summary": { "ok": 8, "missing": 1, "invalid": 0, "renamed": 1, "deprecated": 1, "extra": 0 },
+  "needsInput": ["SESSION_TTL"],
+  "warnings": []
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `ok`, `exitCode` | `true` only for exit `0`; `exitCode` is the process exit code. |
+| `fromVersion`, `toVersion` | Version in the `.env` header (absent before the first sync) and target version. |
+| `items[].status` | `ok`, `missing`, `invalid`, `rename`, `deprecated`, `optional`, `default` or `extra`. |
+| `items[].autoFix` | `true` when `sync` can fix it without input (generated, renamed, from the vault). |
+| `needsInput` | Variables `sync` would have to ask for. Empty = can run unattended. |
+| `warnings` | Problems in the `.env` itself (such as duplicate keys) and unused `env:` overrides. |
+
+## Related
+
+- [SSH targets](/docs/guides/ssh/): profiles on remote servers.
+- [Vault](/docs/guides/vault/): let `sync` fetch API keys instead of putting them in `--answers`.
+- [Four-eyes approvals](/docs/enterprise/approvals/): exit code 9.

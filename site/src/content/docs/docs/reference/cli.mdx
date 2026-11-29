@@ -1,0 +1,226 @@
+---
+title: CLI commands
+description: Every envguard command with its flags, defaults and exit codes, as printed by envguard <command> --help.
+---
+
+This page lists every `envguard` command and flag, taken from the CLI's own `--help`.
+
+```bash
+envguard --version          # print the CLI version
+envguard <command> --help   # the flags of one command
+```
+
+Flags take their value as the next argument (`--to 1.30.0`). Flags marked *repeatable* can be given more than once.
+Every command prints human-readable output; `check`, `diff` and `config list` also offer `--json`. Output is in English only and has no colour when `NO_COLOR` is set or the output is not a terminal. Exit codes are listed on [Exit codes](/docs/reference/exit-codes/).
+
+## Configuration from the environment
+
+| Variable | Same as |
+| --- | --- |
+| `ENVGUARD_PROFILE` | `--profile` |
+| `ENVGUARD_REGISTRY` | `--registry` |
+| `ENVGUARD_TOKEN` | the registry token (CI and deploy scripts; never stored) |
+
+Flags win over environment variables, which win over `.envguardrc` files. See [.envguardrc](/docs/reference/envguardrc/).
+
+## envguard init
+
+Creates `env.schema.yaml` and `.envguardrc` from an existing `.env`. Kinds are guessed from names and values; values are never copied into the schema.
+
+```bash
+envguard init                      # reads ./.env (an empty schema if there is none)
+envguard init --env .env.production
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--env <file>` | The `.env` to read. Default: `.env` in the current directory. |
+| `--force` | Overwrite an existing `env.schema.yaml`. Without it, `init` stops with exit 2. |
+
+`init` also writes `.envguardrc` (only if there is none) with `project` = directory name, `manifest = ./env.manifest.json` and a `local` profile (`driver = file`), and adds `.envguardrc.local` to `.gitignore`. Details: [Adopt in an existing project](/docs/getting-started/existing-project/).
+
+## envguard export
+
+Compiles `env.schema.yaml` into an immutable manifest for one version.
+
+```bash
+envguard export --version 1.30.0
+envguard export --version 1.30.0 --publish   # also upload it to the registry
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--version <version>` | The release version (semver). Default: `version` from `package.json` next to the schema. |
+| `--git-sha <sha>` | Commit recorded in the manifest. Default: `GITHUB_SHA`, `CI_COMMIT_SHA`, or `git rev-parse --short HEAD`. |
+| `--project <name>` | Project name. Default: `project` in `.envguardrc`, else the directory name. |
+| `--schema <file>` | Schema to compile. Default: `env.schema.yaml` next to the project `.envguardrc`. |
+| `--out <file>` | Where to write the manifest. Default: `manifest` in `.envguardrc`, else `env.manifest.json`. |
+| `--publish` | Upload the manifest to the registry (token with `manifest:publish`). Publishing the same version again with the same content is a no-op; different content is refused. |
+| `--registry <url>` | Registry URL for `--publish`. |
+
+Schema errors exit with 2 and are printed as `file:line:col`. See [Manifest](/docs/reference/manifest/).
+
+## envguard codegen
+
+Generates a typed, dependency-free config loader from the schema.
+
+```bash
+envguard codegen --lang ts --out src/env.ts
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--lang <lang>` | Required. Only `ts` is supported. |
+| `--out <file>` | Output file. Default: `src/env.ts` in the project root. |
+| `--schema <file>` | Schema to read. Default: `env.schema.yaml`. |
+
+See [TypeScript types](/docs/guides/typescript/).
+
+## envguard schema lint
+
+Validates `env.schema.yaml` and warns about risky unquoted YAML values (`yes`, `08`, `1e3`) and about `env:` overrides for an environment that no profile uses.
+
+```bash
+envguard schema lint
+envguard schema lint --strict     # warnings fail the run (exit 5)
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--schema <file>` | Schema to check. Default: `env.schema.yaml`. |
+| `--strict` | Exit 5 when there are warnings. |
+
+Exit codes: 0 clean or warnings only, 5 warnings with `--strict`, 2 schema errors.
+
+## envguard check
+
+Compares a target `.env` with a manifest without changing anything. The exit code tells a deploy script what to do.
+
+```bash
+envguard check --profile prod --to 1.30.0
+envguard check --profile prod --to 1.30.0 --json
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--profile <name>` | Profile from `.envguardrc`. Default: `ENVGUARD_PROFILE`, `profile =` in `.envguardrc`, `local`, or the only profile. |
+| `--registry <url>` | Registry to fetch the manifest from. |
+| `--to <version>` | Target version. Default: the local manifest file. If that file is another version or missing and a registry is configured, the version comes from the registry (the newest when `--to` is not given). |
+| `--from <version>` | Version the `.env` is at. Default: read from the `# envguard: version=…` header. |
+| `--manifest <file>` | Use this manifest file instead of the configured one or the registry. |
+| `--env <name>` | Environment name for `env:` overrides in the schema. Default: `env =` of the profile, else the profile name. |
+| `--defaults <mode>` | `write` or `skip`, overrides the profile's `defaults`. With `skip`, a missing variable that has a default is not an error. |
+| `--json` | Machine-readable result on stdout (never contains values). |
+| `--quiet` | No output; only the exit code. |
+| `--strict` | Exit 5 when the only findings are warnings (deprecated variables, unused `env:` overrides). |
+
+Exit codes: 0 up to date, 3 sync needed (missing variables or pending renames), 4 invalid values (wins over 3), 5 warnings only with `--strict`, 6 target unreachable, 7 manifest or version not found, 8 authentication, 9 release waiting for approval (Enterprise). The `--json` shape is shown in [Deploy integration](/docs/guides/deploy/#machine-readable-output).
+
+## envguard sync
+
+Brings a target `.env` up to date: applies renames, generates secrets, fills values from the vault, `--set`/`--answers` or prompts, then writes atomically with a backup and checks again.
+
+```bash
+envguard sync --profile local
+envguard sync --profile prod --to 1.30.0 --non-interactive --answers /secure/prod.json --confirm prod
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--profile`, `--registry`, `--to`, `--from`, `--manifest`, `--env`, `--defaults` | Same as for [`check`](#envguard-check). |
+| `--set <KEY=VALUE>` | Value for one variable. Repeatable. Wins over `--answers`. |
+| `--answers <file.json>` | JSON object `{ "KEY": "value" }` with values for variables that need input. Unknown keys exit 2, invalid values exit 4, before anything is written. |
+| `--accept-defaults` | Use schema defaults instead of asking (also accepts updated defaults). |
+| `--non-interactive` | Never prompt. Automatic when there is no terminal. If input is still needed, exits 3 and lists the variables. |
+| `--dry-run` | Show the planned changes; write nothing. |
+| `--removed <action>` | What to do with removed or deprecated variables: `comment` (default), `remove` or `keep`. |
+| `--confirm <profile>` | Confirms a write to a profile with `confirm = true` without a prompt. Must equal the profile name; without it a non-interactive sync to such a profile exits 2. |
+| `--no-report` | Do not send the post-sync snapshot (key states and HMAC fingerprints) to the registry. |
+
+Secret values are never printed: the summary shows `SET` and a one-time fingerprint. Exit codes as for `check`, plus 3 when input is missing in non-interactive mode.
+
+## envguard diff
+
+Compares two versions, or two environments. Secrets are shown only as `SET`, `EMPTY` or `MISSING` and whether both sides match.
+
+```bash
+envguard diff --from 1.2.0 --to 1.30.0          # versions from the registry
+envguard diff --from history/env.manifest-1.2.0.json   # a file vs. the project manifest
+envguard diff prod                              # profile local vs. profile prod
+envguard diff staging prod                      # two profiles
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--from <manifest or version>` | Older manifest: a file, or a version fetched from the registry. Switches to version mode. |
+| `--to <manifest or version>` | Newer manifest. Default: the project manifest. |
+| `--manifest <file>` | Manifest used to tell which variables are secrets in profile mode (without one, every value is treated as secret). |
+| `--json` | Machine-readable output. |
+| `--reveal` | Profile mode only: show differing secret values in plain text. Interactive terminal only, asks for confirmation, never with `--json`. With a registry configured, the reveal (names only) is written to the audit log first; if that fails, nothing is shown. |
+
+## envguard config list
+
+Shows the merged configuration from all `.envguardrc` files and environment variables. Tokens are masked.
+
+```bash
+envguard config list --show-origin
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--show-origin` | Show the file and line (or environment variable, or flag) each value comes from. |
+| `--json` | Machine-readable output. |
+| `--profile <name>` | Apply this profile as if passed to another command. |
+| `--registry <url>` | Apply this registry as if passed to another command. |
+
+## envguard send
+
+Encrypts a file locally and prints a one-time link (EnvGuard Send). Needs a registry and a personal token.
+
+```bash
+envguard send cert.pem --expires 24h --views 1
+envguard send id_ed25519 --password
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--expires <duration>` | How long the link is valid: `1h` to `7d` (e.g. `24h`, `3d`). Default: `24h`. |
+| `--views <n>` | How many times it can be opened: 1 to 10. Default: 1. |
+| `--password` | Ask in the terminal for an extra password the recipient must enter. |
+| `--registry <url>` | Server to upload the ciphertext to. |
+
+Files up to 10 MB. A private key always gets one view, at most 24 hours and a password. See [Send](/docs/guides/send/).
+
+## envguard login
+
+Stores a registry URL and a personal token in `~/.envguardrc` (mode 0600) after checking the token with the server.
+
+```bash
+envguard login --registry https://envguard.example.com
+envguard login --registry https://envguard.example.com --device   # Enterprise
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--registry <url>` | URL of the EnvGuard server. Default: `registry` from `.envguardrc`. |
+| `--device` | Enterprise: sign in through the web (company SSO) with a short code instead of pasting a token. See [Device login](/docs/enterprise/device-login/). |
+
+Without `--device`, the token (created in the web under Tokens → Personal) is asked for in the terminal or read from stdin. Machines do not log in; they pass `ENVGUARD_TOKEN`.
+
+## envguard ui
+
+Starts the local web UI (Release Diff, Environment Inspector, sync) on `127.0.0.1`.
+
+```bash
+envguard ui
+envguard ui --port 4870 --no-open
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--port <n>` | Port to listen on. Default: a free port. |
+| `--no-open` | Do not open the browser. |
+| `--manifests <dir>` | Directory with older manifests for the Release Diff. Repeatable. Default: `history/` in the project. |
+| `--profile <name>` | Profile selected when the UI opens. |
+
+Not available in the standalone binaries; use the npm package. See [Local UI](/docs/guides/local-ui/).

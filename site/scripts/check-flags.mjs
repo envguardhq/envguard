@@ -1,0 +1,119 @@
+#!/usr/bin/env node
+/**
+ * Docs ↔ CLI drift check. Every `envguard <cmd> …` (or `npx @envguardhq/cli <cmd> …`) in a docs code block or inline
+ * code span must name a real command, and each of its --flags must appear in `envguard <cmd> --help`. Every flag of
+ * every command must also be documented in reference/cli.mdx. Needs the built CLI (root `pnpm build`).
+ * Usage: node site/scripts/check-flags.mjs   (exit 0 = no drift, 1 = drift, 2 = setup problem)
+ */
+import { execFileSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const siteDir = fileURLToPath(new URL('..', import.meta.url));
+const cli = join(siteDir, '..', 'packages', 'cli', 'dist', 'index.js');
+const docsDir = join(siteDir, 'src', 'content', 'docs');
+if (!existsSync(cli)) {
+  console.error(`CLI not built: ${cli} (run pnpm build at the repo root)`);
+  process.exit(2);
+}
+
+const run = (args) => execFileSync(process.execPath, [cli, ...args], { encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
+const flagsIn = (text) => new Set(text.match(/--[a-z][a-z0-9-]*/g) ?? []);
+
+const top = run(['--help']);
+const commands = new Set([...top.split('Commands:')[1].matchAll(/^ {2}([a-z]+)\s/gm)].map((m) => m[1]));
+const SUBCOMMANDS = { schema: 'lint', config: 'list' };
+const helpCache = new Map();
+const helpFor = (cmd) => {
+  if (!helpCache.has(cmd)) helpCache.set(cmd, flagsIn(run([...cmd.split(' '), '--help'])));
+  return helpCache.get(cmd);
+};
+const GLOBAL_FLAGS = new Set(['--help', '--version']);
+
+/** Code from fenced blocks and inline spans, with the line it starts on; `\` continuations joined. */
+function codeOf(text) {
+  const out = [];
+  const lines = text.split('\n');
+  let fence = null;
+  let block = [];
+  lines.forEach((line, i) => {
+    if (/^\s*(```|~~~)/.test(line)) {
+      if (fence === null) {
+        fence = i + 1;
+        block = [];
+      } else {
+        out.push({ line: fence + 1, code: block.join('\n').replace(/\\\n\s*/g, ' ') });
+        fence = null;
+      }
+      return;
+    }
+    if (fence !== null) block.push(line);
+    else for (const m of line.matchAll(/`([^`]+)`/g)) out.push({ line: i + 1, code: m[1] });
+  });
+  return out;
+}
+
+const STOP = /^(\||\|\||&&|;|\)|>|<|2>|#.*)$/;
+// envguard in command position: line start, after a shell operator, after a case arm `3|4)`, or after then/do/else
+const INVOCATION = /(?:^\s*|[;&|(]\s*|\)\s+|\b(?:then|do|else)\s+)(?:envguard|npx\s+(?:--yes\s+)?@envguardhq\/cli(?:@\S+)?)[ \t]+(\S.*)$/;
+
+const problems = [];
+let checked = 0;
+const files = readdirSync(docsDir, { recursive: true }).filter((f) => /\.mdx?$/.test(f));
+for (const file of files) {
+  const text = readFileSync(join(docsDir, file), 'utf8');
+  for (const { line, code } of codeOf(text)) {
+    for (const [offset, codeLine] of code.split('\n').entries()) {
+      const m = INVOCATION.exec(codeLine);
+      if (!m) continue;
+      const where = `${file}:${line + offset}`;
+      const tokens = [];
+      for (const t of m[1].trim().split(/\s+/)) {
+        if (STOP.test(t) || t.startsWith('#')) break;
+        tokens.push(t.replace(/;$/, ''));
+      }
+      const [first = ''] = tokens;
+      if (first.startsWith('-')) {
+        if (!GLOBAL_FLAGS.has(first)) problems.push(`${where}: envguard ${first} is not a global flag`);
+        checked++;
+        continue;
+      }
+      if (!/^[a-z]+$/.test(first)) continue; // prose such as "added by envguard 0.1.0"
+      if (!commands.has(first)) {
+        problems.push(`${where}: unknown command envguard ${first}`);
+        continue;
+      }
+      const sub = SUBCOMMANDS[first] && tokens[1] === SUBCOMMANDS[first] ? `${first} ${tokens[1]}` : first;
+      const known = helpFor(sub);
+      for (const t of tokens.slice(1)) {
+        const flag = /^--[a-z][a-z0-9-]*/.exec(t)?.[0];
+        if (flag && flag !== '--help' && !known.has(flag)) problems.push(`${where}: envguard ${sub} has no ${flag}`);
+      }
+      checked++;
+    }
+  }
+}
+
+// completeness: every flag of every command is documented in the CLI reference
+// (each command has its own `## envguard <cmd>` section; flags are looked up in that section only)
+const reference = readFileSync(join(docsDir, 'docs', 'reference', 'cli.mdx'), 'utf8');
+for (const cmd of commands) {
+  const name = SUBCOMMANDS[cmd] ? `${cmd} ${SUBCOMMANDS[cmd]}` : cmd;
+  const section = reference.split(/\n(?=## )/).find((s) => s.startsWith(`## envguard ${name}\n`));
+  if (!section) {
+    problems.push(`reference/cli.mdx: no "## envguard ${name}" section`);
+    continue;
+  }
+  const documented = flagsIn(section);
+  for (const flag of helpFor(name)) {
+    if (flag !== '--help' && !documented.has(flag)) problems.push(`reference/cli.mdx: envguard ${name} ${flag} is not documented`);
+  }
+}
+
+if (checked === 0) problems.push('no envguard invocations found in the docs – the check would be vacuous');
+if (problems.length) {
+  console.error(`Docs ↔ CLI drift (${problems.length}):\n${problems.map((p) => `  ${p}`).join('\n')}`);
+  process.exit(1);
+}
+console.log(`check-flags: ${checked} envguard invocations in ${files.length} docs files match the CLI --help`);
