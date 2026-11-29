@@ -12,8 +12,8 @@ import { startUi } from '../ui/server.js';
 
 export const help = 'Open the local web UI';
 
-/** Built web app: packages/web builds into packages/cli/dist/web. */
-export const WEB_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'web');
+/** Built web app: packages/web builds into packages/cli/dist/web, next to the bundled CLI (dist/index.js). */
+export const WEB_DIR = join(dirname(fileURLToPath(import.meta.url)), 'web');
 
 function openBrowser(url: string, platform: string): void {
   const [cmd, args] = platform === 'darwin' ? ['open', [url]] : platform === 'win32' ? ['cmd', ['/c', 'start', '""', url]] : ['xdg-open', [url]];

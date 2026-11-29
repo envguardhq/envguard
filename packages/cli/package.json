@@ -32,11 +32,11 @@
     "envguard": "./dist/index.js"
   },
   "files": [
-    "dist",
-    "!dist/bin"
+    "dist/index.js",
+    "dist/web"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "esbuild src/index.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/index.js --packages=external --alias:@envguardhq/core=../core/src/index.ts --log-level=warning",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "dev": "node --experimental-strip-types src/index.ts",
     "build:bin": "bun build dist/index.js --compile --outfile dist/bin/envguard",
@@ -44,8 +44,12 @@
   },
   "dependencies": {
     "@clack/prompts": "^1.9.0",
-    "@envguardhq/core": "workspace:*",
     "libsodium-wrappers-sumo": "^0.8.4",
-    "picocolors": "^1.1.1"
+    "picocolors": "^1.1.1",
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@envguardhq/core": "workspace:*",
+    "esbuild": "0.28.2"
   }
 }

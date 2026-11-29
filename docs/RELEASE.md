@@ -9,7 +9,7 @@
 | --- | --- | --- |
 | Docker image `envguard-server` (Enterprise build, bez licencie beží ako Community) | `ghcr.io/envguardhq/envguard-server:X.Y.Z` (+ `:latest`, ak to nie je pre-release) | `linux/amd64` + `linux/arm64` |
 | CLI ako samostatný spustiteľný súbor (Bun `--compile`) | GitHub Release `vX.Y.Z` | `linux-x64`, `linux-arm64` (glibc), `linux-*-musl` (Alpine, potrebuje `apk add libstdc++`), `darwin-x64`, `darwin-arm64` + `SHA256SUMS` + `LICENSE` + `THIRD_PARTY_LICENSES.txt` |
-| npm balíky `@envguardhq/core` a `@envguardhq/cli` (s webom pre `envguard ui`) | npmjs.com, provenance cez trusted publishing | zapína repo premenná `NPM_PUBLISH=true` |
+| npm balík `@envguardhq/cli` (`core` zbalený dnu, s webom pre `envguard ui`) | npmjs.com, provenance cez trusted publishing | zapína repo premenná `NPM_PUBLISH=true` |
 
 Licencie závislostí: `scripts/third-party-licenses.mjs` zapíše texty licencií všetkých produkčných závislostí do
 `THIRD_PARTY_LICENSES.txt` – pri builde webu (je v npm balíku CLI, v `envguard ui`, v image ako `/app/THIRD_PARTY_LICENSES.txt`
@@ -18,13 +18,13 @@ build zastaví. Web má v menu aj na prihlásení odkaz na zdrojový kód (AGPL-
 
 ## npm
 
-Balíky sú pod scope `@envguardhq` (scope `@envguard` patrí inému projektu). Publikuje ich job `npm` cez **trusted
-publishing** (OIDC, bez tokenu, npm pridá provenance). Prvé nastavenie:
+Na npm ide len `@envguardhq/cli` (scope `@envguard` patrí inému projektu). `core` je zbalený v `dist/index.js` (esbuild)
+a sám sa nepublikuje (`private`) – jeho API tak nie je verejný záväzok. Publikuje job `npm` cez **trusted publishing**
+(OIDC, bez tokenu, npm pridá provenance). Prvé nastavenie:
 
 1. Prvé publikovanie ručne (trusted publisher sa nastavuje pri existujúcom balíku): po vydaní, na commite s tagom,
-   `pnpm install && pnpm build`, potom `pnpm --filter @envguardhq/core publish --no-git-checks` a to isté pre `cli`
-   (najprv `core`). Potrebuje `npm login` a 2FA.
-2. npmjs.com → každý balík → Settings → **Trusted publisher** → GitHub Actions: organizácia `envguardhq`, repo
+   `pnpm install && pnpm build`, potom `pnpm --filter @envguardhq/cli publish --no-git-checks`. Potrebuje `npm login` a 2FA.
+2. npmjs.com → `@envguardhq/cli` → Settings → **Trusted publisher** → GitHub Actions: organizácia `envguardhq`, repo
    `envguard`, workflow `release.yml`.
 3. Repo premenná `NPM_PUBLISH=true` (`gh variable set NPM_PUBLISH -R envguardhq/envguard --body true`). Odvtedy každý
    release publikuje aj na npm.

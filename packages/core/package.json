@@ -1,30 +1,9 @@
 {
   "name": "@envguardhq/core",
   "version": "0.1.1",
+  "private": true,
   "license": "AGPL-3.0-only",
   "description": "EnvGuard core: YAML schema, manifest, CST .env parser, diff, migrations, secret generator. No I/O.",
-  "keywords": [
-    "env",
-    "dotenv",
-    ".env",
-    "parser",
-    "schema",
-    "diff",
-    "migration"
-  ],
-  "homepage": "https://github.com/envguardhq/envguard#readme",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/envguardhq/envguard.git",
-    "directory": "packages/core"
-  },
-  "bugs": "https://github.com/envguardhq/envguard/issues",
-  "engines": {
-    "node": ">=22"
-  },
-  "publishConfig": {
-    "access": "public"
-  },
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

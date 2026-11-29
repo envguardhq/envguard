@@ -148,9 +148,9 @@ jobs:
           gh release create "v${VERSION}" out/* --verify-tag $prerelease \
             --title "EnvGuard v${VERSION}" --generate-notes
 
-  # npm: @envguardhq/core and @envguardhq/cli (with the web UI in cli/dist/web). Trusted publishing (OIDC, no token),
-  # provenance is added by npm. Off until the repository variable NPM_PUBLISH is "true" – the packages must exist on npm
-  # and have this workflow set as their trusted publisher (docs/RELEASE.md).
+  # npm: @envguardhq/cli – one package, core bundled in (dist/index.js) plus the web UI (dist/web). Trusted publishing
+  # (OIDC, no token), provenance is added by npm. Off until the repository variable NPM_PUBLISH is "true" – the package
+  # must exist on npm and have this workflow set as its trusted publisher (docs/RELEASE.md).
   npm:
     needs: version
     if: vars.NPM_PUBLISH == 'true'
@@ -170,10 +170,9 @@ jobs:
           registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - name: Publish (core first – the CLI depends on it)
+      - name: Publish
         run: |
           npm install -g npm@^11.5.1 # trusted publishing needs npm 11.5.1+
           mkdir -p out
-          for p in core cli; do pnpm --filter "@envguardhq/$p" pack --pack-destination "$PWD/out"; done
-          npm publish out/envguardhq-core-*.tgz --access public
+          pnpm --filter @envguardhq/cli pack --pack-destination "$PWD/out"
           npm publish out/envguardhq-cli-*.tgz --access public
