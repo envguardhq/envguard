@@ -1,0 +1,17 @@
+:root {
+  --sl-font: var(--eg-font-body);
+  --sl-font-mono: var(--eg-font-mono);
+  --sl-color-accent-low: #e0e7ff;
+  --sl-color-accent: var(--eg-indigo);
+  --sl-color-accent-high: #312e81;
+}
+
+:root[data-theme='dark'] {
+  --sl-color-accent-low: #1e2a44;
+  --sl-color-accent: var(--eg-indigo-2);
+  --sl-color-accent-high: #c7d2fe;
+}
+
+h1, h2, h3, h4 {
+  font-family: var(--eg-font-head);
+}

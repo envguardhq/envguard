@@ -24,7 +24,10 @@
     "team:e2e:docker": "docker compose build server && E2E_DOCKER=1 node scripts/team-e2e.mjs",
     "docker:up": "docker compose --profile app up -d --build --wait",
     "send:e2e:docker": "docker compose build server && E2E_DOCKER=1 node scripts/send-e2e.mjs",
-    "docker:seed": "node scripts/local.mjs docker-seed"
+    "docker:seed": "node scripts/local.mjs docker-seed",
+    "site:dev": "pnpm --dir site dev",
+    "site:build": "pnpm --dir site build",
+    "site:test": "pnpm --dir site test"
   },
   "devDependencies": {
     "@types/node": "^26.0.0",

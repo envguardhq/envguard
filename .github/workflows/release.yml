@@ -12,7 +12,7 @@ name: Release
 on:
   push:
     branches: [main]
-    paths-ignore: ['**/*.md', 'docs/**', '.github/assets/**', '.cursor/**', 'CLA.md']
+    paths-ignore: ['**/*.md', 'docs/**', '.github/assets/**', '.cursor/**', 'CLA.md', 'site/**', '.github/workflows/site.yml']
   workflow_dispatch:
     inputs:
       npm_only:
