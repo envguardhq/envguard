@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Docs ↔ CLI drift check. Every `envguard <cmd> …` (or `npx @envguardhq/cli <cmd> …`) in a docs code block or inline
- * code span must name a real command, and each of its --flags must appear in `envguard <cmd> --help`. Every flag of
+ * code span, or anywhere in a page under src/pages/ (home, security, pricing), must name a real command, and each of its --flags must appear in `envguard <cmd> --help`. Every flag of
  * every command must also be documented in reference/cli.mdx. Needs the built CLI (root `pnpm build`).
  * Usage: node site/scripts/check-flags.mjs   (exit 0 = no drift, 1 = drift, 2 = setup problem)
  */
@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 const siteDir = fileURLToPath(new URL('..', import.meta.url));
 const cli = join(siteDir, '..', 'packages', 'cli', 'dist', 'index.js');
 const docsDir = join(siteDir, 'src', 'content', 'docs');
+const pagesDir = join(siteDir, 'src', 'pages');
 if (!existsSync(cli)) {
   console.error(`CLI not built: ${cli} (run pnpm build at the repo root)`);
   process.exit(2);
@@ -54,6 +55,17 @@ function codeOf(text) {
   return out;
 }
 
+/** An .astro page: every line (commands sit in template literals, `{ text: '$ envguard …' }`, <code>, attributes);
+ *  a template literal's `\\` continuation is joined; quotes and tag brackets become spaces so they end no token. */
+function astroCode(text) {
+  return text.split('\n').map((code, i) => ({ line: i + 1, code })).reduce((out, l) => {
+    const prev = out.at(-1);
+    if (prev?.code.endsWith('\\\\')) prev.code = prev.code.slice(0, -2) + ' ' + l.code.trim();
+    else out.push(l);
+    return out;
+  }, []).map(({ line, code }) => ({ line, code: code.replace(/[<>"'`]/g, ' ') }));
+}
+
 const STOP = /^(\||\|\||&&|;|\)|>|<|2>|#.*)$/;
 /** Every `envguard <word>` (or `npx @envguardhq/cli <word>`) on a line, wherever it stands (YAML `run:`, `- `, `VAR=1 …`). */
 const INVOCATION = /(?<![\w./-])(?:envguard|npx\s+(?:--yes\s+)?@envguardhq\/cli(?:@\S+)?)[ \t]+(?=(\S[^\n]*))/g;
@@ -63,9 +75,13 @@ const COMMAND_POSITION = /(?:^\s*|[;&|(]\s*|\)\s+|\b(?:then|do|else)\s+|^\s*(?:-
 const problems = [];
 let checked = 0;
 const files = readdirSync(docsDir, { recursive: true }).filter((f) => /\.mdx?$/.test(f));
-for (const file of files) {
-  const text = readFileSync(join(docsDir, file), 'utf8');
-  for (const { line, code } of codeOf(text)) {
+const pages = readdirSync(pagesDir, { recursive: true }).filter((f) => f.endsWith('.astro'));
+const sources = [
+  ...files.map((file) => ({ file, code: codeOf(readFileSync(join(docsDir, file), 'utf8')) })),
+  ...pages.map((file) => ({ file: `pages/${file}`, code: astroCode(readFileSync(join(pagesDir, file), 'utf8')) })),
+];
+for (const { file, code: blocks } of sources) {
+  for (const { line, code } of blocks) {
     for (const [offset, codeLine] of code.split('\n').entries()) {
       for (const m of codeLine.matchAll(INVOCATION)) {
         const where = `${file}:${line + offset}`;
@@ -133,4 +149,4 @@ if (problems.length) {
   console.error(`Docs ↔ CLI drift (${problems.length}):\n${problems.map((p) => `  ${p}`).join('\n')}`);
   process.exit(1);
 }
-console.log(`check-flags: ${checked} envguard invocations in ${files.length} docs files match the CLI --help`);
+console.log(`check-flags: ${checked} envguard invocations in ${files.length} docs files and ${pages.length} pages match the CLI --help`);
