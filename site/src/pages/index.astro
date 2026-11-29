@@ -252,7 +252,7 @@ const shots = [
           </div>
           <div>
             <dt>Installs nothing on the server</dt>
-            <dd>Over SSH it only needs <code>sh</code>, <code>cat</code>, <code>cp</code> and <code>mv</code>.</dd>
+            <dd>Over SSH it only needs standard POSIX tools: <code>sh</code>, <code>cat</code>, <code>cp</code>, <code>mv</code>, <code>rm</code>, <code>mkdir</code> and <code>rmdir</code>.</dd>
           </div>
           <div>
             <dt>Keeps your deploy</dt>
@@ -330,7 +330,7 @@ const shots = [
       <ul class="rules">
         <li>A secret value never goes to stdout, <code>--json</code>, logs, the audit log or error messages. The only place it is sent to the server is the vault.</li>
         <li>Secrets are compared only by HMAC-SHA256 fingerprints, never by plain SHA-256.</li>
-        <li>All cryptography goes through libsodium (XChaCha20-Poly1305). There is no home-grown crypto.</li>
+        <li>Encryption goes through libsodium (XChaCha20-Poly1305). There is no home-grown crypto.</li>
         <li>Writing <code>.env</code>: lock → etag check → backup <code>.env.bak.&lt;ts&gt;</code> → temp file + <code>fsync</code> + <code>rename</code>. The last 5 backups are kept.</li>
         <li>Tokens are prefixed (<code>egp_</code>, <code>egd_</code>, <code>egc_</code>) and stored only as hashes. SSH never skips host key checking.</li>
       </ul>
