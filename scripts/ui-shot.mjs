@@ -5,6 +5,7 @@
  * 2. starts the real CLI: node packages/cli/dist/index.js ui --no-open
  * 3. Playwright (Chromium, headless, 1440 px, SK) – every request outside 127.0.0.1 is blocked and fails the run
  * 4. saves tmp/shots/{Main,Inspector,Schema}.png, checks that no secret value reached the page
+ *    (also the Schema working copy, where the script adds a secret and a url with a password as literal defaults)
  * 5. runs a sync on the demo prod profile through the dialog (SyncDialog.png) and checks the written file and backup
  * 6. stops the server with SIGINT while the page is still open (must exit 0)
  */
@@ -63,6 +64,15 @@ PAYMENT_API_KEY=sk_live_${SENTINEL}
 );
 eg(['export', '--version', '1.30.0', '--git-sha', 'demo']);
 eg(['sync', '--profile', 'local', '--accept-defaults', '--non-interactive']);
+// working copy only (after export and sync, so manifest 1.30.0, .env and the other shots stay as they are):
+// literal defaults the Schema page must never show – a secret's (hidden) and a url's password (masked)
+writeFileSync(
+  join(demo, 'env.schema.yaml'),
+  readFileSync(join(demo, 'env.schema.yaml'), 'utf8').replace(
+    '\n$migrations:',
+    `\nSHOT_SECRET:\n  kind: secret\n  default: ${SENTINEL}\n  env:\n    prod: { default: ${SENTINEL}-prod }\n\nSHOT_DB_URL:\n  kind: url\n  default: postgres://demo:${SENTINEL}@db.example.com/app\n  env:\n    prod: { default: "postgres://demo:${SENTINEL}-prod@db.example.com/app" }\n\n$migrations:`,
+  ),
+);
 
 // --- server --------------------------------------------------------------------
 const server = spawn(process.execPath, [cli, 'ui', '--no-open'], { cwd: demo, env: { ...process.env, HOME: join(demo, 'home') } });
@@ -97,12 +107,15 @@ await page.route('**/*', (route) => {
 await page.addInitScript(() => localStorage.setItem('envguard.lang', 'sk'));
 mkdirSync(shots, { recursive: true });
 
+async function noLeak(name) {
+  if ((await page.content()).includes(SENTINEL)) throw new Error(`${name}: a secret value reached the page`);
+}
+
 async function shot(name, ready, fullPage = true) {
   await page.waitForSelector(ready, { timeout: 10_000 });
   await page.evaluate(() => document.fonts.ready);
   await page.waitForTimeout(150);
-  const html = await page.content();
-  if (html.includes(SENTINEL)) throw new Error(`${name}: a secret value reached the page`);
+  await noLeak(name);
   await page.screenshot({ path: join(shots, `${name}.png`), fullPage });
   console.log(`saved tmp/shots/${name}.png`);
 }
@@ -156,6 +169,15 @@ try {
   await page.goto(`${origin}/schema?var=PAYMENT_API_KEY`);
   await shot('Schema', '[data-ready="schema"]');
   if (!(await page.locator('aside h2', { hasText: 'PAYMENT_API_KEY' }).count())) throw new Error('Schema: ?var=PAYMENT_API_KEY was not selected');
+  // the working copy with literal defaults: table and YAML snippet of each (no screenshot)
+  for (const key of ['SHOT_SECRET', 'SHOT_DB_URL']) {
+    await page.goto(`${origin}/schema?version=working&var=${key}`);
+    await page.waitForSelector('[data-ready="schema"]', { timeout: 10_000 });
+    if (!(await page.locator('aside h2', { hasText: key }).count())) throw new Error(`Schema: working copy, ?var=${key} was not selected`);
+    await noLeak(`Schema (working copy, ${key})`);
+  }
+  if (!(await page.locator('aside pre', { hasText: 'db.example.com' }).count())) throw new Error('Schema: the url default is not in the YAML snippet');
+  console.log('Schema working copy: secret and url defaults not on the page');
 
   // leave tmp/demo ready to try the sync dialog by hand: prod.env back to its pre-sync state
   const backup = readdirSync(demo).filter((f) => f.startsWith('prod.env.bak.')).sort()[0];

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { HIDDEN, type Manifest, type VarSpec } from '@envguardhq/core';
 import { translate } from '../src/i18n.js';
-import { NO_FILTERS, overrideLines, pickSelection, ruleLines, schemaRows, sinceVersion, type T } from '../src/schemaView.js';
+import { NO_FILTERS, overrideLines, pickSelection, ruleLines, schemaRows, sinceVersion, snippetYaml, type T } from '../src/schemaView.js';
 
 const base: Record<string, VarSpec> = {
   APP_KEY: { kind: 'secret', generate: 'base64:32', label: 'Application encryption key' },
@@ -149,5 +149,28 @@ describe('pickSelection', () => {
     expect(pickSelection(['1.30.0', '1.2.0'], ['A', 'B'], {})).toEqual({ version: '1.30.0', key: 'A' });
     expect(pickSelection(['1.2.0', '1.30.0'], ['A', 'B'], { version: '1.2.0', var: 'B' })).toEqual({ version: '1.2.0', key: 'B' });
     expect(pickSelection(['1.2.0'], [], { version: null, var: null })).toEqual({ version: '1.2.0', key: null });
+  });
+});
+
+describe('snippetYaml', () => {
+  const SENTINEL = 'snippet-sentinel-value';
+  it('hides the default of an unredacted sensitive spec, base and env overrides', () => {
+    for (const spec of [
+      { kind: 'secret', default: SENTINEL, env: { prod: { default: `${SENTINEL}-prod` }, dev: { required: false } } },
+      { kind: 'string', source: 'vault:x', default: SENTINEL, env: { prod: { default: `${SENTINEL}-prod` } } },
+    ] satisfies VarSpec[]) {
+      const out = snippetYaml('S', spec);
+      expect(out).not.toContain(SENTINEL);
+      expect(out).toContain('  default: "•••" # hidden');
+      expect(out).toContain('      default: "•••" # hidden');
+      expect(spec.default).toBe(SENTINEL); // the input is not mutated
+    }
+  });
+
+  it('masks url passwords in base and env override defaults', () => {
+    const out = snippetYaml('DB', { kind: 'url', default: 'postgres://u:hunter2@h/db', env: { prod: { default: 'postgres://u:prodpw@h/db' } } });
+    expect(out).not.toContain('hunter2');
+    expect(out).not.toContain('prodpw');
+    expect(out).toContain('postgres://u:');
   });
 });

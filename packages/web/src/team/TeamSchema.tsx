@@ -53,7 +53,7 @@ export function TeamSchema({ s }: { s: Screen }) {
     };
   }, [project]);
 
-  // the selected version and its predecessor first, then the rest (for "Since")
+  // the selected version and its predecessor first (a failure is the error screen), then the rest (for "Since"; a failure only hides it)
   useEffect(() => {
     if (!project || !version || data?.project !== project || !data.versions.includes(version)) return;
     const { versions } = data;
@@ -84,7 +84,13 @@ export function TeamSchema({ s }: { s: Screen }) {
       const rest = versions.filter((x) => !first.includes(x));
       await Promise.all(
         Array.from({ length: CONCURRENCY }, async () => {
-          for (let x = rest.shift(); x !== undefined && live; x = rest.shift()) add([await load(x)]);
+          for (let x = rest.shift(); x !== undefined && live; x = rest.shift()) {
+            try {
+              add([await load(x)]);
+            } catch {
+              cache.delete(`${project}@${x}`); // only "Since" needs it: no error screen, no history, retried on the next load
+            }
+          }
         }),
       );
     })().catch((e: Error) => live && setError(e.message));
@@ -136,7 +142,11 @@ export function TeamSchema({ s }: { s: Screen }) {
       version={version ?? ''}
       onVersion={(next) => {
         setVersion(next);
-        setSelected((cur) => (cur && fresh?.manifests[next]?.vars[cur] ? cur : null)); // the first variable of the new version, once it is loaded
+        // not loaded yet: keep the variable, the load effect checks it against the manifest; loaded without it: the first variable
+        setSelected((cur) => {
+          const m = fresh?.manifests[next];
+          return !m || (cur && m.vars[cur]) ? cur : null;
+        });
       }}
       manifest={manifest}
       {...(previous ? { previous } : {})}

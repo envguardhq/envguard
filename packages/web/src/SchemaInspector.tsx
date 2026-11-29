@@ -1,12 +1,12 @@
 /**
  * Schema Inspector – a read-only view of env.schema.yaml (docs/superpowers/specs/2026-11-29-schema-inspector-design.md).
  * Holds no data and fetches nothing: local mode (LocalSchema) and team mode pass the manifests in. All texts go through
- * React (escaped); defaults are shown only through the view model (schemaView.ts), the YAML only through core's specYaml.
+ * React (escaped); defaults are shown only through the view model (schemaView.ts), the YAML only through snippetYaml (schemaView.ts).
  */
-import { compareVersions, specYaml, type Manifest } from '@envguardhq/core';
+import { compareVersions, type Manifest } from '@envguardhq/core';
 import { useState, type KeyboardEvent, type ReactNode } from 'react';
 import { initialLang } from './i18n.js';
-import { NO_FILTERS, overrideLines, ruleLines, schemaRows, sinceVersion, type SchemaFilters, type SchemaRow, type T } from './schemaView.js';
+import { NO_FILTERS, overrideLines, ruleLines, schemaRows, sinceVersion, snippetYaml, type SchemaFilters, type SchemaRow, type T } from './schemaView.js';
 import { Select } from './Select.js';
 import type { SchemaError } from './types.js';
 import { Badge, card, Loader, PageHeader } from './ui.js';
@@ -183,7 +183,7 @@ export function SchemaInspector(props: {
                     key={r.key}
                     data-key={r.key}
                     tabIndex={r.key === tabStop ? 0 : -1}
-                    aria-selected={r.key === selected}
+                    aria-current={r.key === selected ? 'true' : undefined}
                     onClick={() => onSelect(r.key)}
                     onKeyDown={(e) => onKey(e, r.key)}
                     className={`cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent ${r.key === selected ? 'bg-[#EEF2FF]' : 'hover:bg-page'}`}
@@ -246,7 +246,7 @@ function Detail({ row, t, manifest, previous, history, diffHref, unexported }: {
   const since = sinceVersion(key, manifest, history) ?? (unexported && (history.length === 0 || row.isNew) ? t('schemaUnexported') : null);
   const rules = [...ruleLines(key, spec, t), ...(since ? [{ label: t('schemaSince'), text: since }] : [])];
   const envs = overrideLines(spec, t);
-  const yaml = specYaml(key, spec);
+  const yaml = snippetYaml(key, spec);
   return (
     <aside aria-label={key} className={`${card} p-5 min-w-0 min-[900px]:sticky min-[900px]:top-6`}>
       <div className="flex items-start justify-between gap-3">

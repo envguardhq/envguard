@@ -1,5 +1,5 @@
 /** Pure view logic for the Schema Inspector (tested in test/schemaView.test.ts; components only render). */
-import { compareVersions, HIDDEN, isSensitive, maskUrlPassword, resolveSpec, type Manifest, type VarSpec } from '@envguardhq/core';
+import { compareVersions, HIDDEN, isSensitive, maskUrlPassword, resolveSpec, specYaml, type Manifest, type VarSpec } from '@envguardhq/core';
 import type { Key } from './i18n.js';
 
 export type T = (k: Key, p?: Record<string, string | number>) => string;
@@ -42,6 +42,20 @@ function requiredRule(spec: VarSpec): RequiredRule {
 function defaultText(spec: VarSpec, value: string | number | boolean): string | null {
   if (isSensitive(spec) || value === HIDDEN) return null;
   return spec.kind === 'url' ? maskUrlPassword(String(value)) : String(value);
+}
+
+/**
+ * The YAML snippet of one variable with its own redaction (it does not trust the caller to have redacted):
+ * sensitive defaults become HIDDEN (base and env overrides), url defaults lose their password.
+ */
+export function snippetYaml(key: string, spec: VarSpec): string {
+  const shown = (d: string | number | boolean) => (isSensitive(spec) ? HIDDEN : spec.kind === 'url' && typeof d === 'string' ? maskUrlPassword(d) : d);
+  const copy: VarSpec = { ...spec };
+  if (spec.default !== undefined) copy.default = shown(spec.default);
+  if (spec.env) {
+    copy.env = Object.fromEntries(Object.entries(spec.env).map(([e, o]) => [e, o.default === undefined ? o : { ...o, default: shown(o.default) }]));
+  }
+  return specYaml(key, copy);
 }
 
 function valueSource(spec: VarSpec): ValueSource {
