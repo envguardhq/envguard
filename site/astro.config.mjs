@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import starlightLinksValidator from 'starlight-links-validator';
@@ -26,6 +27,8 @@ const baseLinks = {
 export default defineConfig({
   site: SITE_URL,
   base: BASE,
+  // src/lib/markdown.ts reads `?raw` example files relative to the site root, whatever the build's cwd.
+  vite: { define: { __SITE_ROOT__: JSON.stringify(fileURLToPath(new URL('.', import.meta.url))) } },
   integrations: [
     baseLinks,
     starlight({

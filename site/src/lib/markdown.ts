@@ -6,6 +6,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import * as config from '../config.ts';
 import { EXIT_CODES } from '../data/exit-codes.ts';
 import { SIDEBAR } from '../sidebar.ts';
@@ -32,6 +33,10 @@ export function pageMarkdown(entry: Entry): string {
   return `# ${entry.data.title}\n\n${toMarkdown(entry.body ?? '', entry.filePath ?? '')}\n`;
 }
 
+declare const __SITE_ROOT__: string | undefined;
+/** Site root, which entry.filePath is relative to. Bundled build code has no source location, so astro.config.mjs defines it; node tests use this file's. */
+const SITE_ROOT = typeof __SITE_ROOT__ === 'string' ? __SITE_ROOT__ : fileURLToPath(new URL('../..', import.meta.url));
+
 const FENCE = /^\s*(`{3,}|~{3,})/;
 const IMPORT = /^import .+;\n/gm;
 const CODE = /<Code\s+([^>]*?)\/>/g;
@@ -40,17 +45,18 @@ const EXIT = /<ExitCodes\s*\/>/g;
 const LINK_CONST = /<a href=\{(\w+)\}>([^<]*)<\/a>/g;
 const EXIT_TABLE = ['| Code | Meaning |', '| --- | --- |', ...EXIT_CODES.map((e) => `| \`${e.code}\` | ${e.meaning} |`)].join('\n');
 
-/** MDX body → Markdown. `filePath` (relative to the site root) resolves `?raw` imports. */
+/** MDX body → Markdown. `filePath` (relative to the site root) resolves `?raw` imports. Only prose is transformed; fenced code is kept as is. */
 export function toMarkdown(body: string, filePath: string): string {
   const raw = new Map<string, string>();
-  for (const m of body.matchAll(/^import (\w+) from '([^']+)\?raw';$/gm)) {
-    raw.set(m[1], readFileSync(resolve(dirname(filePath), m[2]), 'utf8'));
-  }
   const fence = (code: string, info: string) => {
     const ticks = '`'.repeat(Math.max(3, ...(code.match(/`{3,}/g) ?? []).map((t) => t.length + 1)));
     return `${ticks}${info}\n${code.trimEnd()}\n${ticks}`;
   };
   const prose = (text: string) => {
+    // Imports sit in the first prose chunk, before any <Code> uses them.
+    for (const m of text.matchAll(/^import (\w+) from '([^']+)\?raw';$/gm)) {
+      raw.set(m[1], readFileSync(resolve(SITE_ROOT, dirname(filePath), m[2]), 'utf8'));
+    }
     const unknown = text
       .replace(IMPORT, '')
       .replace(CODE, '')
