@@ -3,7 +3,7 @@
 #
 # Before running: node scripts/bump-version.mjs X.Y.Z, commit, push to main. The run checks that the input equals
 # the version in the repo, runs tests, then publishes:
-#   - image ghcr.io/franky238/envguard-server:X.Y.Z (+ :latest unless a pre-release), linux/amd64 + linux/arm64
+#   - image ghcr.io/envguardhq/envguard-server:X.Y.Z (+ :latest unless a pre-release), linux/amd64 + linux/arm64
 #   - CLI binaries (Bun --compile) + SHA256SUMS + licences into a DRAFT GitHub Release vX.Y.Z – publish it by hand
 name: Release
 
@@ -24,7 +24,7 @@ concurrency:
 
 env:
   VERSION: ${{ inputs.version }}
-  IMAGE: ghcr.io/franky238/envguard-server # GHCR paths must be lowercase
+  IMAGE: ghcr.io/envguardhq/envguard-server # GHCR paths must be lowercase
 
 jobs:
   verify:

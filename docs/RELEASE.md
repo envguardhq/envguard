@@ -6,10 +6,10 @@ Zatiaľ **len ručne**. Automatizácia príde neskôr.
 
 | Artefakt | Kam | Poznámka |
 | --- | --- | --- |
-| Docker image `envguard-server` (Enterprise build, bez licencie beží ako Community) | `ghcr.io/franky238/envguard-server:X.Y.Z` (+ `:latest`, ak to nie je pre-release) | `linux/amd64` + `linux/arm64` |
+| Docker image `envguard-server` (Enterprise build, bez licencie beží ako Community) | `ghcr.io/envguardhq/envguard-server:X.Y.Z` (+ `:latest`, ak to nie je pre-release) | `linux/amd64` + `linux/arm64` |
 | CLI ako samostatný spustiteľný súbor (Bun `--compile`) | GitHub Release `vX.Y.Z` (koncept) | `linux-x64`, `linux-arm64` (glibc), `linux-*-musl` (Alpine, potrebuje `apk add libstdc++`), `darwin-x64`, `darwin-arm64` + `SHA256SUMS` + `LICENSE` |
 
-Npm balík CLI zatiaľ **nie** – scope `@envguard` na npm patrí inému projektu (pozri ROADMAP).
+Npm balík CLI zatiaľ **nie** – pôjde pod scope `@envguardhq` (scope `@envguard` na npm patrí inému projektu).
 
 ## Postup
 
