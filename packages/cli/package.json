@@ -1,6 +1,6 @@
 {
   "name": "@envguardhq/cli",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "license": "AGPL-3.0-only",
   "description": "EnvGuard CLI: init, export, codegen, check, sync, diff, send, login, ui.",
   "keywords": [
