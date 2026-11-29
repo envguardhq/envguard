@@ -6,6 +6,7 @@
     "dev": "astro dev",
     "build": "astro check && astro build",
     "preview": "astro preview",
+    "shots": "node scripts/shots.mjs",
     "test": "node --test \"test/**/*.test.ts\""
   },
   "dependencies": {

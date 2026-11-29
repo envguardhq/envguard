@@ -3,6 +3,12 @@ import { Code } from '@astrojs/starlight/components';
 import Base from '../layouts/Base.astro';
 import CopyCommand from '../components/CopyCommand.astro';
 import Terminal from '../components/Terminal.astro';
+import Shot from '../components/Shot.astro';
+import releaseDiff from '../assets/shots/ReleaseDiff.webp';
+import inspector from '../assets/shots/Inspector.webp';
+import projects from '../assets/shots/Projects.webp';
+import vault from '../assets/shots/Vault.webp';
+import audit from '../assets/shots/Audit.webp';
 import EditionCards from '../components/EditionCards.astro';
 import { EXIT_CODES } from '../data/exit-codes.ts';
 import { GITHUB_URL, withBase } from '../config.ts';
@@ -88,14 +94,6 @@ const checkOut = [
 ] as const;
 
 const exitTone = (code: number) => (code === 0 ? 'add' : code >= 3 && code <= 5 ? 'chg' : code === 9 ? 'ren' : 'rem');
-
-// Screenshot placeholders; Task 5 replaces them with real captures.
-const shots = [
-  { name: 'Release Diff', caption: 'Release Diff: what the move to a new version brings' },
-  { name: 'Environment Inspector', caption: 'Environment Inspector: one .env on one server, checked against a version' },
-  { name: 'CLI check and sync', caption: 'CLI: check reports what is missing, sync fills it in' },
-  { name: 'Vault', caption: 'Vault: encrypted secrets with versions and rollback' },
-];
 ---
 
 <Base
@@ -189,19 +187,35 @@ const shots = [
   <section id="screenshots" class="section" aria-labelledby="shots-title">
     <div class="container">
       <p class="eyebrow">Screenshots</p>
-      <h2 id="shots-title">Release Diff, Inspector, CLI and Vault</h2>
-      <!-- Task 5 replaces these placeholder frames with real screenshots. -->
+      <h2 id="shots-title">Release Diff, Inspector, Vault and audit log</h2>
       <div class="shots">
-        {
-          shots.map((s) => (
-            <figure class="shot">
-              <div class="shot-frame" aria-hidden="true">
-                <span>{s.name}</span>
-              </div>
-              <figcaption>{s.caption}</figcaption>
-            </figure>
-          ))
-        }
+        <div class="wide">
+          <Shot
+            src={releaseDiff}
+            alt="Release Diff screen for the shop-backend project, upgrading from v1.2.0 to v1.30.0. Counters show 3 added, 4 changed, 1 renamed and 1 removed variable, and a deploy readiness panel offers the sync command and an operator checklist. Below, the added variables MAILER, QUEUE_DRIVER and SENTRY_DSN are listed with their options."
+            caption="Release Diff: what the move to a new version brings"
+          />
+        </div>
+        <Shot
+          src={inspector}
+          alt="Environment Inspector comparing a local .env at v1.30.0 with a prod .env at v1.2.0. Variables are listed with their status: different, missing in prod, or only in prod. Secret values appear only as short fingerprints, and passwords inside URLs are masked."
+          caption="Environment Inspector: one .env on one server, checked against a version"
+        />
+        <Shot
+          src={projects}
+          alt="Team server overview with the shop-backend project card showing the latest manifest v1.30.0, a recent activity list of vault, token and two-factor events, and a quick start with the CLI commands to connect a project."
+          caption="Team overview: projects, recent activity and tokens in one place"
+        />
+        <Shot
+          src={vault}
+          alt="Vault screen listing the secret payments/gateway for prod. The value is masked, with only a short fingerprint visible, and Show, Copy and New version buttons. A note says showing a value needs a fresh confirmation and is written to the audit log."
+          caption="Vault: encrypted secrets with versions, shown only after a fresh confirmation"
+        />
+        <Shot
+          src={audit}
+          alt="Audit log table with filters for sync, vault, send, sign-ins, tokens, publish and admin. Rows show who did what and to which target, such as vault value saved, vault enabled, token created, two-factor enabled and sign-in."
+          caption="Audit log: who did what, and when"
+        />
       </div>
     </div>
   </section>
@@ -585,24 +599,13 @@ const shots = [
       grid-template-columns: 1fr 1fr;
     }
   }
-  .shot {
-    margin: 0;
+  .shots > * {
+    min-width: 0;
   }
-  .shot-frame {
-    display: grid;
-    place-items: center;
-    aspect-ratio: 16 / 10;
-    border-radius: 14px;
-    border: 1px dashed #c4cad4;
-    background: var(--eg-surface);
-    color: #475467;
-    font-family: var(--eg-font-head);
-    font-weight: 500;
-  }
-  .shot figcaption {
-    margin-top: 10px;
-    font-size: 14px;
-    color: #475467;
+  @media (min-width: 720px) {
+    .wide {
+      grid-column: 1 / -1;
+    }
   }
 
   /* Why ------------------------------------------------------------------- */
