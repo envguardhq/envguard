@@ -1,0 +1,65 @@
+---
+import { GITHUB_URL, NPM_URL, withBase } from '../config.ts';
+
+const links = [
+  { label: 'Docs', href: withBase('/docs/') },
+  { label: 'Pricing', href: withBase('/pricing/') },
+  { label: 'Security', href: withBase('/security/') },
+  // AGPL-3.0 §13: users interacting with the software over a network get a link to its source.
+  { label: 'Source code', href: GITHUB_URL },
+  { label: 'Security advisories', href: `${GITHUB_URL}/security/advisories` },
+  { label: 'Releases', href: `${GITHUB_URL}/releases` },
+  { label: 'npm', href: NPM_URL },
+];
+---
+
+<footer>
+  <div class="container inner">
+    <nav aria-label="Footer">
+      <ul>{links.map((l) => <li><a href={l.href}>{l.label}</a></li>)}</ul>
+    </nav>
+    <p class="licence">
+      Core: <a href={`${GITHUB_URL}/blob/main/LICENSE`}>AGPL-3.0-only</a> · Enterprise:
+      <a href={`${GITHUB_URL}/blob/main/ee/LICENSE`}>EnvGuard Enterprise licence</a>
+    </p>
+  </div>
+</footer>
+
+<style>
+  footer {
+    background: var(--eg-surface);
+    border-top: 1px solid var(--eg-border);
+    font-size: 14px;
+    color: #475467;
+  }
+  .inner {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 16px 32px;
+    padding-top: 28px;
+    padding-bottom: 28px;
+  }
+  ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 20px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  a {
+    color: #344054;
+    text-decoration: none;
+    display: inline-block;
+    padding: 4px 0;
+  }
+  a:hover {
+    color: var(--eg-indigo);
+    text-decoration: underline;
+  }
+  .licence a {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+</style>

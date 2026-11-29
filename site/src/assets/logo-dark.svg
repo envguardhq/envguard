@@ -1,11 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="300" height="64" viewBox="0 0 300 64" role="img" aria-label="EnvGuard">
   <style>
-    .word { fill: #111827; font: 700 34px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; letter-spacing: -0.5px; }
-    .accent { fill: #4F46E5; }
-    @media (prefers-color-scheme: dark) {
-      .word { fill: #F9FAFB; }
-      .accent { fill: #A5B4FC; }
-    }
+    .word { fill: #F9FAFB; font: 700 34px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; letter-spacing: -0.5px; }
+    .accent { fill: #A5B4FC; }
   </style>
   <g transform="translate(4 4) scale(2.333)">
     <path d="M12 2.5l8 3v6c0 5-3.4 8.6-8 10-4.6-1.4-8-5-8-10v-6l8-3z" fill="#6366F1"/>

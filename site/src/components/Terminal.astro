@@ -1,0 +1,75 @@
+---
+type Tone = 'ok' | 'add' | 'chg' | 'ren' | 'rem' | 'sec' | 'dim';
+
+interface Props {
+  lines: readonly { text: string; tone?: Tone }[];
+  /** Shown in the window bar, e.g. the command's context. */
+  title?: string;
+}
+
+const { lines, title = 'Terminal' } = Astro.props;
+---
+
+<figure class="term">
+  <figcaption><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>{title}</figcaption>
+  <pre tabindex="0"><code>{lines.map((l) => <span class={l.tone}>{l.text + '\n'}</span>)}</code></pre>
+</figure>
+
+<style>
+  .term {
+    margin: 0;
+    min-width: 0;
+    border-radius: 14px;
+    overflow: hidden;
+    background: #0d1321;
+    box-shadow: 0 20px 40px -24px rgba(11, 18, 32, 0.55);
+  }
+  figcaption {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px;
+    background: #151c2c;
+    border-bottom: 1px solid #222b3d;
+    color: #8792a6;
+    font: 12px var(--eg-font-mono);
+  }
+  .dots {
+    display: flex;
+    gap: 6px;
+  }
+  .dots i {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #3a4459;
+  }
+  pre {
+    margin: 0;
+    padding: 16px 20px;
+    overflow-x: auto;
+    font-size: 13px;
+    line-height: 1.65;
+    color: #d6deeb;
+  }
+  /* Light variants of the diff colours: AA on the dark terminal background. */
+  .ok,
+  .add {
+    color: #4ade80;
+  }
+  .chg {
+    color: #fbbf24;
+  }
+  .ren {
+    color: #a5b4fc;
+  }
+  .rem {
+    color: #f87171;
+  }
+  .sec {
+    color: #c4b5fd;
+  }
+  .dim {
+    color: #8792a6;
+  }
+</style>
