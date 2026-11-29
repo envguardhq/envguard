@@ -119,8 +119,8 @@ async function partB(demo) {
   const BASE = 'postgres://envguard:envguard-local-only@127.0.0.1:5433';
   const PORT = Number(process.env.SHOTS_PORT ?? 8099);
   const origin = `http://localhost:${PORT}`;
-  // The Vault screen shows the root key location verbatim: a relative data dir (server cwd = a temp dir) reads
-  // `data/root.key`, as in a plain install, instead of a random /tmp path. Nothing in the shot is edited.
+  // The Vault screen shows the root key location verbatim: a relative ENVGUARD_DATA_DIR (server cwd = a temp dir) reads
+  // `data/root.key` instead of a random /tmp path. Nothing in the shot is edited.
   const serverDir = mkdtempSync(join(tmpdir(), 'envguard-shots-server-'));
   cleanups.push(() => rmSync(serverDir, { recursive: true, force: true }));
   const env = { ...process.env, DATABASE_URL: `${BASE}/envguard_shots`, ENVGUARD_DATA_DIR: 'data' };
