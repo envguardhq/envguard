@@ -17,7 +17,9 @@ const ogImage = new URL(withBase('/og.png'), Astro.site).href;
 ---
 
 <!doctype html>
-<html lang="en">
+<!-- data-theme="dark" only selects Expressive Code's dark theme for code samples (it would follow
+     prefers-color-scheme otherwise); these pages have a single, fixed colour scheme. -->
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />

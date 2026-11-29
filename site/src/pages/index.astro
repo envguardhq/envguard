@@ -1,4 +1,5 @@
 ---
+import { Code } from '@astrojs/starlight/components';
 import Base from '../layouts/Base.astro';
 import CopyCommand from '../components/CopyCommand.astro';
 import Terminal from '../components/Terminal.astro';
@@ -85,13 +86,6 @@ const checkOut = [
   { text: '  exit 3 (sync required)', tone: 'chg' },
 ] as const;
 
-// Code samples without a highlighter: only comments (from ` #` on) are dimmed.
-const codeLines = (code: string) =>
-  code.split('\n').map((line) => {
-    const i = line.search(/(^|\s)#/);
-    return i < 0 ? [line, ''] : [line.slice(0, i), line.slice(i)];
-  });
-
 const exitTone = (code: number) => (code === 0 ? 'add' : code >= 3 && code <= 5 ? 'chg' : code === 9 ? 'ren' : 'rem');
 
 // Screenshot placeholders; Task 5 replaces them with real captures.
@@ -152,10 +146,7 @@ const shots = [
             <h3>Schema</h3>
             <p><code>env.schema.yaml</code> in your repo is the single source of truth. Only the name and <code>kind</code> are required.</p>
           </div>
-          <figure class="code">
-            <figcaption>env.schema.yaml</figcaption>
-            <pre tabindex="0"><code>{codeLines(schemaYaml).map(([c, cm]) => <>{c}<span class="cm">{cm}</span>{'\n'}</>)}</code></pre>
-          </figure>
+          <div class="code"><Code code={schemaYaml} lang="yaml" title="env.schema.yaml" /></div>
         </li>
         <li class="step">
           <div class="step-text">
@@ -188,10 +179,7 @@ const shots = [
               In CI it reads answers from <code>--answers</code> instead of asking.
             </p>
           </div>
-          <figure class="code">
-            <figcaption>deploy.sh</figcaption>
-            <pre tabindex="0"><code>{codeLines(deploySh).map(([c, cm]) => <>{c}<span class="cm">{cm}</span>{'\n'}</>)}</code></pre>
-          </figure>
+          <div class="code"><Code code={deploySh} lang="bash" title="deploy.sh" /></div>
         </li>
       </ol>
     </div>
@@ -549,31 +537,22 @@ const shots = [
     font-size: 24px;
     color: var(--eg-navy);
   }
+  /* Expressive Code reads Starlight's palette variables, which only docs pages define.
+     Map them to the product terminal colours (same as Terminal.astro). */
   .code {
-    margin: 0;
     min-width: 0;
     border-radius: 14px;
     overflow: hidden;
-    background: #0d1321;
     box-shadow: 0 20px 40px -24px rgba(11, 18, 32, 0.55);
-  }
-  .code figcaption {
-    padding: 10px 14px;
-    background: #151c2c;
-    border-bottom: 1px solid #222b3d;
-    color: #8792a6;
-    font: 12px var(--eg-font-mono);
-  }
-  .code pre {
-    margin: 0;
-    padding: 16px 20px;
-    overflow-x: auto;
-    font-size: 13px;
-    line-height: 1.65;
-    color: #d6deeb;
-  }
-  .cm {
-    color: #8792a6;
+    --sl-color-black: #0d1321;
+    --sl-color-gray-7: #0d1321;
+    --sl-color-gray-6: #151c2c;
+    --sl-color-gray-5: #222b3d;
+    --sl-color-text: #d6deeb;
+    --sl-color-accent: #a5b4fc;
+    --sl-color-accent-high: #c7d2fe;
+    --sl-text-code: 13px;
+    --sl-line-height: 1.65;
   }
 
   /* Screenshots ----------------------------------------------------------- */
