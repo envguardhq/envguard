@@ -191,6 +191,16 @@ const links = [
     min-height: 40px;
     padding: 8px 14px;
   }
+  /* Room for the theme switch on the narrowest phones (and below, just above the one-row breakpoint). */
+  @media (max-width: 359px) {
+    .bar {
+      column-gap: 6px;
+    }
+    .cta {
+      padding-left: 8px;
+      padding-right: 8px;
+    }
+  }
   @media (min-width: 900px) {
     .bar {
       grid-template-columns: auto 1fr auto auto auto;
@@ -204,6 +214,11 @@ const links = [
     }
     kbd {
       display: inline;
+    }
+  }
+  @media (min-width: 900px) and (max-width: 959px) {
+    .bar {
+      column-gap: 16px;
     }
   }
 </style>
