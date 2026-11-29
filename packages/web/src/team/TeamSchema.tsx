@@ -108,24 +108,22 @@ export function TeamSchema({ s }: { s: Screen }) {
   if (projects && !projects.length) return <Message title={t('noProjects')} text={t('noProjectsText')} />;
   if (!project) return <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} />;
 
+  // no visible caption: the Schema toolbar is one row without captions (version, search, filters); `label` names it
   const picker = projects && projects.length > 1 && (
-    <label className="flex flex-col gap-1.5 text-xs font-semibold text-ink-2">
-      {t('project')}
-      <Select
-        label={t('project')}
-        value={project}
-        onChange={(x) => {
-          replaceQuery({ version: null, var: null }); // the version and variable of the previous project
-          setVersion(null);
-          setSelected(null);
-          setData(null);
-          setProject(x);
-        }}
-        options={projects.map((p) => p.slug)}
-        mono
-        className="min-w-40 min-h-11 px-3.5 rounded-[10px] bg-white text-[15px] font-semibold text-ink border border-[#D0D5DD]"
-      />
-    </label>
+    <Select
+      label={t('project')}
+      value={project}
+      onChange={(x) => {
+        replaceQuery({ version: null, var: null }); // the version and variable of the previous project
+        setVersion(null);
+        setSelected(null);
+        setData(null);
+        setProject(x);
+      }}
+      options={projects.map((p) => p.slug)}
+      mono
+      className="min-w-40 min-h-11 px-3.5 rounded-[10px] bg-white text-[15px] font-semibold text-ink border border-[#D0D5DD]"
+    />
   );
   if (fresh && !fresh.versions.length) return <><PageHeader crumb={`${project} / Schema`} title={t('navSchema')} />{picker}<Message title={t('noManifestYet')} text={t('noManifest')} /></>;
 
