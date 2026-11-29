@@ -1,4 +1,4 @@
-import { appendFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { SshRunner } from '../src/drivers/ssh.js';
@@ -64,6 +64,47 @@ describe('GET /api/schema', () => {
     expect(r.body.manifests).toEqual([]);
     expect(r.body.working).toMatchObject({ project: 'demo', version: '0.0.0' });
     expect((await get('/api/info')).body.schemaWorking).toBe(true);
+  });
+});
+
+describe('GET /api/schema edge cases', () => {
+  it('an empty project in .envguardrc falls back to the latest manifest project', async () => {
+    const dir = await uiProject();
+    writeFileSync(join(dir, '.envguardrc'), 'project =\n');
+    const r = await serve(dir).then((s) => s.get('/api/schema'));
+    expect(r.status).toBe(200);
+    expect(r.body.working.project).toBe('shop-backend');
+    const bare = tmpTree({ 'env.schema.yaml': 'A: { kind: string }\n' });
+    writeFileSync(join(bare, '.envguardrc'), 'project =\n');
+    expect((await serve(bare).then((s) => s.get('/api/schema'))).body.working.project).toBe('local');
+  });
+
+  it('exported manifests never leak secret defaults (base and env override)', async () => {
+    const dir = tmpTree({
+      'env.schema.yaml': `S1:\n  kind: secret\n  default: ${SENTINEL}\n  env:\n    prod: { default: ${SENTINEL}-prod }\nS2:\n  kind: string\n  source: vault:x/y\n  default: ${SENTINEL}-src\n`,
+    });
+    writeFileSync(join(dir, '.envguardrc'), 'project = demo\n');
+    expect((await run(['export', '--version', '1.0.0'], { cwd: dir })).code).toBe(0);
+    expect(readFileSync(join(dir, 'env.manifest.json'), 'utf8')).toContain(SENTINEL); // the file itself holds it
+    const r = await serve(dir).then((s) => s.get('/api/schema'));
+    expect(JSON.stringify(r.body)).not.toContain(SENTINEL);
+    expect(r.body.manifests).toHaveLength(1);
+    expect(r.body.manifests[0].vars.S1.default).toBe('•••');
+    expect(r.body.manifests[0].vars.S1.env.prod.default).toBe('•••');
+    expect(r.body.manifests[0].vars.S2.default).toBe('•••');
+    expect(r.body.working.vars.S1.env.prod.default).toBe('•••');
+  });
+
+  it('no env.schema.yaml', async () => {
+    const dir = await uiProject();
+    rmSync(join(dir, 'env.schema.yaml'));
+    const { get } = await serve(dir);
+    const r = await get('/api/schema');
+    expect(r.status).toBe(200);
+    expect(r.body.working).toBeNull();
+    expect(r.body.workingErrors).toEqual([]);
+    expect(r.body.manifests).toHaveLength(2);
+    expect((await get('/api/info')).body.schemaWorking).toBe(false);
   });
 });
 

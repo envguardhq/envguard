@@ -247,7 +247,8 @@ export function createApi(ctx: Context, opts: UiOptions = {}): UiApi {
         const loaded = loadSchema(readFileSync(file, 'utf8'));
         workingErrors = loaded.errors.map(({ line, col, path, message }) => ({ line, col, path, message }));
         if (!workingErrors.length) {
-          const project = ctx.config.values.get('project')?.value ?? latest?.project ?? 'local';
+          // `||`: an empty `project =` must fall back instead of making compileManifest throw
+          const project = ctx.config.values.get('project')?.value || latest?.project || 'local';
           working = redactSensitiveDefaults(await compileManifest(loaded.schema, { project, version: latest?.version ?? '0.0.0', createdAt: ctx.io.now().toISOString() }));
         }
       }
