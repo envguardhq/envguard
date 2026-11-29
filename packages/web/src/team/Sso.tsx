@@ -100,7 +100,7 @@ export function SsoPanel({ s }: { s: Screen }) {
       <Scim s={s} />
       {info && info.providers.length > 0 && (
         <div className="px-5 py-4 border-t border-line-2 flex flex-wrap items-center gap-4 justify-between">
-          <div className="text-sm text-ink-2 max-w-[680px]">{info.enforcedAt ? t('ssoEnforcedText') : t('ssoEnforceText')}</div>
+          <div className="text-sm text-ink-2 max-w-170">{info.enforcedAt ? t('ssoEnforcedText') : t('ssoEnforceText')}</div>
           {info.enforcedAt ? (
             <button type="button" className={btn.secondary} onClick={() => enforce(false)}>{t('ssoEnforceOff')}</button>
           ) : (

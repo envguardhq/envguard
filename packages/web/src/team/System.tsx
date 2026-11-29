@@ -138,7 +138,7 @@ function VaultCard({ s }: { s: Screen }) {
         <Row label={t('vaultBackup')}>{v.backupMethod ? `${t('vsA')} · ${fmt(v.confirmedAt)}` : '—'}</Row>
         <Row label={t('vaultLastTest')}>{fmt(v.lastRecoveryTestAt)}</Row>
         {v.state === 'disabled' && (
-          <div className="mt-3 bg-changed-bg border border-[#FEDF89] rounded-[12px] p-4 text-sm text-changed flex flex-col gap-2 items-start">
+          <div className="mt-3 bg-changed-bg border border-[#FEDF89] rounded-xl p-4 text-sm text-changed flex flex-col gap-2 items-start">
             <strong>{t('vaultNoBackup')}</strong>
             <button type="button" className={btn.link} onClick={() => go('/vault/setup')}>{t('vaultSetupLink')} →</button>
           </div>

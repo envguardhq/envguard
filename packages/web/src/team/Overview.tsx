@@ -103,7 +103,7 @@ export function Overview({ s }: { s: Screen }) {
               </div>
             </Panel>
           )}
-          <div className="bg-navy rounded-[16px] p-5 flex flex-col gap-3 text-white">
+          <div className="bg-navy rounded-2xl p-5 flex flex-col gap-3 text-white">
             <span className="text-xs font-semibold tracking-[0.08em] uppercase text-[#A5B4FC]">{t('quickStart')}</span>
             <span className="text-[15px]">{t('quickStartText')}</span>
             <pre className="m-0 font-mono text-[13px] bg-navy-2 border border-navy-line rounded-[10px] p-3.5 text-[#E6EAF0] whitespace-pre-wrap">{`envguard login --registry ${location.origin}\nenvguard init\nenvguard export --version 1.0.0 --publish\nenvguard check --profile local`}</pre>

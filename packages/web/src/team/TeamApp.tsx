@@ -215,7 +215,7 @@ function SignedIn() {
   return (
     <>
       <Layout t={t} lang={lang} setLang={setLang} page="diff" go={() => {}} project={null} nav={nav} active={route} onNavigate={go} footer={footer} top={top}>
-        {ssoError && <div role="alert" className="mb-5 rounded-[12px] border border-[#FDA29B] bg-[#FEF3F2] px-4 py-3 text-sm text-removed">{codeText(lang, { code: ssoError }, t('code_sso_failed'))}</div>}
+        {ssoError && <div role="alert" className="mb-5 rounded-xl border border-[#FDA29B] bg-removed-bg px-4 py-3 text-sm text-removed">{codeText(lang, { code: ssoError }, t('code_sso_failed'))}</div>}
         {notice && <NoticeBar notice={notice} t={t} onClose={() => setNotice(null)} />}
         {content}
       </Layout>

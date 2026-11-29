@@ -42,7 +42,7 @@ export function VaultSetup({ s }: { s: Screen }) {
   return (
     <>
       <PageHeader crumb={`${t('navSystem')} / Vault`} title={t('vsTitle')} />
-      <p className="m-0 -mt-3 text-ink-2 max-w-[680px]">{t('vsIntro')}</p>
+      <p className="m-0 -mt-3 text-ink-2 max-w-170">{t('vsIntro')}</p>
       <ol className="m-0 p-0 list-none flex flex-wrap items-center gap-4 text-sm">
         {(['vsStep1', 'vsStep2', 'vsStep3', 'vsStep4'] as const).map((k, i) => (
           <li key={k} className="flex items-center gap-2">
@@ -71,7 +71,7 @@ export function VaultSetup({ s }: { s: Screen }) {
                 aria-pressed={method === m}
                 disabled={!!setup}
                 onClick={() => setMethod(m)}
-                className={`${card} p-5 flex flex-col gap-2 text-left cursor-pointer disabled:cursor-default ${method === m ? 'border-2 !border-accent' : ''}`}
+                className={`${card} p-5 flex flex-col gap-2 text-left cursor-pointer disabled:cursor-default ${method === m ? 'border-2 border-accent!' : ''}`}
               >
                 <span className="flex justify-between w-full">
                   <span className="text-2xl" aria-hidden="true">{icon}</span>
@@ -91,7 +91,7 @@ export function VaultSetup({ s }: { s: Screen }) {
 
           {!setup ? (
             <div className={`${card} p-6 flex flex-wrap items-center justify-between gap-4`}>
-              <p className="m-0 text-sm text-ink-2 max-w-[640px]">{t('vsStartText')}</p>
+              <p className="m-0 text-sm text-ink-2 max-w-160">{t('vsStartText')}</p>
               <button type="button" className={btn.primary} onClick={start}>{t('vsGenerate')}</button>
             </div>
           ) : (
@@ -108,7 +108,7 @@ export function VaultSetup({ s }: { s: Screen }) {
                   <p className="m-0 text-sm text-ink-2">{t('vsSharesText')}</p>
                   <ol className="m-0 p-0 list-none flex flex-col gap-2">
                     {(setup.shares ?? []).map((sh, i) => (
-                      <li key={sh} className="bg-navy rounded-[12px] px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                      <li key={sh} className="bg-navy rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
                         <span className="text-xs font-semibold text-[#A5B4FC]">{t('vsShareN', { n: i + 1 })}</span>
                         <code className="font-mono text-[13px] text-white break-all flex-1" data-testid="recovery-share">{sh}</code>
                         <button type="button" className="border border-navy-line bg-navy-2 text-white rounded-[10px] px-3 min-h-9 text-xs font-semibold cursor-pointer" onClick={() => navigator.clipboard?.writeText(sh)}>{t('copyValue')}</button>
@@ -117,7 +117,7 @@ export function VaultSetup({ s }: { s: Screen }) {
                   </ol>
                   <p className="m-0 text-sm text-changed">{t('vsOnce')}</p>
                   <label className="flex items-center gap-2.5 text-sm">
-                    <input type="checkbox" className="w-[18px] h-[18px] accent-accent" checked={stored} onChange={(e) => setStored(e.target.checked)} />
+                    <input type="checkbox" className="w-4.5 h-4.5 accent-accent" checked={stored} onChange={(e) => setStored(e.target.checked)} />
                     {t('vsSharesStored')}
                   </label>
                   <Field label={t('vsSharesBack')}>
@@ -141,7 +141,7 @@ export function VaultSetup({ s }: { s: Screen }) {
               <p className="m-0 text-sm text-ink-2">{t('vsGroupHint')}</p>
               <div className="flex flex-wrap items-end justify-between gap-4">
                 <label className="flex items-center gap-2.5 text-sm">
-                  <input type="checkbox" className="w-[18px] h-[18px] accent-accent" checked={stored} onChange={(e) => setStored(e.target.checked)} />
+                  <input type="checkbox" className="w-4.5 h-4.5 accent-accent" checked={stored} onChange={(e) => setStored(e.target.checked)} />
                   {t('vsStored')}
                 </label>
                 <div className="flex gap-3">

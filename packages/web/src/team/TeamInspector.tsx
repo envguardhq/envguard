@@ -155,7 +155,7 @@ export function TeamInspector({ s }: { s: Screen }) {
             </Table>
             <p className="m-0 px-5 py-3 text-xs text-ink-2 border-t border-line-2">🔒 {t('inspHmacNote')}</p>
           </Panel>
-          <div className="bg-navy rounded-[16px] p-5 flex flex-wrap items-center justify-between gap-4 text-white">
+          <div className="bg-navy rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4 text-white">
             <span className="text-[15px]">
               {upToDate ? t('inspUpToDate', { env: right, version: manifest.version }) : behind ? t('inspBehind', { env: right, version: target?.version ?? '', latest: manifest?.version ?? '' }) : t('inspCommandHint', { env: right })}
             </span>

@@ -58,11 +58,11 @@ export function Tokens({ s }: { s: Screen }) {
     <Table head={[t('colName'), t('colProjectEnv'), t('colScopes'), t('colValidity'), t('colLastUsed'), '']}>
       {list.map((r) => (
         <tr key={r.id} className={r.revokedAt ? 'opacity-55' : ''}>
-          <td className={`${td} [overflow-wrap:anywhere]`}>
+          <td className={`${td} wrap-anywhere`}>
             <div className="font-mono font-semibold">{r.name}</div>
             <div className="text-xs text-ink-2">{r.createdBy ?? t('actor_system')}</div>
           </td>
-          <td className={`${td} [overflow-wrap:anywhere]`}>
+          <td className={`${td} wrap-anywhere`}>
             {`${r.project ?? t('allProjects')}${r.env ? ` / ${r.env}` : ''}`}
             {!r.project && r.scopes.includes('vault:read') && <div className="text-xs text-removed mt-1" data-testid="token-vault-all-projects">{t('tokenVaultAllProjects')}</div>}
           </td>
@@ -137,7 +137,7 @@ function NewToken({ s, projects, reload, onCreated, allowed }: { s: Screen; proj
             .finally(() => setBusy(false));
         }}
       >
-        <div className="flex gap-0.5 bg-[#F2F4F7] rounded-lg p-[3px] self-start">
+        <div className="flex gap-0.5 bg-neutral-bg rounded-lg p-0.75 self-start">
           {(globalManager ? (['deploy', 'pat'] as const) : (['deploy'] as const)).map((x) => (
             <button key={x} type="button" aria-pressed={type === x} onClick={() => setType(x)} className={`border-0 rounded-md px-3 min-h-8 text-xs font-semibold cursor-pointer ${type === x ? 'bg-white shadow-sm' : 'bg-transparent text-ink-2'}`}>
               {x === 'deploy' ? t('typeDeploy') : t('typePat')}
@@ -157,7 +157,7 @@ function NewToken({ s, projects, reload, onCreated, allowed }: { s: Screen; proj
           <legend className="text-sm font-semibold mb-2">{t('colScopes')}</legend>
           {options.map((x) => (
             <label key={x} className="flex items-start gap-2.5 text-sm">
-              <input type="checkbox" className="w-[18px] h-[18px] mt-0.5 shrink-0 accent-accent" checked={scopes.includes(x)} onChange={(e) => setScopes((cur) => (e.target.checked ? [...cur, x] : cur.filter((y) => y !== x)))} />
+              <input type="checkbox" className="w-4.5 h-4.5 mt-0.5 shrink-0 accent-accent" checked={scopes.includes(x)} onChange={(e) => setScopes((cur) => (e.target.checked ? [...cur, x] : cur.filter((y) => y !== x)))} />
               {/* the hint flows under the scope instead of squeezing into a narrow column (long SK texts) */}
               <span className="flex flex-wrap items-baseline gap-x-2">
                 <code className="font-mono whitespace-nowrap">{x}</code>

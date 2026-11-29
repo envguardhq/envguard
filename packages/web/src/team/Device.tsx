@@ -33,7 +33,7 @@ export function Device({ s }: { s: Screen }) {
     <>
       <PageHeader crumb={t('deviceCrumb')} title={t('deviceTitle')} />
       <Panel title={t('deviceTitle')} subtitle={t('deviceText')}>
-        <div className="px-5 pb-5 flex flex-col gap-4 max-w-[520px]">
+        <div className="px-5 pb-5 flex flex-col gap-4 max-w-130">
           {!info ? (
             <form className="flex gap-3 items-end" onSubmit={(e) => { e.preventDefault(); lookup(); }}>
               <Field label={t('deviceCode')}>
@@ -43,7 +43,7 @@ export function Device({ s }: { s: Screen }) {
             </form>
           ) : (
             <>
-              <div className="border border-line rounded-[12px] p-4 text-sm flex flex-col gap-1">
+              <div className="border border-line rounded-xl p-4 text-sm flex flex-col gap-1">
                 <span className="font-semibold">{t('deviceAsks', { name: info.name })}</span>
                 <span className="text-ink-2">{t('deviceFrom', { ip: info.ip ?? '—', when: new Date(info.createdAt).toLocaleString(lang) })}</span>
               </div>

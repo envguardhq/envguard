@@ -144,7 +144,7 @@ export function Layout(props: {
           <div className="mt-auto flex flex-col gap-3">
             <div role="group" aria-label={t('langLabel')} className="flex items-center justify-between gap-2 px-2">
               <span className="text-xs text-side-dim">{t('langLabel')}</span>
-              <div className="flex gap-0.5 bg-navy-2 border border-navy-line rounded-lg p-[3px]">
+              <div className="flex gap-0.5 bg-navy-2 border border-navy-line rounded-lg p-0.75">
                 {(['sk', 'en'] as const).map((l) => (
                   <button
                     key={l}
@@ -172,7 +172,7 @@ export function Layout(props: {
         </div>
       </aside>
       <main className="flex-[999_1_560px] min-w-0 px-10 max-[839px]:px-5 pt-8 max-[839px]:pt-6 pb-14 box-border">
-        <div className="max-w-[1080px] mx-auto flex flex-col gap-6">{props.children}</div>
+        <div className="max-w-270 mx-auto flex flex-col gap-6">{props.children}</div>
       </main>
     </div>
   );

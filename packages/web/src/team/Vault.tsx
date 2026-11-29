@@ -136,7 +136,7 @@ export function Vault({ s }: { s: Screen }) {
           {enabled && canIn(me, 'vault:write', project ?? '') && <button type="button" className={btn.primary} onClick={() => setAdding({ path: '', env: 'prod' })}>+ {t('vaultAdd')}</button>}
         </div>
       </PageHeader>
-      <div className="flex flex-wrap items-center gap-x-6 gap-y-1 bg-renamed-bg rounded-[12px] px-4 py-3 text-[13px] text-renamed">
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-1 bg-renamed-bg rounded-xl px-4 py-3 text-[13px] text-renamed">
         <span>🔒 <strong>{t('vaultEncrypted')}:</strong> {status.encryption}</span>
         {status.provider && <span>{t('vaultRootKey')}: {status.provider}</span>}
         <span className="ml-auto">{t('vaultOnlySync')}</span>
@@ -160,7 +160,7 @@ export function Vault({ s }: { s: Screen }) {
       ) : (
         <>
           {pending && (
-            <div role="status" className="mb-5 rounded-[12px] border border-[#FEC84B] bg-[#FFFAEB] px-4 py-3 text-sm flex flex-wrap items-center gap-3 justify-between">
+            <div role="status" className="mb-5 rounded-xl border border-[#FEC84B] bg-changed-bg px-4 py-3 text-sm flex flex-wrap items-center gap-3 justify-between">
               <span>{t('vaultPendingApproval')}</span>
               <a className={`${btn.link} no-underline`} href="/approvals" onClick={(e) => { e.preventDefault(); go('/approvals'); }}>{t('navApprovals')} →</a>
             </div>
@@ -267,7 +267,7 @@ function Detail({ s, project, item, envs, onEnv, onChanged, onEdit }: { s: Scree
         title={<span className="font-mono">{item.path}</span>}
         subtitle={item.usedBy.length ? t('vaultUsedByVars', { keys: item.usedBy.join(', ') }) : t('vaultNotInManifest')}
         actions={
-          <div className="flex gap-0.5 bg-[#F2F4F7] rounded-lg p-[3px]">
+          <div className="flex gap-0.5 bg-neutral-bg rounded-lg p-0.75">
             {envs.map((e) => (
               <button key={e.env} type="button" aria-pressed={e.env === item.env} onClick={() => onEnv(e.env)} className={`border-0 rounded-md px-3 min-h-8 text-sm font-semibold cursor-pointer ${e.env === item.env ? 'bg-white shadow-sm' : 'bg-transparent text-ink-2'}`}>{e.env}</button>
             ))}
@@ -275,7 +275,7 @@ function Detail({ s, project, item, envs, onEnv, onChanged, onEdit }: { s: Scree
         }
       >
         <div className="px-5 pb-5 flex flex-col gap-3">
-          <div className="bg-navy rounded-[12px] p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="bg-navy rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
             <code className="font-mono text-[15px] text-white break-all" data-testid="vault-value">{shown ? shown.value : `••••••••••••••••${item.fingerprint ? ` · ${item.fingerprint}` : ''}`}</code>
             <div className="flex gap-2">
               {canReveal && (

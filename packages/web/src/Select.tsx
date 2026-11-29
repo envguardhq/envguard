@@ -160,7 +160,7 @@ export function Select({
           <div
             ref={pop}
             onKeyDown={onKey}
-            className="fixed z-[70] flex flex-col bg-white border border-line rounded-[12px] shadow-[0_12px_32px_rgba(11,18,32,0.14)] overflow-hidden animate-[eg-fade_120ms_ease-out] motion-reduce:animate-none"
+            className="fixed z-70 flex flex-col bg-white border border-line rounded-xl shadow-[0_12px_32px_rgba(11,18,32,0.14)] overflow-hidden animate-[eg-fade_120ms_ease-out] motion-reduce:animate-none"
             style={{ left: pos.left, top: pos.top, bottom: pos.bottom, minWidth: pos.width, maxWidth: innerWidth - pos.left - 8, maxHeight: pos.maxH }}
           >
             {searchable && (

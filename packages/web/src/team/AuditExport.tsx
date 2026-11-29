@@ -46,7 +46,7 @@ export function AuditExportCard({ s }: { s: Screen }) {
     <Panel title={<span className="flex items-center gap-2">{t('auditExportTitle')} <Badge tone="renamed">Enterprise</Badge></span>} subtitle={t('auditExportText')}>
       <div className="px-5 pb-5 flex flex-col gap-3">
         {rows.map((e) => (
-          <div key={e.id} className="border border-line rounded-[12px] p-3 flex flex-col gap-1.5 text-sm">
+          <div key={e.id} className="border border-line rounded-xl p-3 flex flex-col gap-1.5 text-sm">
             <div className="flex items-center gap-2 justify-between flex-wrap">
               <span className="font-semibold">{e.name} {!e.enabled && <Badge tone="neutral">{t('off')}</Badge>}</span>
               <span className="flex gap-3">

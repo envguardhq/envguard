@@ -189,7 +189,7 @@ export function ReleaseDiff({ info, t, profile, load, loading = false, children 
       {header}
       <section aria-label={t('summary')} className="grid grid-cols-4 gap-4">
         {(['added', 'changed', 'renamed', 'removed'] as const).map((type) => (
-          <div key={type} className="bg-white border border-line rounded-[14px] px-5 py-[18px] flex flex-col gap-1.5">
+          <div key={type} className="bg-white border border-line rounded-[14px] px-5 py-4.5 flex flex-col gap-1.5">
             <span className={`flex items-center gap-2 text-[13px] font-semibold ${TEXT[type]}`}>
               <span className="w-2 h-2 rounded-full" style={{ background: DOT[type] }} />
               {t(type)}
@@ -199,7 +199,7 @@ export function ReleaseDiff({ info, t, profile, load, loading = false, children 
         ))}
       </section>
 
-      <section className="bg-navy text-[#E6EAF0] rounded-[16px] px-7 py-6 flex flex-wrap gap-6 items-center justify-between">
+      <section className="bg-navy text-[#E6EAF0] rounded-2xl px-7 py-6 flex flex-wrap gap-6 items-center justify-between">
         <div className="flex flex-col gap-3 flex-[1_1_420px]">
           <span className="text-xs font-semibold tracking-[0.08em] uppercase text-[#A5B4FC]">{t('prep')}</span>
           <p className="m-0 text-lg leading-normal text-white">

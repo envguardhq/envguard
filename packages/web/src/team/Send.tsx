@@ -180,7 +180,7 @@ export function Send({ s }: { s: Screen }) {
               />
             </label>
             {file ? (
-              <div className="flex items-center gap-3 border border-line rounded-[12px] px-4 py-3">
+              <div className="flex items-center gap-3 border border-line rounded-xl px-4 py-3">
                 <div className="flex flex-col min-w-0 flex-1">
                   <span className="font-mono text-sm font-semibold truncate">{file.name}</span>
                   <span className="text-xs text-added">{size(file.data.length, lang)} · {t('sendEncrypted')}</span>
@@ -201,7 +201,7 @@ export function Send({ s }: { s: Screen }) {
               </label>
             )}
             {pk && (
-              <div className="bg-changed-bg border border-[#FEDF89] rounded-[12px] px-4 py-3 flex flex-col gap-1 text-sm" role="note">
+              <div className="bg-changed-bg border border-[#FEDF89] rounded-xl px-4 py-3 flex flex-col gap-1 text-sm" role="note">
                 <span className="font-semibold text-changed">⚠ {t('sendPkTitle')}</span>
                 <span className="text-[#93370D]">{t('sendPkText')}</span>
                 <span className="text-[#93370D] font-semibold">{t('sendPkCsr')}</span>
@@ -229,7 +229,7 @@ export function Send({ s }: { s: Screen }) {
             </fieldset>
             <div className="flex flex-col gap-2.5">
               <label className="flex items-center gap-2.5 text-sm font-semibold">
-                <input type="checkbox" className="w-[18px] h-[18px] accent-accent" checked={withPassword} disabled={pk} onChange={(e) => setUsePassword(e.target.checked)} />
+                <input type="checkbox" className="w-4.5 h-4.5 accent-accent" checked={withPassword} disabled={pk} onChange={(e) => setUsePassword(e.target.checked)} />
                 {t('sendPwToggle')}
                 {pk && <Badge tone="changed">{t('sendPwRequired')}</Badge>}
               </label>
@@ -400,7 +400,7 @@ export function SendRecipient() {
     const m = view.meta;
     body = (
       <>
-        <span className="w-16 h-16 rounded-[16px] bg-navy-active flex items-center justify-center" aria-hidden="true">
+        <span className="w-16 h-16 rounded-2xl bg-navy-active flex items-center justify-center" aria-hidden="true">
           <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#A5B4FC" strokeWidth="2"><rect x="4" y="10" width="16" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></svg>
         </span>
         <h1 className="m-0 text-[22px] font-semibold text-center">{t('sendRecvTitle')}</h1>
@@ -452,7 +452,7 @@ export function SendRecipient() {
         <LangSwitch lang={lang} setLang={setLang} />
       </div>
       <main className="flex-1 flex items-center justify-center">
-        <div className="w-full max-w-[440px] flex flex-col items-center gap-4">{body}</div>
+        <div className="w-full max-w-110 flex flex-col items-center gap-4">{body}</div>
       </main>
     </div>
   );

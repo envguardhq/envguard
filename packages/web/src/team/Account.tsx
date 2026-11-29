@@ -200,7 +200,7 @@ function TotpPanel({ s }: { s: Screen }) {
               reset();
             }}
           >
-            <div className="bg-changed-bg border border-[#FEDF89] rounded-[12px] px-4 py-3 text-sm text-[#93370D]" role="note">⚠ {t('accTotpWarn')}</div>
+            <div className="bg-changed-bg border border-[#FEDF89] rounded-xl px-4 py-3 text-sm text-[#93370D]" role="note">⚠ {t('accTotpWarn')}</div>
             <Field label={t('currentPassword')}>
               <input className={input} type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
             </Field>

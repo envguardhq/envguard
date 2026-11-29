@@ -14,14 +14,14 @@ const ROW_BG: Record<CompareStatus, string> = { same: 'bg-white', diff: 'bg-whit
 function Value({ side, t }: { side: CompareRow['left']; t: T }) {
   if (side.state === 'missing') return <td className="font-mono text-[13px] px-4 py-3.5 border-b border-line-2 text-[#667085]">—</td>;
   const text = side.fingerprint ? `SET · ${side.fingerprint}` : side.state === 'empty' ? t('emptyValue') : (side.value ?? 'SET');
-  return <td className="font-mono text-[13px] px-4 py-3.5 border-b border-line-2 text-ink [overflow-wrap:anywhere]">{text}</td>;
+  return <td className="font-mono text-[13px] px-4 py-3.5 border-b border-line-2 text-ink wrap-anywhere">{text}</td>;
 }
 
 function ProfileCard({ side, all, onPick, t, strong }: { side: Side; all: string[]; onPick: (p: string) => void; t: T; strong: boolean }) {
   const [open, setOpen] = useState(false);
   const remote = !side.target.startsWith('file:');
   return (
-    <div className={`relative bg-white rounded-[14px] flex items-center gap-3.5 ${strong ? 'border-2 border-accent px-[19px] py-[15px]' : 'border border-line px-5 py-4'}`}>
+    <div className={`relative bg-white rounded-[14px] flex items-center gap-3.5 ${strong ? 'border-2 border-accent px-4.75 py-3.75' : 'border border-line px-5 py-4'}`}>
       <span className={`w-10 h-10 rounded-[10px] flex items-center justify-center ${remote ? 'bg-removed-bg' : 'bg-renamed-bg'}`}>
         {remote ? (
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#B42318" strokeWidth="2" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2" /><rect x="3" y="13" width="18" height="7" rx="2" /></svg>
@@ -29,9 +29,9 @@ function ProfileCard({ side, all, onPick, t, strong }: { side: Side; all: string
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#4F46E5" strokeWidth="2" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" /></svg>
         )}
       </span>
-      <div className="flex-1 min-w-0 flex flex-col gap-[3px]">
+      <div className="flex-1 min-w-0 flex flex-col gap-0.75">
         <span className="text-[15px] font-semibold">{side.profile}</span>
-        <span className="font-mono text-xs text-ink-2 [overflow-wrap:anywhere]">
+        <span className="font-mono text-xs text-ink-2 wrap-anywhere">
           {side.target} · {side.exists ? (side.version ? v(side.version) : t('noVersion')) : t('noFile')}
         </span>
       </div>
@@ -79,7 +79,7 @@ export function Inspector({ info, t, initialRight, onSync, reloadKey }: { info: 
   const header = (
     <PageHeader crumb={`${info.project ?? ''} / Environment Inspector`} title={t('inspectorTitle')}>
       <div className="flex flex-wrap items-center gap-2.5">
-        <div role="group" aria-label={t('modeLabel')} className="flex gap-0.5 bg-[#E9ECF1] rounded-lg p-[3px]">
+        <div role="group" aria-label={t('modeLabel')} className="flex gap-0.5 bg-[#E9ECF1] rounded-lg p-0.75">
           <button type="button" aria-pressed="true" className="border-0 rounded-md min-h-8 px-3 text-xs font-semibold bg-white text-ink">{t('local')}</button>
           <button type="button" aria-pressed="false" disabled title={t('teamSoon')} className="border-0 rounded-md min-h-8 px-3 text-xs font-semibold bg-transparent text-ink-2 cursor-not-allowed">{t('team')}</button>
         </div>
@@ -139,13 +139,13 @@ export function Inspector({ info, t, initialRight, onSync, reloadKey }: { info: 
           ))}
         </div>
         <label className="flex items-center gap-2.5 text-[13px] font-medium text-neutral cursor-pointer">
-          <input type="checkbox" checked={onlyDiffs} onChange={(e) => setOnlyDiffs(e.target.checked)} className="w-[18px] h-[18px] accent-accent" />
+          <input type="checkbox" checked={onlyDiffs} onChange={(e) => setOnlyDiffs(e.target.checked)} className="w-4.5 h-4.5 accent-accent" />
           {t('onlyDiffs')}
         </label>
       </section>
       <section className={`${card} overflow-hidden`}>
         <div className="overflow-x-auto">
-          <table className="w-full border-collapse min-w-[820px]">
+          <table className="w-full border-collapse min-w-205">
             <thead>
               <tr>
                 {[t('colVar'), data.left.profile, rp, t('colStatus')].map((h, i) => (
@@ -190,13 +190,13 @@ export function Inspector({ info, t, initialRight, onSync, reloadKey }: { info: 
           {t('footerLocal')}
         </div>
       </section>
-      <section className="bg-navy rounded-[16px] px-6 py-5 flex flex-wrap items-center justify-between gap-4">
+      <section className="bg-navy rounded-2xl px-6 py-5 flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-col gap-1.5 flex-[1_1_380px]">
           <span className="text-white text-base font-semibold">{title}</span>
           <span className="text-side text-[13px]">{parts.length ? `${t('ctaSync')} ${parts.join(t('and'))}. ${t('ctaBackup')}` : t('ctaNothing')}</span>
         </div>
         {sync.needed && (
-          <button type="button" onClick={() => onSync(rp)} className="inline-flex items-center gap-2 min-h-11 px-[18px] rounded-[10px] bg-accent-2 text-white border-0 font-semibold text-sm cursor-pointer">
+          <button type="button" onClick={() => onSync(rp)} className="inline-flex items-center gap-2 min-h-11 px-4.5 rounded-[10px] bg-accent-2 text-white border-0 font-semibold text-sm cursor-pointer">
             {t('ctaBtn', { profile: rp })}
           </button>
         )}

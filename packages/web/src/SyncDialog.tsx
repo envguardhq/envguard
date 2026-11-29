@@ -70,11 +70,11 @@ export function SyncDialog({ profile, t, onClose, onDone }: { profile: string; t
 
   return (
     <div className="fixed inset-0 z-20 bg-[rgba(11,18,32,0.55)] flex items-start justify-center overflow-y-auto py-12 px-4">
-      <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby="sync-title" className="bg-white rounded-[16px] w-full max-w-[640px] shadow-2xl flex flex-col">
+      <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby="sync-title" className="bg-white rounded-2xl w-full max-w-160 shadow-2xl flex flex-col">
         <div className="px-6 pt-5 pb-4 border-b border-line-2 flex flex-col gap-1">
           <h2 id="sync-title" className="m-0 font-display text-xl font-bold">{t('syncTitle', { profile })}</h2>
           {plan && (
-            <span className="font-mono text-xs text-ink-2 [overflow-wrap:anywhere]">
+            <span className="font-mono text-xs text-ink-2 wrap-anywhere">
               {plan.target} · {plan.fromVersion ? v(plan.fromVersion) : t('noVersion')} → {v(plan.toVersion)}
             </span>
           )}

@@ -2,7 +2,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { Key } from './i18n.js';
 
-export const card = 'bg-white border border-line rounded-[16px]';
+export const card = 'bg-white border border-line rounded-2xl';
 
 /**
  * AGPL-3.0 §13: everyone who uses the server over the network is offered its source – shown on the sign-in page and
@@ -20,7 +20,9 @@ export function LegalLinks({ t, className = '' }: { t: (k: Key) => string; class
 }
 
 export function Badge({ children, tone = 'neutral', className = '' }: { children: ReactNode; tone?: Tone; className?: string }) {
-  return <span className={`inline-flex items-center gap-1.5 px-[9px] py-[3px] rounded-full text-xs font-semibold whitespace-nowrap ${TONES[tone]} ${className}`}>{children}</span>;
+  // a caller's padding replaces the default: with both, the winner would depend on the order of the classes in the CSS
+  const pad = /(^|\s)p[xy]?-/.test(className) ? '' : 'px-2.25 py-0.75';
+  return <span className={`inline-flex items-center gap-1.5 ${pad} rounded-full text-xs font-semibold whitespace-nowrap ${TONES[tone]} ${className}`}>{children}</span>;
 }
 
 export type Tone = 'added' | 'changed' | 'renamed' | 'removed' | 'secret' | 'neutral' | 'auto';
@@ -76,7 +78,7 @@ export function Loader({ messages, tone = 'light', cycle = true, className = '',
     <div
       role="status"
       aria-live="polite"
-      className={`flex items-center gap-3 ${boxed ? (dark ? 'bg-navy-2 border border-navy-line rounded-[12px] px-4 py-3' : 'bg-[#F5F5FF] border border-[#E0E7FF] rounded-[12px] px-4 py-3') : ''} ${className}`}
+      className={`flex items-center gap-3 ${boxed ? (dark ? 'bg-navy-2 border border-navy-line rounded-xl px-4 py-3' : 'bg-[#F5F5FF] border border-[#E0E7FF] rounded-xl px-4 py-3') : ''} ${className}`}
     >
       <span
         aria-hidden="true"

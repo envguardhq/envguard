@@ -94,7 +94,7 @@ export function Audit({ s }: { s: Screen }) {
     <>
       <PageHeader crumb={t('navAudit')} title={t('navAudit')} />
       <div className="flex flex-wrap items-center gap-2">
-        <input className={`${input} max-w-[340px]`} type="search" placeholder={t('auditSearch')} value={q} onChange={(e) => setQ(e.target.value)} aria-label={t('auditSearch')} />
+        <input className={`${input} max-w-85`} type="search" placeholder={t('auditSearch')} value={q} onChange={(e) => setQ(e.target.value)} aria-label={t('auditSearch')} />
         {GROUPS.map((g) => (
           <button key={g.id} type="button" aria-pressed={group === g.id} onClick={() => setGroup(g.id)} className={`min-h-10 px-3.5 rounded-full text-sm font-medium cursor-pointer ${group === g.id ? 'border-2 border-accent bg-renamed-bg text-accent' : 'border border-line bg-white text-ink'}`}>
             {t(g.label)}
@@ -106,7 +106,7 @@ export function Audit({ s }: { s: Screen }) {
         </label>
       </div>
       {failed.length > 0 && (
-        <div role="alert" className="bg-removed-bg border border-[#FECDCA] rounded-[12px] px-4 py-3 text-sm text-removed">
+        <div role="alert" className="bg-removed-bg border border-[#FECDCA] rounded-xl px-4 py-3 text-sm text-removed">
           {t('failedLogins', { n: failed.length })}
         </div>
       )}

@@ -122,7 +122,7 @@ export function NoticeBar({ notice, t, onClose }: { notice: Notice; t: T; onClos
   );
   if (notice.value === undefined) {
     return (
-      <div ref={panel} role="status" className="mb-5 scroll-mt-4 rounded-[12px] border border-[#ABEFC6] bg-added-bg px-4 py-3 text-sm text-added flex items-start gap-3">
+      <div ref={panel} role="status" className="mb-5 scroll-mt-4 rounded-xl border border-[#ABEFC6] bg-added-bg px-4 py-3 text-sm text-added flex items-start gap-3">
         <div className="flex-1">
           <strong>✓ {notice.title}</strong>
           {notice.note && <div className="mt-0.5">{notice.note}</div>}
@@ -133,7 +133,7 @@ export function NoticeBar({ notice, t, onClose }: { notice: Notice; t: T; onClos
   }
   const value = notice.value;
   return (
-    <div ref={panel} role="status" className="mb-5 scroll-mt-4 bg-navy rounded-[16px] p-5 flex flex-col gap-3 text-white">
+    <div ref={panel} role="status" className="mb-5 scroll-mt-4 bg-navy rounded-2xl p-5 flex flex-col gap-3 text-white">
       <div className="flex items-center justify-between gap-3">
         <span className="text-sm font-semibold text-[#4ADE80]">✓ {notice.title}</span>
         {close}
@@ -168,7 +168,7 @@ export function CodePrompt({ title, text, submit, cancel, onDone, error, passkey
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`${card} w-full max-w-[420px] p-6 flex flex-col gap-4`}
+        className={`${card} w-full max-w-105 p-6 flex flex-col gap-4`}
         onSubmit={(e) => {
           e.preventDefault();
           onDone(code.trim());
