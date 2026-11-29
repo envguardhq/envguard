@@ -7,7 +7,7 @@
 import { basename, resolve } from 'node:path';
 import { readFileSync } from 'node:fs';
 import pc from 'picocolors';
-import { createFingerprinter, isSensitive, parse as parseEnv, readHeader, type EnvDocument, maskUrlPassword, resolveSpec, validateValue, warnings as envWarnings, type Manifest, type VarSpec } from '@envguardhq/core';
+import { createFingerprinter, getValue, isSensitive, parse as parseEnv, readHeader, type EnvDocument, maskUrlPassword, resolveSpec, validateValue, warnings as envWarnings, type Manifest, type VarSpec } from '@envguardhq/core';
 import { parse } from '../args.js';
 import { context } from '../context.js';
 import { ExitCode } from '../exit-codes.js';
@@ -105,21 +105,37 @@ export async function run(args: string[], io: Io): Promise<number> {
   }
 
   const values = generatedValues(plan, given);
-  // `source: vault:<path>` – read with a token bound to this environment; a value that is not in the vault is asked as before.
-  // A refused, locked or unreachable vault stops the sync (its own exit code) instead of asking for a production key by hand.
+  // `source: vault:<path>` – read with a token bound to this environment; a missing value that is not in the vault is asked as before.
+  // A value already in .env is replaced when the vault holds a different one (rotation): the vault is its source.
+  // A refused, locked or unreachable vault stops the sync (its own exit code) when it was to fill a missing value, instead of
+  // asking for a production key by hand; when it was only to refresh values already set, it warns and the sync goes on.
   const fromVault = new Set<string>();
-  const vaultKeys = vaultSources(manifest, plan.ask.filter((a) => given[a.key] === undefined).map((a) => a.key));
-  const reg = vaultKeys.size ? await vaultAccess(ctx) : undefined;
-  if (reg) {
-    const got = await vaultValues(reg, project, env, [...new Set(vaultKeys.values())], manifest.version);
-    for (const [key, path] of vaultKeys) {
-      const value = got[path];
-      if (value === null || value === undefined) continue;
-      const problem = validateValue(resolveSpec(manifest.vars[key] as VarSpec, env), value);
-      if (problem) throw new CliError(ExitCode.InvalidValues, `Vault value ${path} for ${key} is not valid: ${problem}`);
+  const refreshed: Record<string, string> = {};
+  const planned = new Set([...plan.generate, ...plan.ask, ...plan.updateDefaults].map((i) => i.key));
+  const askVault = vaultSources(manifest, plan.ask.filter((a) => given[a.key] === undefined).map((a) => a.key));
+  const setVault = vaultSources(manifest, Object.keys(manifest.vars).filter((k) => !planned.has(k) && given[k] === undefined && getValue(doc, k) !== undefined));
+  const vaultKeys = new Map([...askVault, ...setVault]);
+  let reg: Awaited<ReturnType<typeof vaultAccess>>;
+  let got: Record<string, string | null> = {};
+  if (vaultKeys.size) {
+    try {
+      reg = await vaultAccess(ctx);
+      if (reg) got = await vaultValues(reg, project, env, [...new Set(vaultKeys.values())], manifest.version);
+    } catch (e) {
+      if (askVault.size) throw e;
+      reg = undefined;
+      io.stderr(`warning: vault not checked: ${(e as Error).message}\n`);
+    }
+  }
+  for (const [key, path] of vaultKeys) {
+    const value = got[path];
+    if (value === null || value === undefined) continue;
+    const problem = validateValue(resolveSpec(manifest.vars[key] as VarSpec, env), value);
+    if (problem) throw new CliError(ExitCode.InvalidValues, `Vault value ${path} for ${key} is not valid: ${problem}`);
+    if (askVault.has(key)) {
       values[key] = value;
       fromVault.add(key);
-    }
+    } else if (getValue(doc, key) !== value) refreshed[key] = value;
   }
   const missing: string[] = [];
   let missingDefault = false; // --accept-defaults is only worth suggesting when it would fill something
@@ -148,7 +164,7 @@ export async function run(args: string[], io: Io): Promise<number> {
     needsInput();
     return ExitCode.SyncRequired;
   }
-  const built = missing.length ? undefined : buildSync(prepared, manifest, values, given, settings, io.now(), where);
+  const built = missing.length ? undefined : buildSync(prepared, manifest, values, { ...refreshed, ...given }, settings, io.now(), where);
   const extra = built?.extra ?? [];
 
   // summary – sensitive values only as SET + one-time HMAC fingerprint
@@ -171,7 +187,10 @@ export async function run(args: string[], io: Io): Promise<number> {
   for (const u of plan.updateDefaults) {
     if (values[u.key] !== undefined) out(`${c.green('◇')}  ${u.key}  ${await show(u.key, values[u.key] as string)} (default updated)`);
   }
-  for (const [k, val] of extra) out(`${c.green('◇')}  ${k}  ${await show(k, val)}`);
+  for (const [k, val] of extra) {
+    if (k in refreshed) out(`${c.green('◇')}  ${k}  updated from vault ${vaultKeys.get(k)} · SET · ${await fp(val)}`);
+    else out(`${c.green('◇')}  ${k}  ${await show(k, val)}`);
+  }
   for (const line of plan.invalidLines) out(`${c.yellow('▲')}  line ${line} kept unchanged`);
 
   if (missing.length) {

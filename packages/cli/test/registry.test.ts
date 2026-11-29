@@ -151,6 +151,31 @@ describe('envguard ↔ vault', () => {
     for (const r of [check, dry, sync]) expect(r.stdout + r.stderr).not.toContain(VALUE);
     expect(w.t.logs.join('')).not.toContain(VALUE);
 
+    // a new value in the vault (rotation) replaces the one already in .env; unchanged → nothing to write
+    const ROTATED = `sk_live_rotated_${SENTINEL}_y`;
+    await vault.write(w.org, w.p.id, 'prod', 'payments/gateway', ROTATED, null);
+    const rot = await w.cli(['sync', '--profile', 'prod', '--non-interactive'], { env });
+    expect(rot.code).toBe(0);
+    expect(rot.stdout).toMatch(/PAYMENT_API_KEY {2}updated from vault payments\/gateway · SET · [0-9a-f]{8}/);
+    const rotated = readFileSync(join(w.root, 'prod.env'), 'utf8');
+    expect(rotated).toContain(`PAYMENT_API_KEY=${ROTATED}`);
+    expect(rotated).not.toContain(VALUE);
+    const again = await w.cli(['sync', '--profile', 'prod', '--non-interactive'], { env });
+    expect(again.stdout).toMatch(/Already up to date/);
+    // --set wins over the vault
+    const set = await w.cli(['sync', '--profile', 'prod', '--non-interactive', '--set', 'PAYMENT_API_KEY=sk_live_given'], { env });
+    expect(set.code).toBe(0);
+    expect(readFileSync(join(w.root, 'prod.env'), 'utf8')).toContain('PAYMENT_API_KEY=sk_live_given');
+    // nothing is missing, so an unreachable registry only warns – the sync goes on without the vault
+    const offline = (async () => {
+      throw new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } });
+    }) as unknown as typeof fetch;
+    const off = await w.cli(['sync', '--profile', 'prod', '--non-interactive'], { env, fetch: offline });
+    expect(off.code).toBe(0);
+    expect(off.stderr).toMatch(/warning: vault not checked/);
+    for (const r of [rot, again, set, off]) expect(r.stdout + r.stderr).not.toMatch(new RegExp(`${VALUE}|${ROTATED}`));
+    expect(w.t.logs.join('')).not.toContain(ROTATED);
+
     // a token for staging cannot read prod's vault: sync stops with exit 8 instead of asking for the key
     const staging = await w.t.token({ organizationId: w.org, projectId: w.p.id, env: 'staging', scopes: ['manifest:read', 'vault:read'] });
     writeFileSync(join(w.root, 'prod.env'), `# envguard: version=1.2.0\nAPP_ENV=production\n`);

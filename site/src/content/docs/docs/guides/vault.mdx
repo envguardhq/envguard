@@ -61,9 +61,10 @@ How `check` and `sync` behave:
 - `sync` fetches the value for the profile's environment and validates it against the manifest before writing.
 - A path with no value in that environment is asked for as before (or exits 3 without a terminal).
 - A token without `vault:read` behaves as if there were no vault: the vault is never required for the workflow.
-- A token with `vault:read` that the server refuses (exit 8), or a locked vault (exit 6), stops the sync, so nobody types a production key by hand instead.
+- A value that is already in `.env` is replaced when the vault holds a different one (`updated from vault` in the summary). `--set` and `--answers` win over the vault.
+- A token with `vault:read` that the server refuses (exit 8), or a locked vault (exit 6), stops the sync when it has to fill a missing value, so nobody types a production key by hand instead. When the vault would only refresh values that are already set, `sync` warns and goes on.
 
-When a vault value changes, the web UI shows which environments still have the old version (by fingerprint) and offers the sync command.
+When a vault value changes, the web UI shows which environments still have the old version (by fingerprint) and offers the sync command. `check` does not see the change (it never reads values), so a deploy script that runs `sync` only on exit 3 or 4 does not pick up a rotated key: run `sync` after the change.
 
 ## Backup and recovery
 

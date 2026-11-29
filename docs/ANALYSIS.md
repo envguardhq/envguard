@@ -642,7 +642,8 @@ PAYMENT_API_KEY:
 - `sync` si s deploy tokenom (rozsah `vault:read`, viazaný presne na dané prostredie – iný token server odmietne) vyžiada hodnotu a zapíše ju do `.env`. Ak vo vaulte chýba, spýta sa operátora ako doteraz. Token bez `vault:read` sa správa ako pred zavedením vaultu (vault nie je podmienkou workflowu); token s `vault:read`, ktorý server odmietne alebo nájde vault zamknutý, deploy zastaví (exit 8 / 6), aby operátor nevpisoval produkčný kľúč ručne.
 - `check` sa servera spýta len na existenciu cesty (bez hodnoty); premenná, ktorú vault doplní, nie je v `needsInput`.
 - Vygenerované secrets (napr. `APP_KEY`) sa môžu voliteľne uložiť aj do vaultu ako záloha pre prípad straty servera.
-- Pri zmene hodnoty vo vaulte web ukáže, ktoré prostredia majú starú verziu (porovnanie odtlačkov), a ponúkne príkaz na sync.
+- Hodnotu, ktorá už v `.env` je, `sync` prepíše, keď je vo vaulte iná (rotácia; v súhrne „updated from vault“). `--set`/`--answers` majú prednosť pred vaultom. Ak vault treba len na takúto obnovu (nič nechýba), odmietnutý alebo nedostupný vault sync len varuje a pokračuje.
+- Pri zmene hodnoty vo vaulte web ukáže, ktoré prostredia majú starú verziu (porovnanie odtlačkov), a ponúkne príkaz na sync. `check` zmenu nevidí (hodnoty nečíta), takže deploy skript, ktorý spúšťa `sync` len pri kóde 3/4, rotovaný kľúč nezoberie – po zmene vo vaulte treba spustiť `sync`.
 
 **Funkcie vaultu**
 
