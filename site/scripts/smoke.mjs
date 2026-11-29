@@ -8,7 +8,7 @@
  *   - docs search (Ctrl/⌘+K) finds results for a few terms
  *   - theme: the header switch and Starlight's select share one choice; Auto follows the system, live;
  *     data-theme is set before <body> is parsed; code samples stay dark on a light page
- *   - at 375 px, in both themes, no page is wider than the viewport
+ *   - at 375 px, in both themes, no page is wider than the viewport and the compare table's sticky column is opaque
  * PLAYWRIGHT_CHANNEL=chrome uses the installed Chrome instead of Playwright's Chromium.
  */
 import assert from 'node:assert/strict';
@@ -230,6 +230,22 @@ try {
         await page.close();
       });
     }
+    await check(`375 px ${scheme} compare table: sticky feature column is opaque`, async () => {
+      const { page } = await open(narrow, '/envguard/pricing/');
+      const cell = await page.evaluate(() => {
+        const box = document.querySelector('.scroll');
+        box.scrollLeft = box.scrollWidth;
+        const td = box.querySelector('tbody tr:first-child > :first-child');
+        const cs = getComputedStyle(td);
+        return { scrolled: box.scrollLeft, pinned: td.getBoundingClientRect().left - box.getBoundingClientRect().left, color: cs.backgroundColor };
+      });
+      assert.ok(cell.scrolled > 0, 'table did not scroll');
+      assert.ok(Math.abs(cell.pinned - 1) <= 1, `feature cell not pinned (offset ${cell.pinned})`);
+      // Other columns scroll under this cell, so its bottom background layer must be opaque.
+      const alpha = cell.color.startsWith('rgba') ? Number(cell.color.match(/[\d.]+/g)[3]) : 1;
+      assert.equal(alpha, 1, `background ${cell.color}`);
+      await page.close();
+    });
     await narrow.close();
   }
 } finally {

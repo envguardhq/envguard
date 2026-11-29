@@ -105,6 +105,11 @@ import { COMPARE, type Cell } from '../data/editions.ts';
     thead th:first-child {
       background: var(--eg-bg-alt);
     }
+    /* The first row's tint is translucent in the dark theme: lay it over the card colour so the columns
+       scrolling under the sticky cell don't show through. */
+    tbody tr:first-child > :first-child {
+      background: linear-gradient(var(--eg-ren-bg), var(--eg-ren-bg)), var(--eg-card);
+    }
     th,
     td {
       padding-left: 14px;

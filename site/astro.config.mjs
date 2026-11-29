@@ -60,6 +60,13 @@ export default defineConfig({
           content:
             "if(location.hash==='#search')customElements.whenDefined('site-search').then(()=>document.querySelector('site-search button[data-open-modal]')?.click());",
         },
+        {
+          // A docs page restored from the back/forward cache re-applies the theme chosen meanwhile (e.g. with the
+          // marketing pages' switch). Same logic as Starlight's ThemeProvider and src/scripts/theme.ts.
+          tag: 'script',
+          content:
+            "addEventListener('pageshow',(e)=>{if(!e.persisted)return;let t='';try{t=localStorage.getItem('starlight-theme')||''}catch{}if(t!=='light'&&t!=='dark')t='';document.documentElement.dataset.theme=t||(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark');document.querySelectorAll('starlight-theme-select select').forEach((s)=>{s.value=t||'auto'})});",
+        },
       ],
     }),
   ],
