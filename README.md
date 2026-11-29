@@ -103,7 +103,7 @@ esac
 
 | | |
 | --- | --- |
-| **CLI** `envguard` | `init` (schema from an existing `.env`), `export`, `codegen` (TypeScript types), `schema lint`, `check`, `sync`, `diff`, `config`, `send`, `login`, `ui`. Drivers `file` and `ssh`. Nothing is installed on the server: it only needs `sh`, `cat`, `cp` and `mv`. |
+| **CLI** `envguard` | `init` (schema from an existing `.env`), `export`, `codegen` (TypeScript types), `schema lint`, `check`, `sync`, `diff`, `config`, `send`, `login`, `ui`. Drivers `file` and `ssh`. Nothing is installed on the server: it only needs POSIX tools (`sh`, `cat`, `cp`, `mv`, `rm`, `mkdir`, `rmdir`). |
 | **Local UI** `envguard ui` | Release Diff and Environment Inspector in the browser, without a server, bound to `127.0.0.1`. |
 | **Server & web** | Manifest registry, users and roles, deploy and personal tokens, 2FA (TOTP and passkeys), audit log, environment snapshots (HMAC fingerprints only, never values). English and Slovak. |
 | **Vault** | Encrypted secrets with versions and rollback. `sync` fetches them itself via `source: vault:…`. Reading or writing a value requires 2FA again. The vault is only enabled after you confirm a backup of the root key. |

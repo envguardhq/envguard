@@ -11,7 +11,7 @@ This page describes `.envguardrc`, the INI file that tells the CLI where your `.
 ; ./.envguardrc – committed to git, never contains tokens
 project  = shop-backend
 registry = https://envguard.example.com/
-manifest = ./dist/env.manifest.json   ; fallback when there is no registry
+manifest = ./dist/env.manifest.json   ; used when it is the requested version (or no --to); otherwise the version comes from the registry
 
 [profile.local]
 driver   = file

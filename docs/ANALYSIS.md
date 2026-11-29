@@ -456,7 +456,7 @@ Hlavné pravidlo: raw hodnota secretu nikdy neopustí pamäť CLI – ani na obr
 
 ## Prihlásenie do administrácie a edície
 
-Základná edícia **Community** má lokálne účty s heslom a 2FA. **Enterprise** pridáva SSO (OIDC a SAML), automatickú správu účtov z firemného adresára a rozšírený audit. Oficiálny image je Enterprise build (jadro + `ee/`) a bez licencie beží ako Community; Enterprise funkcie odomkne podpísaný licenčný kľúč. Čistý AGPL build bez `ee/` (`pnpm --filter @envguardhq/server bundle`) je vždy Community. *Spresnené 26. 11. 2026: pôvodne „ten istý kód“ – jadro pod AGPL nesmie `ee/` importovať, preto `ee/` pridáva vlastný vstupný bod.*
+Základná edícia **Community** má lokálne účty s heslom a 2FA. **Enterprise** pridáva SSO (OIDC; SAML neskôr – F4c), automatickú správu účtov z firemného adresára a rozšírený audit. Oficiálny image je Enterprise build (jadro + `ee/`) a bez licencie beží ako Community; Enterprise funkcie odomkne podpísaný licenčný kľúč. Čistý AGPL build bez `ee/` (`pnpm --filter @envguardhq/server bundle`) je vždy Community. *Spresnené 26. 11. 2026: pôvodne „ten istý kód“ – jadro pod AGPL nesmie `ee/` importovať, preto `ee/` pridáva vlastný vstupný bod.*
 
 | Funkcia | Community | Enterprise |
 | --- | --- | --- |
@@ -716,7 +716,7 @@ Najväčšie riziko je rozsah: fáza 3 (server, tokeny, audit, web) je práce vi
 | 26. 11. 2026 | Zápis predvolených hodnôt si vyberá používateľ | defaults = write \| skip v .envguardrc pre každý profil, predvolene write. Značka # envguard:default umožní neskôr aktualizovať nezmenené predvolené hodnoty. |
 | 26. 11. 2026 | Základ dátového modelu: UUIDv7, organization\_id v každej tabuľke, audit log rozdelený po mesiacoch | Platí od prvej migrácie. Migrácie len dopredu, expand/contract, bez PG enumov; postup v sekcii Migrácie databázy. |
 | 26. 11. 2026 | Databáza len PostgreSQL | SQLite sa nepodporuje. Self-hosted inštalácia cez docker compose s pripraveným PostgreSQL; relácie, rate limiting aj fronty úloh v PostgreSQL, bez Redisu. Súbory zo Sendu cez BlobStore, nie v databáze. CLI a envguard ui databázu nepotrebujú. Zálohy databázy oddelene od koreňového kľúča vaultu. |
-| 26. 11. 2026 | Drivery file aj ssh v fáze 2 | Najprv file, hneď potom ssh s rovnakou logikou zápisu ako shell skript na serveri. Na serveri sa nič neinštaluje; kde chýba flock (macOS), zámok cez mkdir. |
+| 26. 11. 2026 | Drivery file aj ssh v fáze 2 | Najprv file, hneď potom ssh s rovnakou logikou zápisu ako shell skript na serveri. Na serveri sa nič neinštaluje; kde chýba flock (macOS), zámok cez mkdir. *Spresnené 29. 11. 2026: zámok vždy cez mkdir; driver ssh navyše flock, ak je.* |
 | 26. 11. 2026 | Vlastný vault | Vault je súčasťou produktu, nie integrácia. Kryptografia cez libsodium (XChaCha20-Poly1305), žiadna vlastná. Rotácie zatiaľ neriešime – čaká nás to neskôr (pozri otázky nižšie). Pred predajom treba externý penetračný test a postup obnovy koreňového kľúča. |
 | 26. 11. 2026 | Zatiaľ self-hosted, neskôr aj cloud | Súbory (Send, zálohy) a kľúče idú cez rozhrania `BlobStore` a `KeyProvider`, aby cloud nevyžadoval prepis. |
 | 26. 11. 2026 | Schéma len v YAML | `env.schema.yaml` je jediný zdroj schémy pre všetky jazyky. Pre TypeScript generuje typy a validátor príkaz envguard codegen; Zod DSL sa nerobí. |

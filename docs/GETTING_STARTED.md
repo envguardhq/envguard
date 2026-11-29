@@ -10,8 +10,9 @@ Základné pravidlo pre oba scenáre: **`.env` sa ručne needituje.** Zmena zač
 | Súbor | Git | Poznámka |
 | --- | --- | --- |
 | `env.schema.yaml` | áno | jediný zdroj pravdy |
-| `.envguardrc` | áno | projekt, profily, register – nikdy tokeny (tie sú v `~/.envguardrc`) |
-| `env.manifest.json` | podľa potreby | build artefakt; použije sa, ak je to požadovaná verzia, inak sa verzia stiahne z registra |
+| `.envguardrc` | áno | projekt, profily, register – nikdy tokeny (tie sú v `~/.envguardrc` alebo `.envguardrc.local`) |
+| `.envguardrc.local` | **nie** | osobné prepisy a tokeny (práva 0600); `init` ho pridá do `.gitignore` |
+| `env.manifest.json` | podľa potreby | build artefakt; použije sa, ak je to požadovaná verzia (alebo bez `--to`), inak sa verzia stiahne z registra (bez registra kód 7) |
 | `.env`, `.env.bak.*` | **nie** | hodnoty a zálohy so secrets |
 
 `envguard init` pridá do `.gitignore` len `.envguardrc.local` (osobné prepisy, môže obsahovať tokeny). Ostatné pridaj ručne:
