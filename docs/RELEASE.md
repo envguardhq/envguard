@@ -25,7 +25,6 @@ GitHub → Packages → envguard-server → Package settings → Change visibili
 
 ## Pred prvým verejným vydaním
 
-- Produkčný podpisový kľúč licencií v `ee/server/src/trusted-keys.ts` (dnes prázdny – žiadna licencia sa neoverí).
 - Licencie tretích strán: bundle servera má `--legal-comments=none` a image, web ani binárky nenesú `THIRD_PARTY_LICENSES`.
 - Názov a ochranná známka (EnvGuard je na npm/GitHub obsadený), potom npm balík.
 - Repo verejné (inak je koncept vydania aj image dostupný len tebe).
