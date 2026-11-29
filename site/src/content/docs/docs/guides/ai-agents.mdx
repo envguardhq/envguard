@@ -30,7 +30,7 @@ Full documentation for agents: https://envguardhq.github.io/envguard/llms-full.t
 | `0` | OK | Nothing. |
 | `1` | unexpected error | Stop and report the error message. |
 | `2` | invalid usage | Fix the command or the schema error it names. |
-| `3` | sync needed | Do not run `sync`. Report the keys in `items` that are not `ok` and the keys in `needsInput`, and ask the user to run `envguard sync --profile <profile>`. |
+| `3` | sync required | Do not run `sync`. Report the keys in `items` that are not `ok` and the keys in `needsInput`, and ask the user to run `envguard sync --profile <profile>`. |
 | `4` | invalid values | Tell the user which variables `items` marks `invalid`; they fix the values. Do not look at them. |
 | `5` | warnings only (with --strict) | Report `warnings`. |
 | `6` | target unreachable | Stop and report. Do not change SSH options. |

@@ -24,7 +24,7 @@ Pred väčšou zmenou si prečítaj príslušnú sekciu analýzy. Ak sa niečo v
 3. Manifest je nemenný pre danú verziu. Neznáme polia sa ignorujú; odmietne sa len vyššia hlavná `manifestVersion`.
 4. Parser `.env` je CST: `serialize(parse(s)) === s` bajt po bajte. Neznáme riadky sa nikdy nemenia ani nemažú.
 5. Zápis `.env`: zámok → kontrola etagu → záloha `.env.bak.<ts>` (`cp -p`) → temp súbor + `fsync` + `rename`. Ponechať posledných 5 záloh.
-6. `ssh` driver používa systémový `ssh` a na serveri len POSIX príkazy: `sh`, `cat`, `cp -p`, `mv`, `rm`, `mkdir`, `rmdir` (zámok cez `mkdir`, navyše `flock` a `sync`, ak sú). Dočasný súbor a záloha sa vytvárajú výhradne s náhodnou príponou od klienta. Na server sa nič neinštaluje.
+6. `ssh` driver používa systémový `ssh` a na serveri len POSIX príkazy: `sh`, `cat`, `cp -p`, `mv`, `rm`, `mkdir`, `rmdir` (zámok cez `mkdir`, navyše `flock` a `sync`, ak sú). Dočasný súbor a záloha sa vytvárajú výhradne (existujúce meno ani symlink sa nepoužije); dočasný súbor má náhodnú príponu od klienta, záloha meno `.env.bak.<ts>` (pri obsadenom mene `-<n>`). Na server sa nič neinštaluje.
 7. Predvolené hodnoty: `defaults = write | skip` v `.envguardrc` (predvolene `write`, značka `# envguard:default` na riadku nad hodnotou).
 8. Exit kódy CLI: 0 OK · 1 neočakávaná chyba · 2 chybné použitie · 3 treba sync · 4 neplatné hodnoty · 5 len varovania (`--strict`) · 6 cieľ nedostupný · 7 manifest nenájdený · 8 autentifikácia · 9 čaká na schválenie (Enterprise, štyri oči).
 9. DB: UUIDv7 ID, `organization_id` v každej tabuľke (prvý stĺpec indexov), audit log rozdelený po mesiacoch, žiadne PG enumy (`text` + `CHECK`), migrácie len dopredu, expand/contract.

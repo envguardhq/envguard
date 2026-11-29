@@ -1,7 +1,7 @@
 ; Project config – committed to git, never contains tokens.
 project  = shop-backend
 registry = https://envguard.example.com/
-manifest = ./dist/env.manifest.json   ; fallback when the registry is unreachable
+manifest = ./dist/env.manifest.json   ; used when it is the requested version (or no --to); other versions come from the registry
 
 [profile.local]
 driver   = file

@@ -116,7 +116,7 @@ CLI exit codes are stable and meant for scripts:
 | `0` | OK | `5` | warnings only (with `--strict`) |
 | `1` | unexpected error | `6` | target unreachable |
 | `2` | invalid usage | `7` | manifest not found |
-| `3` | `sync` needed | `8` | authentication |
+| `3` | sync required | `8` | authentication |
 | `4` | invalid values | `9` | waiting for approval (Enterprise) |
 
 ## Quick start
@@ -132,7 +132,7 @@ pnpm docker:seed   # demo: admin, project shop-backend, versions 1.2.0 and 1.30.
 
 `docker:seed` prints the admin password and the tokens **only once**. Sign-in always takes a password plus a code from an authenticator app.
 
-**Prebuilt releases** are published on [GitHub Releases](https://github.com/envguardhq/envguard/releases): standalone CLI binaries (Linux glibc/musl, macOS; x64 and arm64) with `SHA256SUMS`, and the server image `ghcr.io/envguardhq/envguard-server` (`linux/amd64`, `linux/arm64`).
+**Prebuilt releases** are published on [GitHub Releases](https://github.com/envguardhq/envguard/releases): standalone CLI binaries (Linux glibc/musl, macOS; x64 and arm64) with `SHA256SUMS` – every command except `envguard ui`, whose web UI files are not bundled – and the server image `ghcr.io/envguardhq/envguard-server` (`linux/amd64`, `linux/arm64`).
 
 ## Documentation
 
@@ -178,7 +178,7 @@ EnvGuard handles secrets, so these rules are enforced in code and covered by tes
 
 - A secret value never goes to stdout, `--json`, logs, the audit log or error messages. The only place it is sent to the server is the vault.
 - Secrets are compared only by HMAC-SHA256 fingerprints, never by plain SHA-256.
-- All cryptography goes through libsodium (XChaCha20-Poly1305). There is no home-grown crypto.
+- Encryption goes through libsodium (XChaCha20-Poly1305). Account passwords are hashed with Argon2id; fingerprints and token hashes use the platform's standard HMAC-SHA256 and SHA-256. There is no home-grown crypto.
 - Writing `.env`: lock → etag check → backup `.env.bak.<ts>` → temp file + `fsync` + `rename`. The last 5 backups are kept.
 - Tokens are prefixed (`egp_` personal, `egd_` deploy, `egc_` SCIM) and stored only as hashes. SSH never runs with `StrictHostKeyChecking=no`.
 

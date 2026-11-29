@@ -114,7 +114,7 @@ envguard check --profile prod --to 1.30.0 --json
 | `--quiet` | No output; only the exit code. |
 | `--strict` | Exit 5 when the only findings are warnings (deprecated variables, unused `env:` overrides). |
 
-Exit codes: 0 up to date, 3 sync needed (missing variables or pending renames), 4 invalid values (wins over 3), 5 warnings only with `--strict`, 6 target unreachable, 7 manifest or version not found, 8 authentication, 9 release waiting for approval (Enterprise). The `--json` shape is shown in [Deploy integration](/docs/guides/deploy/#machine-readable-output).
+Exit codes: 0 up to date, 3 sync required (missing variables or pending renames), 4 invalid values (wins over 3), 5 warnings only with `--strict`, 6 target unreachable, 7 manifest or version not found, 8 authentication, 9 release waiting for approval (Enterprise). The `--json` shape is shown in [Deploy integration](/docs/guides/deploy/#machine-readable-output).
 
 ## envguard sync
 

@@ -3,7 +3,7 @@ export const EXIT_CODES: { code: number; meaning: string }[] = [
   { code: 0, meaning: 'OK' },
   { code: 1, meaning: 'unexpected error' },
   { code: 2, meaning: 'invalid usage' },
-  { code: 3, meaning: 'sync needed' },
+  { code: 3, meaning: 'sync required' },
   { code: 4, meaning: 'invalid values' },
   { code: 5, meaning: 'warnings only (with --strict)' },
   { code: 6, meaning: 'target unreachable' },

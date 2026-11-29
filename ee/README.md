@@ -1,6 +1,6 @@
 # Enterprise (`ee/`)
 
-Kód Enterprise edície: SSO (OIDC/SAML), SCIM, roly podľa prostredia, licenčný kľúč (Ed25519, overenie offline), KMS pre vault, politiky Send, export auditu do SIEM.
+Kód Enterprise edície: SSO (OIDC), SCIM, roly podľa prostredia, licenčný kľúč (Ed25519, overenie offline), export auditu do SIEM. Na roadmape (zatiaľ nie je implementované): SAML 2.0, koreňový kľúč v KMS/HSM, politiky Sendu – pozri `docs/ANALYSIS.md` → Enterprise funkcie.
 
 Tento priečinok má vlastnú proprietárnu licenciu ([LICENSE](LICENSE), podľa GitLab EE): vývoj a testovanie zadarmo, produkcia len s platným predplatným, zákaz obchádzať licenčný kľúč a ponúkať kód ako službu. Jadro je pod AGPL-3.0-only (`LICENSE` v koreni).
 

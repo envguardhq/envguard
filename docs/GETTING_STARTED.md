@@ -11,10 +11,10 @@ Základné pravidlo pre oba scenáre: **`.env` sa ručne needituje.** Zmena zač
 | --- | --- | --- |
 | `env.schema.yaml` | áno | jediný zdroj pravdy |
 | `.envguardrc` | áno | projekt, profily, register – nikdy tokeny (tie sú v `~/.envguardrc`) |
-| `env.manifest.json` | podľa potreby | build artefakt; bez registra slúži ako fallback |
+| `env.manifest.json` | podľa potreby | build artefakt; použije sa, ak je to požadovaná verzia, inak sa verzia stiahne z registra |
 | `.env`, `.env.bak.*` | **nie** | hodnoty a zálohy so secrets |
 
-`envguard init` `.gitignore` neupravuje. Pridaj tam ručne:
+`envguard init` pridá do `.gitignore` len `.envguardrc.local` (osobné prepisy, môže obsahovať tokeny). Ostatné pridaj ručne:
 
 ```gitignore
 .env
@@ -92,11 +92,12 @@ Do schémy sa prenesú **len názvy a odhadnuté typy**, hodnoty nikdy. Odhad:
 
 | Podľa | Výsledok |
 | --- | --- |
-| názov obsahuje `PASSWORD`, `SECRET`, `TOKEN`, `SALT`, `PRIVATE`, končí `_KEY` | `secret` |
+| názov obsahuje `PASSWORD`, `PASSWD`, `SECRET`, `TOKEN`, `SALT`, `PRIVATE`, `CREDENTIAL`, končí `_PASS` alebo `_KEY`, alebo je to `KEY` | `secret` |
 | dlhý náhodný reťazec (≥ 24 znakov, písmená aj číslice) | `secret` |
 | `true` / `false` | `boolean` |
 | `*PORT` s číslom 1–65535 | `port` |
 | číslo | `number` |
+| `scheme://…` s heslom (`user:heslo@`) alebo s parametrom ako `password`, `token`, `key`, `sig` v query | `secret` |
 | `scheme://…` | `url` |
 | e-mail | `email` |
 | prázdna hodnota | `string` + `required: false` |

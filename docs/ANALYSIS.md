@@ -55,7 +55,7 @@ Povinné sú len názov premennej a `kind`. Všetko ostatné je voliteľné s ro
 
 ```yaml
 # env.schema.yaml
-$schema: ./.envguard/schema-v1.json      # dopĺňanie a kontrola priamo vo VS Code
+$schema: https://envguardhq.github.io/envguard/schema/v1.json   # = schema/envguard-schema-v1.json z repa; dopĺňanie a kontrola priamo vo VS Code
 
 APP_KEY:
   kind: secret
@@ -163,11 +163,11 @@ APP_KEY="q3J…"      # vygenerované
 
 **Postup zápisu (rovnaký pre `file` aj `ssh`)**
 
-1. Získať zámok, aby nebežali dva deploye naraz: adresár `<súbor>.lock.d` (`mkdir` je atomický na každom systéme), navyše `flock`, kde je k dispozícii. Driver `file` dá do adresára súbor vlastníka (`owner.<náhodný token>`); zaseknutý zámok starší ako 10 min prevezme premenovaním tohto súboru (vyhrá len jeden beh) a uvoľní len vlastný zámok (SEC-22). Pri `ssh` sa zaseknutý zámok zatiaľ odstraňuje ručne (`rm -r <súbor>.lock.d`).
+1. Získať zámok, aby nebežali dva deploye naraz: adresár `<súbor>.lock.d` (`mkdir` je atomický na každom systéme); driver `ssh` navyše `flock`, kde je k dispozícii. Driver `file` dá do adresára súbor vlastníka (`owner.<náhodný token>`); zaseknutý zámok starší ako 10 min prevezme premenovaním tohto súboru (vyhrá len jeden beh) a uvoľní len vlastný zámok (SEC-22). Pri `ssh` sa zaseknutý zámok zatiaľ odstraňuje ručne (`rm -r <súbor>.lock.d`).
 2. Prečítať súbor a zapamätať si jeho SHA-256 ako `etag`.
-3. Tesne pred zápisom overiť, že `etag` sedí – ak nie, niekto súbor medzitým zmenil a zápis sa zastaví.
+3. Tesne pred zápisom overiť, že `etag` sedí – ak nie, niekto súbor medzitým zmenil a zápis sa zastaví. Driver `ssh` súbor pred zápisom znova prečíta a porovná `etag` na klientovi; skript na serveri (bez nástroja na SHA-256) potom pod zámkom porovná aktuálny súbor bajt po bajte s prečítaným textom.
 4. Vytvoriť zálohu `.env.bak.20261125T224100Z` cez `cp -p` (zachová práva a vlastníka).
-5. Zapísať do dočasného súboru v tom istom adresári, `fsync`, potom `rename` – atomická výmena, nikdy nevznikne polovičný `.env`. Dočasný súbor aj zálohu vytvorí driver výhradne (meno s náhodnou príponou od klienta, existujúce meno ani symlink sa nepoužije), aby iný používateľ servera nemohol vopred podstrčiť symlink (SEC-17).
+5. Zapísať do dočasného súboru v tom istom adresári, `fsync`, potom `rename` – atomická výmena, nikdy nevznikne polovičný `.env`. Dočasný súbor aj zálohu vytvorí driver výhradne – existujúce meno ani symlink sa nepoužije (`file`: `COPYFILE_EXCL`, temp s `wx`; `ssh`: `noclobber` a kontrola, že nejde o symlink). Dočasný súbor má náhodnú príponu od klienta, záloha meno `.env.bak.<ts>` (pri obsadenom mene `-<n>`). Iný používateľ servera tak nemôže vopred podstrčiť symlink ani súbor (SEC-17).
 6. Ponechať posledných N záloh (predvolene 5) – zálohy obsahujú secrets, nesmú sa hromadiť donekonečna.
 
 Ak súbor obsahuje riadky typu `invalid`, `sync` ich ponechá nedotknuté a vypíše varovanie s číslom riadku. Nikdy ich potichu nezmaže.
@@ -190,7 +190,7 @@ interface EnvStoreDriver {
 | Driver | Čítanie | Zápis | Poznámka |
 | --- | --- | --- | --- |
 | `file` | `fs.readFile` | temp súbor + `rename` | Lokálny vývoj aj CLI spustené priamo na serveri |
-| `ssh` | `ssh host 'cat path'` | `ssh host` so skriptom: lock, kontrola etagu, `cp -p`, výhradne vytvorený temp + `sync` + `mv` | Použije systémový `ssh` – číta `~/.ssh/config`, agenta, ProxyJump aj `known_hosts`; volitelné `sudo -u app`. Na serveri len POSIX: vstavané príkazy `sh`, `cat`, `cp -p`, `mv`, `rm`, `mkdir`, `rmdir`; `flock` a `sync` len ak existujú. Host len z povolených znakov `A-Za-z0-9_.@:%[]-`, nezačína `-` (SEC-21) |
+| `ssh` | `ssh host 'cat path'` | `ssh host` so skriptom: lock, kontrola obsahu bajt po bajte, `cp -p`, výhradne vytvorený temp + `sync` + `mv` | Použije systémový `ssh` – číta `~/.ssh/config`, agenta, ProxyJump aj `known_hosts`; volitelné `sudo -u app`. Na serveri len POSIX: vstavané príkazy `sh`, `cat`, `cp -p`, `mv`, `rm`, `mkdir`, `rmdir`; `flock` a `sync` len ak existujú. Host len z povolených znakov `A-Za-z0-9_.@:%[]-`, nezačína `-` (SEC-21) |
 | `api` | `GET /envs/:env/state` | `PUT` s `If-Match: etag` | Len ak server ukladá šifrované stavy; dá sa odložiť |
 
 **Prečo systémový `ssh` namiesto knižnice `ssh2`:** operátor už má nastavené kľúče a jump hosty pre bash deploy. EnvGuard sa potom správa presne ako jeho skripty a nepotrebuje vlastnú konfiguráciu SSH. OpenSSH klient je súčasťou Windows 10/11, takže to funguje aj z Windows stanice.
@@ -205,15 +205,16 @@ Formát INI ako `.npmrc` – je známy a dá sa upravovať v bashi. Hodnoty sa s
 | --- | --- | --- |
 | 1 (najvyššia) | CLI parametre `--profile`, `--to`, `--registry` | Konkrétny deploy |
 | 2 | Premenné `ENVGUARD_PROFILE`, `ENVGUARD_TOKEN`, `ENVGUARD_REGISTRY` | CI a bash skripty |
-| 3 | `./.envguardrc` (hľadá sa smerom hore po koreň gitu) | Projekt, profily, URL registra – bez tajomstiev |
-| 4 | `~/.envguardrc` s právami 0600 | Tokeny, osobné SSH prepisy |
-| 5 | Predvolené hodnoty CLI | – |
+| 3 | `.envguardrc.local` vedľa projektového `.envguardrc` (v `.gitignore`; ak obsahuje token, práva 0600) | Osobné prepisy projektu (napr. SSH `host`), voliteľne tokeny |
+| 4 | `./.envguardrc` (hľadá sa smerom hore po koreň gitu) | Projekt, profily, URL registra – bez tajomstiev |
+| 5 | `~/.envguardrc` s právami 0600 | Tokeny |
+| 6 | Predvolené hodnoty CLI | – |
 
 ```ini
 # ./.envguardrc – v gite
 project  = shop-backend
 registry = https://envguard.firma.sk/
-manifest = ./dist/env.manifest.json   ; fallback bez registra
+manifest = ./dist/env.manifest.json   ; použije sa, ak je to požadovaná verzia (alebo bez --to); iné verzie z registra
 
 [profile.local]
 driver = file
@@ -235,7 +236,10 @@ confirm = true          ; sync na prod vždy vyžaduje potvrdenie
 ```ini
 # ~/.envguardrc – chmod 600 (zapisuje envguard login)
 //envguard.firma.sk/:_authToken = egp_7Fq…
+```
 
+```ini
+# ./.envguardrc.local – mimo gitu (envguard init ho pridá do .gitignore)
 [profile.prod]
 host = fero@app1.firma.sk
 ```
@@ -433,7 +437,7 @@ Hlavné pravidlo: raw hodnota secretu nikdy neopustí pamäť CLI – ani na obr
 
 - Prefix podľa typu: `egp_` pre PAT, `egd_` pre deploy tokeny. Nástroje na hľadanie secretov v kóde ich tak vedia zachytiť.
 - Server ukladá len hash tokenu; samotný token sa zobrazí raz pri vytvorení.
-- Deploy token je viazaný na projekt + prostredie + rozsahy (napr. `manifest:read`, `env:report`) a má expiráciu.
+- Deploy token je viazaný na projekt + rozsahy (napr. `manifest:read`, `env:report`), voliteľne na jedno prostredie, a má expiráciu. Na čítanie vaultu musí byť viazaný presne na dané prostredie.
 - PAT platí, len kým je jeho tvorca aktívny; účinné rozsahy = rozsahy tokenu ∩ aktuálna rola tvorcu (SEC-01). Zablokovanie alebo degradácia používateľa tak okamžite obmedzí aj jeho tokeny. `envguard-server create-token --type pat` preto vyžaduje `--user <email>`.
 - PAT so `vault:read` viazaný len na prostredie (bez projektu) číta vault **všetkých projektov** organizácie pre to prostredie – vedomé rozhodnutie (QA SEC-05, 26. 11. 2026); web ho v zozname tokenov označí varovaním.
 - CLI posiela token len na `https://` register (výnimka: `localhost`, `127.0.0.0/8`, `[::1]`) a nikdy nenasleduje presmerovanie (SEC-14).
@@ -464,7 +468,7 @@ Základná edícia **Community** má lokálne účty s heslom a 2FA. **Enterpris
 | Mapovanie skupín z IdP na roly | – | áno |
 | SCIM – automatické založenie a zrušenie účtu pri odchode zamestnanca | – | áno |
 | Vynútenie SSO a vypnutie lokálnych účtov | – | áno |
-| Audit log | posledných 90 dní | bez limitu + export cez webhook alebo syslog do SIEM |
+| Audit log | posledných 90 dní | bez limitu + export cez HTTPS webhook do SIEM (syslog neskôr) |
 | Prihlásenie CLI | osobný token vytvorený vo webe | `envguard login` cez device flow firemného IdP |
 
 **Architektúra prihlásenia**
@@ -535,7 +539,7 @@ Pravidlo delenia: do Enterprise patrí to, čo si pýta ten, kto platí (bezpeč
 | SCIM | založenie a zrušenie účtu z firemného adresára | F4 |
 | Roly per projekt a prostredie | namiesto globálnych rolí | F4 |
 | **Schvaľovanie (štyri oči)** | zapína sa v organizácii, pozri nižšie | F4 |
-| Audit bez limitu + export do SIEM | webhook alebo syslog | F4 |
+| Audit bez limitu + export do SIEM | HTTPS webhook (syslog neskôr) | F4 |
 | `envguard login` cez device flow IdP | | F4 |
 | Politiky organizácie | pravidlá nad schémami všetkých projektov (napr. v `prod` každý `secret` zo `source: vault:`, žiadne `# envguard:default`, max. vek secretu); vynucuje `check` aj publish, vývojár ich nevypne | F4b |
 | Just-in-time prístup a break-glass | dočasné zvýšenie roly so zdôvodnením (a schválením, ak je zapnuté), po uplynutí sa vráti; núdzové zobrazenie secretu s dôvodom a notifikáciou | F4b |
@@ -698,7 +702,7 @@ Najväčšie riziko je rozsah: fáza 3 (server, tokeny, audit, web) je práce vi
 | --- | --- | --- |
 | Diff nerozozná premenovanie | Stratí sa hodnota, operátor ju zadáva znova alebo vznikne nový secret | Migrácie `rename` v manifeste; `check` ich ukáže ako samostatný stav |
 | Exotický `.env` (viacriadkové, interpolácia) | Poškodený súbor na produkcii | CST parser, roundtrip testy, neznáme riadky sa nemenia, vždy záloha |
-| Dva deploye naraz | Prepísané zmeny jedného z nich | Zámok `<súbor>.lock.d` (+ `flock`, ak je) a kontrola etagu pred zápisom |
+| Dva deploye naraz | Prepísané zmeny jedného z nich | Zámok `<súbor>.lock.d` (pri `ssh` aj `flock`, ak je) a kontrola etagu pred zápisom |
 | Sync v CI čaká na vstup | Zaseknutý deploy | Detekcia TTY, `--non-interactive`, `needsInput` v `check --json` |
 | Aplikácie mimo JS/TS | Nástroj sa nedá použiť na PHP/WordPress projekty | `env.schema.yaml` ako jediný zdroj schémy (vyriešené) |
 | Server bez Node.js | CLI sa nedá spustiť priamo na serveri | Jeden spustiteľný súbor (Bun `--compile` alebo Node SEA) |
