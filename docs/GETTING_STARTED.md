@@ -164,6 +164,10 @@ case $rc in
 esac
 ```
 
-V CI bez terminálu: `--set KEY=VALUE`, `--answers answers.json` alebo `--accept-defaults`. Bez odpovedí sync skončí kódom 3 a vypíše, čo chýba.
+V CI bez terminálu: `--set KEY=VALUE`, `--answers answers.json` alebo `--accept-defaults`. Bez odpovedí sync skončí kódom 3 a vypíše, čo chýba. Profil s `confirm = true` (tu `prod`) potrebuje navyše `--confirm prod`, inak sync bez terminálu skončí kódom 2:
+
+```bash
+  3|4) envguard sync --profile prod --to "$VERSION" --confirm prod --non-interactive --answers /secure/prod.json ;;
+```
 
 Tím so serverom: `envguard login` (token sa uloží do `~/.envguardrc`, zvlášť pre každý register) a `envguard export --publish` nahrá manifest do registra.

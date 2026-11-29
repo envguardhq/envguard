@@ -325,7 +325,7 @@ set -e
 
 case $rc in
   0)   echo "env OK" ;;
-  3|4) envguard sync --profile prod --to "$VERSION" ;;   # interaktívne, alebo --answers v CI
+  3|4) envguard sync --profile prod --to "$VERSION" ;;   # interaktívne; v CI: --confirm prod --non-interactive --answers …
   9)   echo "vydanie čaká na schválenie (Enterprise) – schváľ vo webe, potom deploy znova" >&2; exit 1 ;;
   *)   echo "envguard zlyhal (kód $rc)" >&2; exit 1 ;;
 esac

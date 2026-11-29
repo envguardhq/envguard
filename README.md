@@ -90,8 +90,8 @@ $migrations:
 envguard check --profile prod --to "$VERSION"
 case $? in
   0) ;;                                                     # all good
-  3) envguard sync --profile prod --to "$VERSION" \
-       --non-interactive --answers /secure/prod.json ;;     # needs sync
+  3) envguard sync --profile prod --to "$VERSION" --confirm prod \
+       --non-interactive --answers /secure/prod.json ;;     # needs sync (prod has confirm = true)
   9) echo "waiting for approval (Enterprise)" >&2; exit 1 ;; # a second person approves in the web UI
   *) exit 1 ;;                                              # invalid values, target unreachable…
 esac
