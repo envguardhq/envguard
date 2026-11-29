@@ -29,3 +29,4 @@ export type { CompareItem, SideValue } from './diff/compare.js';
 export { generateTs } from './codegen/ts.js';
 export { annotateDiff, changeAction, checkAction } from './diff/actions.js';
 export type { ChangeAction } from './diff/actions.js';
+export { HIDDEN, redactSensitiveDefaults, specYaml } from './schema/view.js';
