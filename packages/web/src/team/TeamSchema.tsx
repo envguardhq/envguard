@@ -102,7 +102,7 @@ export function TeamSchema({ s }: { s: Screen }) {
   if (projects && !projects.length) return <Message title={t('noProjects')} text={t('noProjectsText')} />;
   if (!project) return <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} />;
 
-  const picker = projects && (
+  const picker = projects && projects.length > 1 && (
     <label className="flex flex-col gap-1.5 text-xs font-semibold text-ink-2">
       {t('project')}
       <Select
@@ -127,7 +127,8 @@ export function TeamSchema({ s }: { s: Screen }) {
   const manifest = (version && fresh?.manifests[version]) || null;
   const i = version ? versions.indexOf(version) : -1;
   const previous = i > 0 ? fresh?.manifests[versions[i - 1] as string] : undefined;
-  const history = versions.flatMap((x) => fresh?.manifests[x] ?? []);
+  // no provisional "Since": the history is passed only once every version has loaded
+  const history = versions.every((x) => fresh?.manifests[x]) ? versions.flatMap((x) => fresh?.manifests[x] ?? []) : [];
   return (
     <SchemaInspector
       t={t}
