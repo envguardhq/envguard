@@ -2,13 +2,16 @@
  * Vendor tool – run offline, on the machine that keeps the private key (never on a customer server):
  *   pnpm --filter @envguard/ee-server license keygen --out <private-key-file>
  *   pnpm --filter @envguard/ee-server license sign --key <private-key-file> --customer "Acme s.r.o." --expires 2027-12-31 [--users 50] [--id L-2026-001]
- * keygen prints the public key for src/trusted-keys.ts; sign prints the licence (EGL1.…) for the customer.
+ *   pnpm --filter @envguard/ee-server license verify --public-key <base64> <licence>
+ * keygen prints the public key for src/trusted-keys.ts; sign prints the licence (EGL1.…) for the customer;
+ * verify prints what the licence means today (JSON) and exits 0 only when it is valid under that public key.
+ * The bundle (dist/license-tool.mjs, node builtins only) is what envguardhq/licensing runs in GitHub Actions.
  */
 import { randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import sodium from 'libsodium-wrappers';
-import { signLicense } from './license.js';
+import { licenseInfo, signLicense } from './license.js';
 
 await sodium.ready;
 const [command, ...rest] = process.argv.slice(2);
@@ -38,6 +41,12 @@ if (command === 'keygen') {
   const privateKey = sodium.from_base64(readFileSync(values.key!, 'utf8').trim());
   const license = signLicense({ v: 1, id: values.id ?? randomUUID(), customer: values.customer!, edition: 'enterprise', issuedAt: new Date().toISOString(), expiresAt: expires.toISOString(), ...(users !== undefined ? { users } : {}) }, privateKey);
   process.stdout.write(`${license}\n`);
+} else if (command === 'verify') {
+  const { values, positionals } = parseArgs({ args: rest, options: { 'public-key': { type: 'string' } }, allowPositionals: true, strict: true });
+  if (!values['public-key'] || positionals.length !== 1) fail('usage: license verify --public-key <base64> <licence>');
+  const info = licenseInfo(positionals[0]!, [values['public-key']!], new Date());
+  process.stdout.write(`${JSON.stringify(info)}\n`);
+  process.exit(info.state === 'valid' ? 0 : 1);
 } else {
-  fail('usage: license keygen --out <file> | license sign --key <file> --customer <name> --expires <date> [--users N] [--id ID]');
+  fail('usage: license keygen --out <file> | license sign --key <file> --customer <name> --expires <date> [--users N] [--id ID] | license verify --public-key <base64> <licence>');
 }
