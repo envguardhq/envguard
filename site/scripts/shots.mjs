@@ -119,9 +119,11 @@ async function partB(demo) {
   const BASE = 'postgres://envguard:envguard-local-only@127.0.0.1:5433';
   const PORT = Number(process.env.SHOTS_PORT ?? 8099);
   const origin = `http://localhost:${PORT}`;
-  const dataDir = mkdtempSync('/tmp/envguard-'); // shown on the Vault screen as the root key location, so a short readable path
-  cleanups.push(() => rmSync(dataDir, { recursive: true, force: true }));
-  const env = { ...process.env, DATABASE_URL: `${BASE}/envguard_shots`, ENVGUARD_DATA_DIR: dataDir };
+  // The Vault screen shows the root key location verbatim: a relative data dir (server cwd = a temp dir) reads
+  // `data/root.key`, as in a plain install, instead of a random /tmp path. Nothing in the shot is edited.
+  const serverDir = mkdtempSync(join(tmpdir(), 'envguard-shots-server-'));
+  cleanups.push(() => rmSync(serverDir, { recursive: true, force: true }));
+  const env = { ...process.env, DATABASE_URL: `${BASE}/envguard_shots`, ENVGUARD_DATA_DIR: 'data' };
   delete env.ENVGUARD_ROOT_KEY; // never pick up the developer's real keys
   delete env.ENVGUARD_SERVER_KEY;
 
@@ -131,7 +133,7 @@ async function partB(demo) {
   await admin.query('drop database if exists envguard_shots with (force)'); // only our own scratch database
   await admin.query('create database envguard_shots');
   await admin.end();
-  const seed = spawnSync(process.execPath, [serverJs, 'seed-demo', '--manifest', join(demo, 'history/env.manifest-1.2.0.json'), '--manifest', join(demo, 'env.manifest.json')], { env, encoding: 'utf8' });
+  const seed = spawnSync(process.execPath, [serverJs, 'seed-demo', '--manifest', join(demo, 'history/env.manifest-1.2.0.json'), '--manifest', join(demo, 'env.manifest.json')], { cwd: serverDir, env, encoding: 'utf8' });
   if (seed.status !== 0) throw new Error(`seed-demo failed: ${seed.stderr}`);
   const creds = { email: /admin +(\S+)/.exec(seed.stdout)?.[1], password: /password +(\S+)/.exec(seed.stdout)?.[1] };
   for (const k of ['deploy', 'ci']) {
@@ -142,7 +144,7 @@ async function partB(demo) {
   if (!creds.email || !creds.password) throw new Error('seed-demo output has no admin email/password (format changed?)');
   secrets.add(creds.password);
 
-  const srv = spawn(process.execPath, [serverJs, 'serve', '--port', String(PORT)], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const srv = spawn(process.execPath, [serverJs, 'serve', '--port', String(PORT)], { cwd: serverDir, env, stdio: ['ignore', 'pipe', 'pipe'] });
   cleanups.push(() => srv.kill('SIGINT'));
   cleanups.push(() => {
     const r = spawnSync('docker', ['exec', 'envguard-local-postgres-1', 'psql', '-U', 'envguard', '-d', 'envguard', '-c', 'drop database if exists envguard_shots with (force)'], { stdio: 'ignore' });
