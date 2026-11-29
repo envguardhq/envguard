@@ -2,6 +2,7 @@ import { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { SshRunner } from '../src/drivers/ssh.js';
+import { VERSION } from '../src/version.js';
 import { run } from './helpers.js';
 import { localSh, SENTINEL, serve, uiProject } from './ui-helpers.js';
 
@@ -13,7 +14,7 @@ describe('GET /api/info', () => {
     const r = await get('/api/info');
     expect(r.status).toBe(200);
     expect(r.body).toEqual({
-      cliVersion: '0.0.0',
+      cliVersion: VERSION,
       project: 'shop-backend',
       versions: ['1.2.0', '1.30.0'],
       latest: '1.30.0',

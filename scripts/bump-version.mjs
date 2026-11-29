@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// One version for the whole repo: node scripts/bump-version.mjs 1.2.3
+// One version for the whole repo (source of truth: the root package.json): node scripts/bump-version.mjs 1.2.3
 // Rewrites only the version strings, so formatting (and unrelated edits) stay untouched.
 import { readFileSync, writeFileSync } from 'node:fs';
 
@@ -9,7 +9,7 @@ if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(v ?? '')) {
   process.exit(2);
 }
 const edits = [
-  ...['packages/core', 'packages/cli', 'packages/server', 'packages/web', 'ee/server'].map((d) => [
+  ...['.', 'packages/core', 'packages/cli', 'packages/server', 'packages/web', 'ee/server'].map((d) => [
     `${d}/package.json`,
     /("version":\s*")[^"]*(")/,
   ]),

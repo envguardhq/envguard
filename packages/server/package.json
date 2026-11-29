@@ -1,6 +1,6 @@
 {
   "name": "@envguard/server",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "license": "AGPL-3.0-only",
   "description": "EnvGuard server: manifest registry, tokens, audit, snapshots (F3).",
   "type": "module",
