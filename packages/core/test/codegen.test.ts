@@ -73,4 +73,15 @@ export { port, mode, dsn, bad };
     expect(r.stdout + r.stderr).toBe('');
     expect(r.status).toBe(0);
   });
+
+  it('description goes into JSDoc', () => {
+    const schema = {
+      vars: { A: { kind: 'string', label: 'L', hint: 'H', description: 'Why.\nMore. */ end' }, B: { kind: 'string', label: 'L' } },
+      migrations: [],
+    } satisfies Parameters<typeof generateTs>[0];
+    const lines = generateTs(schema).split('\n');
+    const at = lines.indexOf('  /**');
+    expect(lines.slice(at, at + 6)).toEqual(['  /**', '   * L – H', '   *', '   * Why.', '   * More. * / end', '   */']);
+    expect(lines).toContain('  /** L */');
+  });
 });

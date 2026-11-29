@@ -37,4 +37,19 @@ describe('loadSchema', () => {
   it('treats an empty file as an empty schema', () => {
     expect(loadSchema('')).toEqual({ schema: { vars: {}, migrations: [] }, errors: [], warnings: [] });
   });
+
+  it('accepts an optional multi-line description', () => {
+    const { schema, errors, warnings } = loadSchema('A:\n  kind: string\n  description: |\n    Line one.\n    Line two.\n');
+    expect(errors).toEqual([]);
+    expect(warnings).toEqual([]);
+    expect(schema.vars.A?.description).toBe('Line one.\nLine two.\n');
+  });
+
+  it('description must be a string and is not an env override', () => {
+    const bad = loadSchema('A:\n  kind: string\n  description: 3\n').errors;
+    expect(bad).toHaveLength(1);
+    expect(bad[0]).toMatchObject({ path: 'A.description', message: 'Expected a string' });
+    const env = loadSchema('A:\n  kind: string\n  env:\n    prod:\n      description: x\n').errors;
+    expect(env[0]).toMatchObject({ path: 'A.env.prod.description', message: 'Unknown override (allowed: required, default)' });
+  });
 });

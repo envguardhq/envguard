@@ -24,6 +24,7 @@ export interface VarSpec {
   generate?: GenerateSpec; // secret only
   label?: string;
   hint?: string;
+  description?: string;
   placeholder?: string;
   env?: Record<string, VarOverrides>;
   source?: `vault:${string}`;

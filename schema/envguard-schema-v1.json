@@ -69,6 +69,7 @@
         },
         "label": { "type": "string" },
         "hint": { "type": "string" },
+        "description": { "type": "string", "description": "Longer explanation shown in the Schema Inspector and in codegen JSDoc." },
         "placeholder": { "type": "string" },
         "env": {
           "type": "object",

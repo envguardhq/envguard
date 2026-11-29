@@ -56,4 +56,11 @@ describe('parseManifest', () => {
     expect(() => parseManifest('{nope')).toThrow(/not valid JSON/);
     expect(() => parseManifest('{"manifestVersion":1}')).toThrow(/missing/);
   });
+
+  it('description is part of the manifest and its hash', async () => {
+    const withDesc = await compileManifest(loadSchema('A:\n  kind: string\n  description: Why.\n').schema, meta);
+    const without = await compileManifest(loadSchema('A:\n  kind: string\n').schema, meta);
+    expect(withDesc.vars.A?.description).toBe('Why.');
+    expect(withDesc.sha256).not.toBe(without.sha256);
+  });
 });

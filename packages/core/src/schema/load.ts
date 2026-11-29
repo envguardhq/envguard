@@ -42,7 +42,7 @@ export function varNameProblem(name: unknown): string | null {
 const GENERATE = /^((hex|base64|base64url|alnum):[1-9][0-9]*|uuid)$/;
 export const KNOWN_FIELDS = new Set([
   'kind', 'required', 'default', 'options', 'pattern', 'min', 'max', 'generate',
-  'label', 'hint', 'placeholder', 'env', 'source', 'since', 'deprecated',
+  'label', 'hint', 'description', 'placeholder', 'env', 'source', 'since', 'deprecated',
 ]);
 
 /** Records a problem; returns false so callers can write `ok = error(...)`. */
@@ -85,7 +85,7 @@ function checkField(field: string, node: Node, path: string, source: string, err
         return fail(`Write the version as a string, e.g. "${raw}" (YAML reads ${raw} as the number ${value})`);
       }
       return fail('Expected a string');
-    default: // label, hint, placeholder
+    default: // label, hint, description, placeholder
       return typeof value === 'string' || fail('Expected a string');
   }
 }

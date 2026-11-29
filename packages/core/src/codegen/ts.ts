@@ -21,7 +21,10 @@ function tsType(spec: VarSpec): string {
 
 function doc(spec: VarSpec): string {
   const parts = [spec.label, spec.hint, spec.deprecated !== undefined ? `@deprecated ${spec.deprecated}` : undefined].filter(Boolean);
-  return parts.length ? `  /** ${parts.join(' – ').replace(/\*\//g, '* /')} */\n` : '';
+  const safe = (t: string) => t.replace(/\*\//g, '* /');
+  if (spec.description === undefined) return parts.length ? `  /** ${safe(parts.join(' – '))} */\n` : '';
+  const body = [...(parts.length ? [safe(parts.join(' – ')), ''] : []), ...safe(spec.description.trimEnd()).split('\n')];
+  return `  /**\n${body.map((l) => `   *${l ? ' ' + l : ''}\n`).join('')}   */\n`;
 }
 
 /** Only what the loader needs at runtime (no labels, no vault paths). */
