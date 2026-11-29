@@ -1,5 +1,7 @@
 # Website (site/, Astro + Starlight) → GitHub Pages, https://envguardhq.github.io/envguard/.
-# Runs on pushes to main that touch the site, the JSON schema it publishes, or the README; re-run by hand: Actions → Site → Run workflow.
+# Runs on pushes to main that touch the site, the JSON schema it publishes, the README, or the CLI it documents
+# (packages/cli, packages/core – so docs drift fails here); re-run by hand: Actions → Site → Run workflow.
+# Pull requests touching the same paths run every check but never deploy.
 # Before deploying: unit tests, every docs example against the real CLI, every documented --flag against `--help`,
 # and a browser smoke test of the built site (links under /envguard/, hero animation states, search, 375 px width).
 # Needs Settings → Pages → Source: GitHub Actions. Product releases (release.yml) ignore site/**.
@@ -8,15 +10,13 @@ name: Site
 on:
   push:
     branches: [main]
-    paths: ['site/**', 'schema/**', 'README.md', '.github/workflows/site.yml']
+    paths: ['site/**', 'schema/**', 'README.md', 'packages/cli/**', 'packages/core/**', '.github/workflows/site.yml']
+  pull_request:
+    paths: ['site/**', 'schema/**', 'README.md', 'packages/cli/**', 'packages/core/**', '.github/workflows/site.yml']
   workflow_dispatch:
 
 permissions:
   contents: read
-
-concurrency:
-  group: pages
-  cancel-in-progress: false
 
 jobs:
   build:
@@ -41,13 +41,19 @@ jobs:
       - run: node site/scripts/check-flags.mjs
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm --dir site smoke
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: site/dist
 
   deploy:
+    if: github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-latest
+    # only deploys queue up behind each other; pull request runs never wait for or cancel one
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     permissions:
       pages: write
       id-token: write
