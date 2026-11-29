@@ -26,7 +26,7 @@
 
 EnvGuard is built by the **EnvGuard team** ([github.com/envguardhq](https://github.com/envguardhq)). The core is open source under AGPL-3.0, and the same server runs as Community or, with a licence key, as **Enterprise** for organisations that need SSO, SCIM, approvals and compliance.
 
-![Release Diff: what the move to a new version brings](docs/design/screenshots/Main.png)
+![Release Diff: what the move to a new version brings](docs/design/screenshots/en/Main.png)
 
 ## Why EnvGuard
 
