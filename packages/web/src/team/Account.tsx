@@ -4,7 +4,7 @@
  */
 import { startRegistration } from '@simplewebauthn/browser';
 import { useEffect, useState } from 'react';
-import { Badge, Message, PageHeader } from '../ui.js';
+import { Badge, LegalLinks, Message, PageHeader } from '../ui.js';
 import { ApiFailure, ago, api, failTitle } from './api.js';
 import { PasswordForm } from './Setup.js';
 import type { Screen } from './TeamApp.js';
@@ -100,6 +100,8 @@ export function Account({ s }: { s: Screen }) {
         {me.totp !== false && <PasswordPanel s={s} onDone={() => setSessionsKey((x) => x + 1)} />}
         {me.totp !== false && <TotpPanel s={s} />}
       </div>
+      {/* AGPL-3.0 §13: every signed-in user reaches this page (the sign-in page shows the links too) */}
+      <LegalLinks t={t} className="text-ink-2 pt-2 border-t border-line-2" />
     </>
   );
 }

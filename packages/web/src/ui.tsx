@@ -6,7 +6,8 @@ export const card = 'bg-white border border-line rounded-2xl';
 
 /**
  * AGPL-3.0 §13: everyone who uses the server over the network is offered its source – shown on the sign-in page and
- * in the menu. A modified build must point SOURCE_URL to its own source. The licence file comes with the web build.
+ * at the bottom of "Môj účet" (every signed-in user). The local `envguard ui` (127.0.0.1 only, no remote users) has no
+ * link; /THIRD_PARTY_LICENSES.txt is still served there. A modified build must point SOURCE_URL to its own source.
  */
 export const SOURCE_URL = 'https://github.com/envguardhq/envguard';
 export function LegalLinks({ t, className = '' }: { t: (k: Key) => string; className?: string }) {

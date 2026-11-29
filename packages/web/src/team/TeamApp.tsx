@@ -48,8 +48,8 @@ async function passkeyReauth() {
 /** grantable: an Enterprise grant for a single project / environment is enough to open the page (the server filters). */
 const ROUTES: { id: string; href: string; label: Key; permission?: string; grantable?: boolean; enterprise?: boolean }[] = [
   { id: 'overview', href: '/', label: 'navOverview' },
-  { id: 'diff', href: '/diff', label: 'navReleaseDiff' },
   { id: 'schema', href: '/schema', label: 'navSchema', permission: 'manifest:read' },
+  { id: 'diff', href: '/diff', label: 'navReleaseDiff' },
   { id: 'inspector', href: '/inspector', label: 'navInspector', permission: 'env:read', grantable: true },
   { id: 'vault', href: '/vault', label: 'navVault', permission: 'vault:read', grantable: true },
   { id: 'approvals', href: '/approvals', label: 'navApprovals', enterprise: true },

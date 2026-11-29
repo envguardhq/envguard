@@ -1,6 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { Key, Lang } from './i18n.js';
-import { LegalLinks } from './ui.js';
 
 export type Page = 'diff' | 'schema' | 'inspector';
 export interface NavItem {
@@ -64,8 +63,8 @@ export function Layout(props: {
 }) {
   const { t, lang, setLang, page, go } = props;
   const nav: NavItem[] = props.nav ?? [
-    { id: 'diff', href: '/', label: t('navReleaseDiff'), icon: ICONS.diff },
     { id: 'schema', href: '/schema', label: t('navSchema'), icon: ICONS.schema },
+    { id: 'diff', href: '/', label: t('navReleaseDiff'), icon: ICONS.diff },
     { id: 'inspector', href: '/inspector', label: t('navInspector'), icon: ICONS.inspector },
   ];
   const active = props.active ?? page;
@@ -169,7 +168,6 @@ export function Layout(props: {
                 </span>
               </div>
             )}
-            <LegalLinks t={t} className="px-2 text-side-dim" />
           </div>
         </div>
       </aside>
