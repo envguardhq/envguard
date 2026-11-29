@@ -180,7 +180,7 @@ export function SchemaInspector(props: {
                     aria-selected={r.key === selected}
                     onClick={() => onSelect(r.key)}
                     onKeyDown={(e) => onKey(e, r.key)}
-                    className={`cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent ${r.key === selected ? 'bg-[#EEF2FF]' : 'hover:bg-page'}`}
+                    className={`cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent ${r.key === selected ? 'bg-[#EEF2FF]' : 'hover:bg-page'}`}
                   >
                     <td className={td}>
                       <div className="font-mono font-medium wrap-anywhere">{r.key}</div>

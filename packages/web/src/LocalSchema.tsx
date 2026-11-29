@@ -29,11 +29,12 @@ export function LocalSchema({ info, t }: { info: Info; t: T }) {
         const exported = d.manifests.map((m) => m.version);
         const hasWorking = d.working !== null || d.workingErrors.length > 0;
         // ?version=working (or no export yet) → the working copy; otherwise pickSelection over the exports only
-        const ver = hasWorking && (wanted.version === WORKING || !exported.length) ? WORKING : exported.length ? pickSelection(exported, [], wanted).version : null;
+        const forExports = { version: wanted.version === WORKING ? null : wanted.version, var: wanted.var }; // the sentinel is no version
+        const ver = hasWorking && (wanted.version === WORKING || !exported.length) ? WORKING : exported.length ? pickSelection(exported, [], forExports).version : null;
         const m = ver === WORKING ? d.working : d.manifests.find((x) => x.version === ver);
         setData(d);
         setVersion(ver);
-        setSelected(ver === WORKING ? keyIn(sortedKeys(m), wanted.var) : pickSelection(exported, sortedKeys(m), wanted).key);
+        setSelected(ver === null ? null : ver === WORKING ? keyIn(sortedKeys(m), wanted.var) : pickSelection(exported, sortedKeys(m), forExports).key);
       },
       (e: Error) => setError(e.message),
     );
