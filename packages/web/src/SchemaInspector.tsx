@@ -263,7 +263,17 @@ function Detail({ row, t, manifest, previous, history, diffHref, unexported }: {
         {rules.map((l) => (
           <div key={l.label} className="contents">
             <dt className="text-[#667085]">{l.label}</dt>
-            <dd className="m-0 wrap-anywhere">{l.text}</dd>
+            {'vault' in l && l.vault ? (
+              <dd className="m-0 wrap-anywhere">
+                <span className="inline-flex items-center gap-1.5 flex-wrap">
+                  <Badge tone="renamed">vault</Badge>
+                  <span className="font-mono text-[13px] font-semibold text-[#3538CD]">{l.vault}</span>
+                </span>
+                <span className="block mt-0.5 text-xs text-ink-2">{t('schemaRuleVaultFallback')}</span>
+              </dd>
+            ) : (
+              <dd className="m-0 wrap-anywhere">{l.text}</dd>
+            )}
           </div>
         ))}
       </dl>

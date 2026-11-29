@@ -927,6 +927,7 @@
   "schemaRuleGenerated": "Generuje sa",
   "schemaRuleVault": "Hodnota",
   "schemaRuleVaultText": "z vaultu {path}, inak ju zadá operátor",
+  "schemaRuleVaultFallback": "inak ju zadá operátor",
   "schemaRulePlaceholder": "Placeholder",
   "schemaRuleHint": "Hint",
   "schemaRuleDeprecated": "Zastaraná",

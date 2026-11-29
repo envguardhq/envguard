@@ -914,6 +914,7 @@
   "schemaRuleGenerated": "Generated",
   "schemaRuleVault": "Value",
   "schemaRuleVaultText": "from the vault at {path}, otherwise the operator enters it",
+  "schemaRuleVaultFallback": "otherwise the operator enters it",
   "schemaRulePlaceholder": "Placeholder",
   "schemaRuleHint": "Hint",
   "schemaRuleDeprecated": "Deprecated",

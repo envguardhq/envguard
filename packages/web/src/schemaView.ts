@@ -136,9 +136,12 @@ function rangeText(spec: VarSpec, t: T): string | null {
   return t(`${key}${part}` as Key, { min: min ?? '', max: max ?? '' });
 }
 
-export function ruleLines(key: string, spec: VarSpec, t: T): { label: string; text: string }[] {
+/** `vault` (only on the vault row) is the path on its own, so the screen can show it prominently. */
+export type RuleLine = { label: string; text: string; vault?: string };
+
+export function ruleLines(key: string, spec: VarSpec, t: T): RuleLine[] {
   void key;
-  const lines: { label: string; text: string }[] = [];
+  const lines: RuleLine[] = [];
   const add = (label: Key, text: string | null | undefined) => { if (text !== null && text !== undefined) lines.push({ label: t(label), text }); };
   add('schemaRuleType', spec.source !== undefined ? `${spec.kind} · ${t('schemaRuleTypeMasked')}` : spec.kind);
   add('schemaRuleRequired', requiredText(requiredRule(spec), t));
@@ -147,7 +150,10 @@ export function ruleLines(key: string, spec: VarSpec, t: T): { label: string; te
   add('schemaRulePattern', spec.pattern);
   add('schemaRuleRange', rangeText(spec, t));
   add('schemaRuleGenerated', spec.generate && generateText(spec.generate, t));
-  add('schemaRuleVault', isVault(spec) ? t('schemaRuleVaultText', { path: (spec.source as string).slice('vault:'.length) }) : null);
+  if (isVault(spec)) {
+    const path = (spec.source as string).slice('vault:'.length);
+    lines.push({ label: t('schemaRuleVault'), text: t('schemaRuleVaultText', { path }), vault: path });
+  }
   add('schemaRulePlaceholder', spec.placeholder);
   add('schemaRuleHint', spec.hint);
   add('schemaRuleDeprecated', spec.deprecated);

@@ -95,6 +95,9 @@ describe('ruleLines', () => {
     const pay = m130.vars.PAYMENT_API_KEY as VarSpec;
     expect(ruleLines('PAYMENT_API_KEY', pay, sk)[0]?.text).toContain('maskuje');
     expect(ruleLines('PAYMENT_API_KEY', pay, en)[0]?.text).toContain('masked');
+    // the vault row carries the path on its own, so the screen can show it prominently
+    expect(ruleLines('PAYMENT_API_KEY', pay, sk).find((l) => l.label === 'Hodnota')).toMatchObject({ vault: 'payments/gateway', text: 'z vaultu payments/gateway, inak ju zadá operátor' });
+    expect(ruleLines('APP_KEY', m130.vars.APP_KEY as VarSpec, sk).some((l) => 'vault' in l)).toBe(false);
   });
 
   it('covers only filled fields, in order', () => {
