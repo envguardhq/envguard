@@ -8,6 +8,7 @@ import { useState, type KeyboardEvent, type ReactNode } from 'react';
 import { initialLang } from './i18n.js';
 import { NO_FILTERS, overrideLines, ruleLines, schemaRows, sinceVersion, type SchemaFilters, type SchemaRow, type T } from './schemaView.js';
 import { Select } from './Select.js';
+import type { SchemaError } from './types.js';
 import { Badge, card, Loader, PageHeader } from './ui.js';
 
 const th = 'px-4 py-2.5 text-left text-[11px] uppercase tracking-[0.04em] font-semibold text-[#667085] border-b border-line';
@@ -46,24 +47,26 @@ export function SchemaInspector(props: {
   manifest: Manifest | null;
   previous?: Manifest;
   history: Manifest[];
-  errors?: { line: number; col: number; path: string; message: string }[];
+  errors?: SchemaError[];
   selected: string | null;
   onSelect: (key: string) => void;
   diffHref?: string;
   projectPicker?: ReactNode;
-  /** Shown in the summary; absent = a working copy that was never exported. */
+  /** Summary only (export date, short sha256). */
   meta?: { createdAt?: string; sha256?: string };
+  /** The working copy (env.schema.yaml, never exported): "not exported" summary, chip and Since. */
+  working?: boolean;
 }) {
   const { t, manifest: m, previous, history, errors, selected, onSelect, meta } = props;
   const [filters, setFilters] = useState<SchemaFilters>(NO_FILTERS);
   const [query, setQuery] = useState('');
-  const unexported = !meta;
+  const unexported = props.working ?? false;
 
   const summary: string[] = [];
   if (m) {
     summary.push(t('schemaSummaryVars', { n: Object.keys(m.vars).length }), t('schemaSummaryMigrations', { n: m.migrations.length }));
     if (unexported) summary.push(t('schemaNotExported'));
-    if (meta?.createdAt) summary.push(t('schemaExportedAt', { date: new Intl.DateTimeFormat(initialLang(), { dateStyle: 'medium' }).format(new Date(meta.createdAt)) }));
+    if (meta?.createdAt && !Number.isNaN(Date.parse(meta.createdAt))) summary.push(t('schemaExportedAt', { date: new Intl.DateTimeFormat(initialLang(), { dateStyle: 'medium' }).format(new Date(meta.createdAt)) }));
     if (meta?.sha256) summary.push(`sha256 ${meta.sha256.slice(0, 8)}…`);
   }
 
@@ -143,12 +146,15 @@ export function SchemaInspector(props: {
   const rows = schemaRows(m, previous, filters, query);
   const filtered = query.trim() !== '' || Object.values(filters).some(Boolean);
   const current = all.find((r) => r.key === selected) ?? null;
+  // roving tabindex: one tab stop in the table – the selected row, or the first when it is not shown
+  const tabStop = rows.some((r) => r.key === selected) ? selected : (rows[0]?.key ?? null);
 
   const onKey = (e: KeyboardEvent<HTMLTableRowElement>, key: string) => {
-    const to = e.key === 'ArrowDown' ? e.currentTarget.nextElementSibling : e.key === 'ArrowUp' ? e.currentTarget.previousElementSibling : null;
     if (e.key === 'Enter') onSelect(key);
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault(); // also at the ends: the page must not scroll instead
+    const to = e.key === 'ArrowDown' ? e.currentTarget.nextElementSibling : e.currentTarget.previousElementSibling;
     if (to instanceof HTMLElement && to.dataset.key) {
-      e.preventDefault();
       to.focus();
       onSelect(to.dataset.key);
     }
@@ -176,7 +182,7 @@ export function SchemaInspector(props: {
                   <tr
                     key={r.key}
                     data-key={r.key}
-                    tabIndex={0}
+                    tabIndex={r.key === tabStop ? 0 : -1}
                     aria-selected={r.key === selected}
                     onClick={() => onSelect(r.key)}
                     onKeyDown={(e) => onKey(e, r.key)}

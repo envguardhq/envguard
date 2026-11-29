@@ -77,6 +77,7 @@ export function LocalSchema({ info, t }: { info: Info; t: T }) {
       selected={selected}
       onSelect={setSelected}
       {...(!working && previous ? { diffHref: `/?from=${encodeURIComponent(previous.version)}&to=${encodeURIComponent(version)}` } : {})}
+      working={working}
       {...(!working && manifest ? { meta: { createdAt: manifest.createdAt, sha256: manifest.sha256 } } : {})}
     />
   );

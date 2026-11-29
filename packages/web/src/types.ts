@@ -19,11 +19,19 @@ export interface Info {
   profiles: ProfileInfo[];
 }
 
+/** A problem in env.schema.yaml, as GET /api/schema reports it and the Schema Inspector lists it. */
+export interface SchemaError {
+  line: number;
+  col: number;
+  path: string;
+  message: string;
+}
+
 /** GET /api/schema: exported manifests (redacted, semver ascending) and the compiled working copy or its errors. */
 export interface SchemaResponse {
   manifests: Manifest[];
   working: Manifest | null;
-  workingErrors: { line: number; col: number; path: string; message: string }[];
+  workingErrors: SchemaError[];
 }
 
 export type DiffRow = ManifestChange & { action: ChangeAction; spec: VarSpec | null };
