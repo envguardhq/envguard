@@ -452,15 +452,15 @@ const advisories = `${GITHUB_URL}/security/advisories/new`;
 <style>
   .intro {
     padding: 56px 0 40px;
-    border-bottom: 1px solid var(--eg-border);
-    background: var(--eg-surface);
+    border-bottom: 1px solid var(--eg-line);
+    background: var(--eg-bg-alt);
   }
   .kicker {
     margin-bottom: 8px;
     font-family: var(--eg-font-mono);
     font-size: 13px;
     font-weight: 600;
-    color: var(--eg-indigo);
+    color: var(--eg-link);
   }
   h1 {
     max-width: 20ch;
@@ -470,7 +470,7 @@ const advisories = `${GITHUB_URL}/security/advisories/new`;
     max-width: 62ch;
     margin-top: 16px;
     font-size: 18px;
-    color: #475467;
+    color: var(--eg-fg-muted);
   }
 
   /* Long-form layout: a sticky table of contents beside one readable column. */
@@ -500,13 +500,13 @@ const advisories = `${GITHUB_URL}/security/advisories/new`;
     font-weight: 600;
     letter-spacing: 0.08em;
     text-transform: uppercase;
-    color: #475467;
+    color: var(--eg-fg-muted);
   }
   .toc ol {
     margin: 0;
     padding: 0;
     list-style: none;
-    border-left: 1px solid var(--eg-border);
+    border-left: 1px solid var(--eg-line);
   }
   .toc a {
     display: flex;
@@ -515,24 +515,24 @@ const advisories = `${GITHUB_URL}/security/advisories/new`;
     margin-left: -1px;
     border-left: 2px solid transparent;
     font-size: 14px;
-    color: #344054;
+    color: var(--eg-fg-body);
     text-decoration: none;
   }
   .toc a:hover {
-    border-left-color: var(--eg-indigo);
-    color: var(--eg-indigo);
+    border-left-color: var(--eg-link);
+    color: var(--eg-link);
   }
   .toc a span {
     font-family: var(--eg-font-mono);
     font-size: 12px;
     line-height: 21px;
-    color: #667085;
+    color: var(--eg-fg-subtle);
   }
   /* On narrow screens the contents become two compact columns above the text. */
   @media (max-width: 959px) {
     .toc {
       padding: 16px;
-      border: 1px solid var(--eg-border);
+      border: 1px solid var(--eg-line);
       border-radius: 12px;
     }
     .toc ol {
@@ -546,7 +546,7 @@ const advisories = `${GITHUB_URL}/security/advisories/new`;
   }
 
   .doc {
-    color: #344054;
+    color: var(--eg-fg-body);
     overflow-wrap: anywhere;
   }
   .doc section {
@@ -558,7 +558,7 @@ const advisories = `${GITHUB_URL}/security/advisories/new`;
   }
   .doc section + section {
     margin-top: 40px;
-    border-top: 1px solid var(--eg-border);
+    border-top: 1px solid var(--eg-line);
   }
   .doc h2 {
     display: flex;
@@ -567,14 +567,14 @@ const advisories = `${GITHUB_URL}/security/advisories/new`;
     gap: 6px 14px;
     margin-bottom: 16px;
     font-size: clamp(24px, 3.5vw, 30px);
-    color: var(--eg-navy);
+    color: var(--eg-fg);
   }
   .n {
     font-family: var(--eg-font-mono);
     font-size: 15px;
     font-weight: 600;
     letter-spacing: 0;
-    color: var(--eg-indigo);
+    color: var(--eg-link);
   }
   .doc p,
   .doc ul,
@@ -593,15 +593,15 @@ const advisories = `${GITHUB_URL}/security/advisories/new`;
     margin-top: 8px;
   }
   .doc b {
-    color: var(--eg-navy);
+    color: var(--eg-fg);
   }
   .doc :not(pre) > code {
     font-size: 0.88em;
     padding: 1px 5px;
     border-radius: 5px;
-    background: var(--eg-surface);
-    border: 1px solid var(--eg-border);
-    color: var(--eg-navy);
+    background: var(--eg-bg-alt);
+    border: 1px solid var(--eg-line);
+    color: var(--eg-fg);
   }
   .doc code {
     font-variant-ligatures: none;
@@ -615,7 +615,7 @@ const advisories = `${GITHUB_URL}/security/advisories/new`;
     padding: 0;
     list-style: none;
     counter-reset: step;
-    border: 1px solid var(--eg-border);
+    border: 1px solid var(--eg-line);
     border-radius: 12px;
   }
   .flow li {
@@ -625,7 +625,7 @@ const advisories = `${GITHUB_URL}/security/advisories/new`;
     gap: 16px;
     margin: 0;
     padding: 14px 18px;
-    border-top: 1px solid #eef0f3;
+    border-top: 1px solid var(--eg-line-soft);
   }
   .doc .flow li + li {
     margin-top: 0;
@@ -639,7 +639,7 @@ const advisories = `${GITHUB_URL}/security/advisories/new`;
   }
   .flow b::before {
     content: counter(step) '  ';
-    color: var(--eg-indigo);
+    color: var(--eg-link);
     white-space: pre;
   }
   @media (max-width: 519px) {
@@ -652,7 +652,7 @@ const advisories = `${GITHUB_URL}/security/advisories/new`;
   /* SSH facts. */
   .facts > div {
     padding: 12px 0;
-    border-top: 1px solid #eef0f3;
+    border-top: 1px solid var(--eg-line-soft);
   }
   .facts > div:first-child {
     border-top: 0;
@@ -660,7 +660,7 @@ const advisories = `${GITHUB_URL}/security/advisories/new`;
   }
   dt {
     font-weight: 600;
-    color: var(--eg-navy);
+    color: var(--eg-fg);
   }
   dd {
     margin: 2px 0 0;
@@ -683,20 +683,20 @@ const advisories = `${GITHUB_URL}/security/advisories/new`;
   th,
   td {
     padding: 10px 12px;
-    border-top: 1px solid var(--eg-border);
+    border-top: 1px solid var(--eg-line);
     text-align: left;
     vertical-align: top;
   }
   thead th {
     border-top: 0;
-    border-bottom: 2px solid var(--eg-border);
+    border-bottom: 2px solid var(--eg-line);
     font-size: 13px;
     font-weight: 600;
-    color: #475467;
+    color: var(--eg-fg-muted);
   }
   tbody th {
     font-weight: 600;
-    color: var(--eg-navy);
+    color: var(--eg-fg);
     white-space: nowrap;
   }
   .kv {
@@ -723,13 +723,13 @@ const advisories = `${GITHUB_URL}/security/advisories/new`;
     gap: 4px;
     margin: 0;
     padding: 14px 16px;
-    border: 1px solid var(--eg-border);
-    border-left: 3px solid var(--eg-indigo);
+    border: 1px solid var(--eg-line);
+    border-left: 3px solid var(--eg-link);
     border-radius: 10px;
-    background: #fff;
+    background: var(--eg-card);
   }
   .keys > ol > li {
-    background: var(--eg-surface);
+    background: var(--eg-bg-alt);
   }
   .keys li li {
     margin-top: 10px;
@@ -748,13 +748,13 @@ const advisories = `${GITHUB_URL}/security/advisories/new`;
   figcaption {
     margin-top: 10px;
     font-size: 14px;
-    color: #475467;
+    color: var(--eg-fg-muted);
   }
 
   /* Send link anatomy. */
   .url {
     padding: 18px;
-    border: 1px solid var(--eg-border);
+    border: 1px solid var(--eg-line);
     border-radius: 12px;
   }
   .url-line {

@@ -6,10 +6,18 @@
   --sl-color-accent-high: #312e81;
 }
 
+/* Dark docs on the site's dark palette (src/styles/tokens.css): navy page, card-coloured nav and sidebar. */
 :root[data-theme='dark'] {
   --sl-color-accent-low: #1e2a44;
-  --sl-color-accent: var(--eg-indigo-2);
+  --sl-color-accent: #818cf8;
   --sl-color-accent-high: #c7d2fe;
+  --sl-color-text-accent: #818cf8; /* links, current sidebar item */
+  --sl-color-gray-1: #e6eaf2;
+  --sl-color-gray-2: #c9d1dd;
+  --sl-color-gray-3: #98a2b3;
+  --sl-color-gray-5: #1f2a3f;
+  --sl-color-gray-6: #131c2e;
+  --sl-color-black: #0b1220;
 }
 
 h1, h2, h3, h4 {

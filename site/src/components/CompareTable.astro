@@ -43,9 +43,9 @@ import { COMPARE, type Cell } from '../data/editions.ts';
   .scroll {
     position: relative;
     overflow-x: auto;
-    border: 1px solid var(--eg-border);
+    border: 1px solid var(--eg-line);
     border-radius: 16px;
-    background: #fff;
+    background: var(--eg-card);
   }
   table {
     width: 100%;
@@ -56,24 +56,24 @@ import { COMPARE, type Cell } from '../data/editions.ts';
   th,
   td {
     padding: 14px 20px;
-    border-top: 1px solid #eef0f3;
+    border-top: 1px solid var(--eg-line-soft);
     text-align: left;
     vertical-align: top;
   }
   thead th {
     border-top: 0;
-    background: var(--eg-surface);
+    background: var(--eg-bg-alt);
     font-family: var(--eg-font-head);
     font-size: 16px;
     font-weight: 700;
-    color: var(--eg-navy);
+    color: var(--eg-fg);
   }
   thead th span {
     display: block;
     font-family: var(--eg-font-body);
     font-size: 13px;
     font-weight: 500;
-    color: #475467;
+    color: var(--eg-fg-muted);
   }
   thead th:not(:first-child),
   td {
@@ -82,13 +82,13 @@ import { COMPARE, type Cell } from '../data/editions.ts';
   }
   tbody th {
     font-weight: 500;
-    color: #344054;
+    color: var(--eg-fg-body);
   }
   /* The first row (deployment) is the one people look for first. */
   tbody tr:first-child > * {
     background: var(--eg-ren-bg);
     font-weight: 600;
-    color: var(--eg-navy);
+    color: var(--eg-fg);
   }
   /* Narrow screens: the feature column stays put while the edition columns scroll beside it. */
   @media (max-width: 719px) {
@@ -99,11 +99,11 @@ import { COMPARE, type Cell } from '../data/editions.ts';
       width: 150px;
       min-width: 150px;
       padding-right: 14px;
-      background: #fff;
-      box-shadow: inset -1px 0 0 var(--eg-border);
+      background: var(--eg-card);
+      box-shadow: inset -1px 0 0 var(--eg-line);
     }
     thead th:first-child {
-      background: var(--eg-surface);
+      background: var(--eg-bg-alt);
     }
     th,
     td {
@@ -126,6 +126,6 @@ import { COMPARE, type Cell } from '../data/editions.ts';
   }
   .text {
     font-size: 14px;
-    color: var(--eg-navy);
+    color: var(--eg-fg);
   }
 </style>

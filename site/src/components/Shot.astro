@@ -38,12 +38,17 @@ const sizes = wide
     width: 100%;
     height: auto;
     border-radius: 14px;
-    border: 1px solid var(--eg-border);
+    border: 1px solid var(--eg-line);
     box-shadow: 0 20px 40px -24px rgba(11, 18, 32, 0.45);
+  }
+  /* The app has no dark theme: on the dark page the light shots get a thin frame and a little less glare. */
+  :global(:root[data-theme='dark']) img {
+    box-shadow: 0 0 0 5px var(--eg-card), 0 0 0 6px var(--eg-line);
+    filter: brightness(0.9);
   }
   figcaption {
     margin-top: 10px;
     font-size: 14px;
-    color: #475467;
+    color: var(--eg-fg-muted);
   }
 </style>

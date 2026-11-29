@@ -17,12 +17,22 @@ const ogImage = new URL(withBase('/og.png'), Astro.site).href;
 ---
 
 <!doctype html>
-<!-- data-theme="dark" only selects Expressive Code's dark theme for code samples (it would follow
-     prefers-color-scheme otherwise); these pages have a single, fixed colour scheme. -->
-<html lang="en" data-theme="dark">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    {/* Sets data-theme before first paint, as Starlight does on the docs (same key, so the choice is shared).
+        Same logic as readChoice + resolve in src/scripts/theme.ts; like Starlight, no "light" preference means dark. */}
+    <script is:inline>
+      (() => {
+        let c = '';
+        try {
+          c = localStorage.getItem('starlight-theme');
+        } catch {}
+        document.documentElement.dataset.theme =
+          c === 'light' || c === 'dark' ? c : matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+      })();
+    </script>
     <title>{title}</title>
     <meta name="description" content={description} />
     <link rel="canonical" href={canonical} />
@@ -59,8 +69,8 @@ const ogImage = new URL(withBase('/og.png'), Astro.site).href;
     font-family: var(--eg-font-body);
     font-size: 16px;
     line-height: 1.6;
-    color: var(--eg-navy);
-    background: #fff;
+    color: var(--eg-fg);
+    background: var(--eg-bg);
     min-height: 100vh;
     display: flex;
     flex-direction: column;
@@ -85,10 +95,10 @@ const ogImage = new URL(withBase('/og.png'), Astro.site).href;
     font-family: var(--eg-font-mono);
   }
   a {
-    color: var(--eg-indigo);
+    color: var(--eg-link);
   }
   a:hover {
-    color: #3730a3;
+    color: var(--eg-link-hover);
   }
   :focus-visible {
     outline: 2px solid var(--eg-indigo-2);
@@ -105,8 +115,8 @@ const ogImage = new URL(withBase('/og.png'), Astro.site).href;
     z-index: 100;
     padding: 8px 14px;
     border-radius: 8px;
-    background: #fff;
-    color: var(--eg-navy);
+    background: var(--eg-card);
+    color: var(--eg-fg);
     font-weight: 600;
   }
   .skip:focus {

@@ -6,7 +6,9 @@
  *   - every same-origin href/src/srcset on those pages, and everything they load (fonts from CSS), is not ≥ 400
  *   - hero grid `data-anim`: auto → pointer (mouse) → paused (scrolled away); static with reduced motion
  *   - docs search (Ctrl/⌘+K) finds results for a few terms
- *   - at 375 px no page is wider than the viewport
+ *   - theme: the header switch and Starlight's select share one choice; Auto follows the system, live;
+ *     data-theme is set before <body> is parsed; code samples stay dark on a light page
+ *   - at 375 px, in both themes, no page is wider than the viewport
  * PLAYWRIGHT_CHANNEL=chrome uses the installed Chrome instead of Playwright's Chromium.
  */
 import assert from 'node:assert/strict';
@@ -125,6 +127,75 @@ try {
     });
   }
 
+  const theme = (page) => page.evaluate(() => document.documentElement.dataset.theme);
+  const waitTheme = (page, t) =>
+    page.waitForFunction((v) => document.documentElement.dataset.theme === v, t, { timeout: 5000 });
+
+  await check('theme: switch → docs → Starlight select → back', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: 'light' });
+    const { page } = await open(ctx, '/envguard/');
+    assert.equal(await theme(page), 'light');
+    const stored = () => page.evaluate(() => localStorage.getItem('starlight-theme'));
+    for (let i = 0; i < 3 && (await stored()) !== 'dark'; i++) await page.locator('[data-theme-switch]').click();
+    assert.equal(await stored(), 'dark');
+    assert.equal(await theme(page), 'dark');
+    assert.equal(await page.locator('[data-theme-switch]').getAttribute('aria-label'), 'Theme: Dark');
+    await page.goto(`${origin}/envguard/docs/`);
+    assert.equal(await theme(page), 'dark');
+    await page.locator('starlight-theme-select select').first().selectOption('light');
+    assert.equal(await theme(page), 'light');
+    await page.goBack();
+    await waitTheme(page, 'light');
+    await ctx.close();
+  });
+
+  await check('theme: Auto follows the system, live', async () => {
+    const ctx = await browser.newContext({ colorScheme: 'light' });
+    const { page } = await open(ctx, '/envguard/');
+    assert.equal(await theme(page), 'light');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await waitTheme(page, 'dark');
+    await ctx.close();
+  });
+
+  await check('theme: set before first paint (dark system, empty storage)', async () => {
+    const ctx = await browser.newContext({ colorScheme: 'dark' });
+    // Record data-theme when <body> first appears (before any body content or module script) and at DOMContentLoaded.
+    await ctx.addInitScript(() => {
+      window.__theme = {};
+      new MutationObserver((_, mo) => {
+        if (!document.body) return;
+        window.__theme.body = document.documentElement.dataset.theme;
+        mo.disconnect();
+      }).observe(document, { childList: true, subtree: true });
+      document.addEventListener('DOMContentLoaded', () => (window.__theme.dcl = document.documentElement.dataset.theme));
+    });
+    const { page } = await open(ctx, '/envguard/pricing/');
+    assert.deepEqual(await page.evaluate(() => window.__theme), { body: 'dark', dcl: 'dark' });
+    await ctx.close();
+  });
+
+  await check('theme: code samples stay dark on the light page', async () => {
+    const ctx = await browser.newContext({ colorScheme: 'light' });
+    const { page } = await open(ctx, '/envguard/');
+    assert.equal(await theme(page), 'light');
+    // The background alone is not enough: the frame keeps it dark while EC's light theme turns the text dark.
+    const { bg, fg } = await page.evaluate(() => {
+      const lum = (css) => {
+        const [r, g, b] = css
+          .match(/[\d.]+/g)
+          .map((v) => Number(v) / 255)
+          .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const ec = document.querySelector('.expressive-code');
+      return { bg: lum(getComputedStyle(ec.querySelector('pre')).backgroundColor), fg: lum(getComputedStyle(ec.querySelector('.ec-line .code')).color) };
+    });
+    assert.ok(bg < 0.2, `code background luminance ${bg}`);
+    assert.ok(fg > 0.4, `code text luminance ${fg}`);
+    await ctx.close();
+  });
+
   const mobile = await browser.newContext({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
   await check('hero: touch keeps auto', async () => {
     const { page } = await open(mobile, '/envguard/');
@@ -148,13 +219,18 @@ try {
     assert.equal(await page.locator('#env-grid').getAttribute('data-anim'), 'auto');
     await page.close();
   });
-  for (const path of PAGES) {
-    await check(`375 px ${path}`, async () => {
-      const { page } = await open(mobile, path);
-      const width = await page.evaluate(() => document.documentElement.scrollWidth);
-      assert.ok(width <= 375, `scrollWidth ${width}`);
-      await page.close();
-    });
+  for (const scheme of ['light', 'dark']) {
+    const narrow = await browser.newContext({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true, colorScheme: scheme });
+    for (const path of PAGES) {
+      await check(`375 px ${scheme} ${path}`, async () => {
+        const { page } = await open(narrow, path);
+        assert.equal(await theme(page), scheme);
+        const width = await page.evaluate(() => document.documentElement.scrollWidth);
+        assert.ok(width <= 375, `scrollWidth ${width}`);
+        await page.close();
+      });
+    }
+    await narrow.close();
   }
 } finally {
   await browser.close();

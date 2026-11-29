@@ -3,6 +3,7 @@ import { Code } from '@astrojs/starlight/components';
 import Base from '../layouts/Base.astro';
 import CopyCommand from '../components/CopyCommand.astro';
 import Terminal from '../components/Terminal.astro';
+import DarkCode from '../components/DarkCode.astro';
 import Shot from '../components/Shot.astro';
 import releaseDiff from '../assets/shots/ReleaseDiff.webp';
 import inspector from '../assets/shots/Inspector.webp';
@@ -145,7 +146,7 @@ const exitTone = (code: number) => (code === 0 ? 'add' : code >= 3 && code <= 5 
             <h3>Schema</h3>
             <p><code>env.schema.yaml</code> in your repo is the single source of truth. Only the name and <code>kind</code> are required.</p>
           </div>
-          <div class="code"><Code code={schemaYaml} lang="yaml" title="env.schema.yaml" /></div>
+          <div class="code"><DarkCode><Code code={schemaYaml} lang="yaml" title="env.schema.yaml" /></DarkCode></div>
         </li>
         <li class="step">
           <div class="step-text">
@@ -178,7 +179,7 @@ const exitTone = (code: number) => (code === 0 ? 'add' : code >= 3 && code <= 5 
               In CI it reads answers from <code>--answers</code> instead of asking.
             </p>
           </div>
-          <div class="code"><Code code={deploySh} lang="bash" title="deploy.sh" /></div>
+          <div class="code"><DarkCode><Code code={deploySh} lang="bash" title="deploy.sh" /></DarkCode></div>
         </li>
       </ol>
     </div>
@@ -392,6 +393,10 @@ const exitTone = (code: number) => (code === 0 ? 'add' : code >= 3 && code <= 5 
     background: var(--eg-navy);
     color: #fff;
   }
+  /* On the dark page the navy hero would run into the next section. */
+  :global(:root[data-theme='dark']) .hero {
+    border-bottom: 1px solid var(--eg-line);
+  }
   #env-grid {
     position: absolute;
     inset: 0;
@@ -474,11 +479,11 @@ const exitTone = (code: number) => (code === 0 ? 'add' : code >= 3 && code <= 5 
     padding: 72px 0;
   }
   .section.alt {
-    background: var(--eg-surface);
+    background: var(--eg-bg-alt);
   }
   .eyebrow {
     margin-bottom: 8px;
-    color: var(--eg-indigo);
+    color: var(--eg-link);
     font-size: 13px;
     font-weight: 600;
     letter-spacing: 0.08em;
@@ -492,14 +497,14 @@ const exitTone = (code: number) => (code === 0 ? 'add' : code >= 3 && code <= 5 
     display: flex;
     flex-direction: column;
     gap: 16px;
-    color: #344054;
+    color: var(--eg-fg-body);
   }
   .prose h2 {
-    color: var(--eg-navy);
+    color: var(--eg-fg);
     margin-bottom: 4px;
   }
   .prose strong {
-    color: var(--eg-navy);
+    color: var(--eg-fg);
   }
   :where(.section :not(pre)) > code {
     white-space: nowrap;
@@ -559,35 +564,34 @@ const exitTone = (code: number) => (code === 0 ? 'add' : code >= 3 && code <= 5 
     flex-direction: column;
     gap: 8px;
     padding-left: 16px;
-    border-left: 2px solid var(--eg-border);
-    color: #344054;
+    border-left: 2px solid var(--eg-line);
+    color: var(--eg-fg-body);
   }
   .num {
     font-family: var(--eg-font-mono);
     font-size: 13px;
     font-weight: 600;
-    color: var(--eg-indigo);
+    color: var(--eg-link);
   }
   .step h3 {
     font-size: 24px;
-    color: var(--eg-navy);
+    color: var(--eg-fg);
   }
-  /* Expressive Code reads Starlight's palette variables, which only docs pages define.
-     Map them to the product terminal colours (same as Terminal.astro). */
+  /* DarkCode keeps Expressive Code on its dark theme. On a dark page EC resolves its colours from Starlight's
+     palette on :root (src/styles/starlight.css); on a light page it resolves them here, from Starlight's default
+     dark greys, so the light page looks as it did when it was the only theme. */
   .code {
     min-width: 0;
     border-radius: 14px;
     overflow: hidden;
-    box-shadow: 0 20px 40px -24px rgba(11, 18, 32, 0.55);
-    --sl-color-black: #0d1321;
-    --sl-color-gray-7: #0d1321;
-    --sl-color-gray-6: #151c2c;
-    --sl-color-gray-5: #222b3d;
-    --sl-color-text: #d6deeb;
-    --sl-color-accent: #a5b4fc;
+    box-shadow:
+      0 0 0 1px var(--eg-edge),
+      0 20px 40px -24px rgba(11, 18, 32, 0.55);
+    --sl-color-black: hsl(224, 10%, 10%);
+    --sl-color-gray-6: hsl(224, 14%, 16%);
+    --sl-color-gray-5: hsl(224, 10%, 23%);
+    --sl-color-text: hsl(224, 6%, 77%);
     --sl-color-accent-high: #c7d2fe;
-    --sl-text-code: 13px;
-    --sl-line-height: 1.65;
   }
 
   /* Screenshots ----------------------------------------------------------- */
@@ -632,6 +636,7 @@ const exitTone = (code: number) => (code === 0 ? 'add' : code >= 3 && code <= 5 
     padding: 28px;
     border-radius: 16px;
     background: var(--eg-navy);
+    box-shadow: 0 0 0 1px var(--eg-edge);
     color: #c9d1dd;
   }
   .selfhosted h3 {
@@ -669,8 +674,8 @@ const exitTone = (code: number) => (code === 0 ? 'add' : code >= 3 && code <= 5 
   .facts,
   .included {
     margin: 0;
-    background: #fff;
-    border: 1px solid var(--eg-border);
+    background: var(--eg-card);
+    border: 1px solid var(--eg-line);
     border-radius: 16px;
     overflow: hidden;
   }
@@ -679,7 +684,7 @@ const exitTone = (code: number) => (code === 0 ? 'add' : code >= 3 && code <= 5 
     display: grid;
     gap: 4px;
     padding: 16px 20px;
-    border-top: 1px solid #eef0f3;
+    border-top: 1px solid var(--eg-line-soft);
   }
   .facts > div:first-child,
   .included > div:first-child {
@@ -687,11 +692,11 @@ const exitTone = (code: number) => (code === 0 ? 'add' : code >= 3 && code <= 5 
   }
   dt {
     font-weight: 600;
-    color: var(--eg-navy);
+    color: var(--eg-fg);
   }
   dd {
     margin: 0;
-    color: #475467;
+    color: var(--eg-fg-muted);
   }
   .chip {
     display: inline-flex;
@@ -721,8 +726,8 @@ const exitTone = (code: number) => (code === 0 ? 'add' : code >= 3 && code <= 5 
   }
   .exits {
     padding: 20px;
-    background: #fff;
-    border: 1px solid var(--eg-border);
+    background: var(--eg-card);
+    border: 1px solid var(--eg-line);
     border-radius: 16px;
   }
   .exits h3 {
@@ -758,15 +763,15 @@ const exitTone = (code: number) => (code === 0 ? 'add' : code >= 3 && code <= 5 
     margin: 0;
     padding: 0;
     list-style: none;
-    background: #fff;
-    border: 1px solid var(--eg-border);
+    background: var(--eg-card);
+    border: 1px solid var(--eg-line);
     border-radius: 16px;
   }
   .rules li {
     position: relative;
     padding: 14px 20px 14px 44px;
-    border-top: 1px solid #eef0f3;
-    color: #344054;
+    border-top: 1px solid var(--eg-line-soft);
+    color: var(--eg-fg-body);
   }
   .rules li:first-child {
     border-top: 0;
@@ -787,6 +792,7 @@ const exitTone = (code: number) => (code === 0 ? 'add' : code >= 3 && code <= 5 
   /* Final CTA ------------------------------------------------------------- */
   .cta {
     background: var(--eg-navy);
+    box-shadow: inset 0 1px 0 var(--eg-edge);
     color: #c9d1dd;
   }
   .cta-inner {

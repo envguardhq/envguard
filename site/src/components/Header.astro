@@ -1,6 +1,7 @@
 ---
 import logoLight from '../assets/logo-light.svg';
 import logoDark from '../assets/logo-dark.svg';
+import ThemeSwitch from './ThemeSwitch.astro';
 import { GITHUB_URL, withBase } from '../config.ts';
 
 interface Props {
@@ -8,7 +9,6 @@ interface Props {
 }
 
 const { dark = false } = Astro.props;
-const logo = dark ? logoDark : logoLight;
 const path = Astro.url.pathname;
 const links = [
   { label: 'Docs', href: withBase('/docs/') },
@@ -21,7 +21,9 @@ const links = [
 <header class:list={['hdr', { dark }]}>
   <div class="container bar">
     <a class="brand" href={withBase('/')}>
-      <img src={logo.src} alt="EnvGuard home" width="141" height="30" />
+      {/* A navy header always shows the logo for dark backgrounds; the plain header swaps logos with the theme. */}
+      {!dark && <img class="logo-light" src={logoLight.src} alt="EnvGuard home" width="141" height="30" />}
+      <img class="logo-dark" src={logoDark.src} alt="EnvGuard home" width="141" height="30" />
     </a>
     <nav aria-label="Main">
       <ul>
@@ -42,6 +44,7 @@ const links = [
       >
       Search<span class="wide"> docs</span> <kbd aria-hidden="true">⌘K</kbd>
     </a>
+    <div class="switch"><ThemeSwitch /></div>
     <a class="btn btn-primary cta" href={withBase('/docs/getting-started/quick-start/')}>Get started</a>
   </div>
 </header>
@@ -63,12 +66,12 @@ const links = [
 
 <style>
   .hdr {
-    background: #fff;
-    border-bottom: 1px solid var(--eg-border);
-    --fg: #344054;
-    --fg-hover: var(--eg-navy);
-    --chip: var(--eg-surface);
-    --chip-border: var(--eg-border);
+    background: var(--eg-bg);
+    border-bottom: 1px solid var(--eg-line);
+    --fg: var(--eg-fg-body);
+    --fg-hover: var(--eg-fg);
+    --chip: var(--eg-bg-alt);
+    --chip-border: var(--eg-line);
   }
   .hdr.dark {
     background: var(--eg-navy);
@@ -80,8 +83,8 @@ const links = [
   }
   .bar {
     display: grid;
-    grid-template-columns: auto 1fr auto;
-    grid-template-areas: 'brand . cta' 'nav nav search';
+    grid-template-columns: auto 1fr auto auto;
+    grid-template-areas: 'brand . switch cta' 'nav nav nav search';
     align-items: center;
     gap: 10px 14px;
     padding-top: 12px;
@@ -95,6 +98,17 @@ const links = [
     display: block;
     height: 30px;
     width: auto;
+  }
+  .hdr:not(.dark) .logo-dark,
+  :global(:root[data-theme='dark']) .hdr:not(.dark) .logo-light {
+    display: none;
+  }
+  :global(:root[data-theme='dark']) .hdr:not(.dark) .logo-dark {
+    display: block;
+  }
+  .switch {
+    grid-area: switch;
+    display: flex;
   }
   nav {
     grid-area: nav;
@@ -179,8 +193,8 @@ const links = [
   }
   @media (min-width: 900px) {
     .bar {
-      grid-template-columns: auto 1fr auto auto;
-      grid-template-areas: 'brand nav search cta';
+      grid-template-columns: auto 1fr auto auto auto;
+      grid-template-areas: 'brand nav search switch cta';
       gap: 24px;
       padding-top: 14px;
       padding-bottom: 14px;
