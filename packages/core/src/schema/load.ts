@@ -85,7 +85,10 @@ function checkField(field: string, node: Node, path: string, source: string, err
         return fail(`Write the version as a string, e.g. "${raw}" (YAML reads ${raw} as the number ${value})`);
       }
       return fail('Expected a string');
-    default: // label, hint, description, placeholder
+    case 'description':
+      if (typeof value !== 'string') return fail('Expected a string');
+      return value.trim() !== '' || fail('Expected a non-empty string');
+    default: // label, hint, placeholder
       return typeof value === 'string' || fail('Expected a string');
   }
 }

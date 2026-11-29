@@ -100,7 +100,7 @@ $migrations:
 | `pattern`, `min`, `max` | nie | Validácia |
 | `generate` | pri `secret` | `hex:32`, `base64:32`, `alnum:24`, `uuid` |
 | `label`, `hint`, `placeholder` | nie | Texty pre sync a web |
-| `description` | nie | Viacriadkový obyčajný text (bez Markdownu) o tom, čo premenná robí; zobrazí ho Schema Inspector a `codegen` ho dá do JSDoc. Nie je v override `env`. Je súčasťou manifestu, a teda aj jeho `sha256` – zmena samotného popisu je nová verzia; publikuj CLI, ktoré pole pozná (staršie CLI ho zahodí a vyrobí iný hash, druhý publish dostane 409) |
+| `description` | nie | Neprázdny viacriadkový obyčajný text (bez Markdownu) o tom, čo premenná robí; zobrazí ho Schema Inspector a `codegen` ho dá do JSDoc. Nie je v override `env`. Je súčasťou manifestu, a teda aj jeho `sha256` – zmena samotného popisu je nová verzia; publikuj CLI, ktoré pole pozná (staršie CLI ho zahodí a vyrobí iný hash, druhý publish dostane 409) |
 | `env` | nie | Prepisy pre konkrétne prostredie |
 | `source` | nie | `vault:<cesta>` – hodnota z vaultu |
 | `since`, `deprecated` | nie | Verzia pridania alebo zastarania |

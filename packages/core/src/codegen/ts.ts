@@ -20,10 +20,15 @@ function tsType(spec: VarSpec): string {
 }
 
 function doc(spec: VarSpec): string {
-  const parts = [spec.label, spec.hint, spec.deprecated !== undefined ? `@deprecated ${spec.deprecated}` : undefined].filter(Boolean);
+  const deprecated = spec.deprecated !== undefined ? `@deprecated ${spec.deprecated}` : undefined;
   const safe = (t: string) => t.replace(/\*\//g, '* /');
-  if (spec.description === undefined) return parts.length ? `  /** ${safe(parts.join(' – '))} */\n` : '';
-  const body = [...(parts.length ? [safe(parts.join(' – ')), ''] : []), ...safe(spec.description.trimEnd()).split('\n')];
+  if (spec.description === undefined) {
+    const parts = [spec.label, spec.hint, deprecated].filter(Boolean);
+    return parts.length ? `  /** ${safe(parts.join(' – '))} */\n` : '';
+  }
+  const parts = [spec.label, spec.hint].filter(Boolean);
+  // the tag goes last: everything after @deprecated would be part of its text
+  const body = [...(parts.length ? [safe(parts.join(' – ')), ''] : []), ...safe(spec.description.trimEnd()).split('\n'), ...(deprecated ? ['', safe(deprecated)] : [])];
   return `  /**\n${body.map((l) => `   *${l ? ' ' + l : ''}\n`).join('')}   */\n`;
 }
 

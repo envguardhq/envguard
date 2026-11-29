@@ -84,4 +84,11 @@ export { port, mode, dsn, bad };
     expect(lines.slice(at, at + 6)).toEqual(['  /**', '   * L – H', '   *', '   * Why.', '   * More. * / end', '   */']);
     expect(lines).toContain('  /** L */');
   });
+
+  it('@deprecated is the last JSDoc line, after the description', () => {
+    const schema = { vars: { A: { kind: 'string', label: 'L', description: 'Why.', deprecated: '2.0.0 */' } }, migrations: [] } satisfies Parameters<typeof generateTs>[0];
+    const lines = generateTs(schema).split('\n');
+    const at = lines.indexOf('  /**');
+    expect(lines.slice(at, at + 7)).toEqual(['  /**', '   * L', '   *', '   * Why.', '   *', '   * @deprecated 2.0.0 * /', '   */']);
+  });
 });

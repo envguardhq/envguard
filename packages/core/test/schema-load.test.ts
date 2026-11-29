@@ -52,4 +52,13 @@ describe('loadSchema', () => {
     const env = loadSchema('A:\n  kind: string\n  env:\n    prod:\n      description: x\n').errors;
     expect(env[0]).toMatchObject({ path: 'A.env.prod.description', message: 'Unknown override (allowed: required, default)' });
   });
+
+  it('description must not be empty or whitespace only; label stays as it was', () => {
+    for (const d of ['""', '"  "', '|\n    \n']) {
+      const { errors } = loadSchema(`A:\n  kind: string\n  description: ${d}\n`);
+      expect(errors, d).toHaveLength(1);
+      expect(errors[0]).toMatchObject({ path: 'A.description', message: 'Expected a non-empty string' });
+    }
+    expect(loadSchema('A:\n  kind: string\n  label: ""\n').errors).toEqual([]);
+  });
 });
