@@ -4,7 +4,8 @@
  * Serves dist/ with `astro preview` (base /envguard) and checks in Chromium:
  *   - every page below loads without console errors or page errors, and no request leaves the origin
  *   - every same-origin href/src/srcset on those pages, and everything they load (fonts from CSS), is not ≥ 400
- *   - hero grid `data-anim`: auto → pointer (mouse) → paused (scrolled away); static with reduced motion
+ *   - hero grid `data-anim`: auto → pointer (mouse on the grid) → auto (mouse over the copy) → paused (scrolled
+ *     away); static with reduced motion
  *   - docs search (Ctrl/⌘+K) finds results for a few terms
  *   - theme: the header switch and Starlight's select share one choice; Auto follows the system, live;
  *     data-theme is set before <body> is parsed; code samples stay dark on a light page
@@ -95,12 +96,15 @@ try {
   const anim = (page, state) =>
     page.waitForFunction((s) => document.getElementById('env-grid')?.dataset.anim === s, state, { timeout: 5000 });
 
-  await check('hero: auto → pointer → paused', async () => {
+  await check('hero: auto → pointer → auto over the copy → paused', async () => {
     const { page } = await open(desktop, '/envguard/');
     await anim(page, 'auto');
     const box = await page.locator('#hero').boundingBox();
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.move(box.x + box.width - 20, box.y + box.height / 2);
     await anim(page, 'pointer');
+    const h1 = await page.locator('#hero-title').boundingBox();
+    await page.mouse.move(h1.x + h1.width / 2, h1.y + h1.height / 2);
+    await anim(page, 'auto');
     await page.locator('footer').scrollIntoViewIfNeeded();
     await anim(page, 'paused');
     await page.close();
