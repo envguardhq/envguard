@@ -14,8 +14,6 @@ import { tmpTree } from './helpers.js';
 
 const SECRET = 'sentinel-ssh-9d1c';
 const shells = ['/bin/sh', '/bin/dash'].filter((s) => existsSync(s));
-/** Linux has flock (macOS not): the script then also locks `<file>.lock`, which stays – deleting a flock file races. */
-const flockFile = spawnSync('sh', ['-c', 'command -v flock']).status === 0 ? ['.env.lock'] : [];
 
 /** Runs the script locally; records argv and stdin so tests can inspect them. */
 function localRunner(shell: string, calls: { args: string[]; stdin: string }[] = [], env?: NodeJS.ProcessEnv): SshRunner {
@@ -58,7 +56,7 @@ describe.each(shells)('ssh driver script under %s', (shell) => {
     expect(statSync(join(dir, '.env')).mode & 0o777).toBe(0o640);
     expect(readFileSync(backupPath as string, 'utf8')).toBe("A='it''s'\n");
     expect(statSync(backupPath as string).mode & 0o777).toBe(0o640);
-    expect(readdirSync(dir).sort()).toEqual(['.env', (backupPath as string).split('/').pop(), ...flockFile].sort());
+    expect(readdirSync(dir).sort()).toEqual(['.env', (backupPath as string).split('/').pop()].sort());
     expect((await d.read()).etag).toBe(etag);
   });
 
@@ -88,15 +86,15 @@ describe.each(shells)('ssh driver script under %s', (shell) => {
     expect(readFileSync(join(dir, '.env'), 'utf8')).toBe('A=race\n');
   });
 
-  it('uses flock when the server has it (stub), on top of the mkdir lock', async () => {
+  it('never opens or creates <file>.lock: a link planted there is not followed, even with flock on the server', async () => {
     const dir = tmpTree({ '.env': 'A=1\n' });
-    const ok = new SshDriver({ host: 'h', path: join(dir, '.env'), now, runner: localRunner(shell, [], stubBin('flock', 'exit 0')) });
-    await ok.write('A=2\n', { ifEtag: (await ok.read()).etag, backup: false });
+    const victim = join(tmpTree(), 'victim');
+    symlinkSync(victim, join(dir, '.env.lock'));
+    const d = new SshDriver({ host: 'h', path: join(dir, '.env'), now, runner: localRunner(shell, [], stubBin('flock', 'exit 0')) });
+    await d.write('A=2\n', { ifEtag: (await d.read()).etag, backup: false });
     expect(readFileSync(join(dir, '.env'), 'utf8')).toBe('A=2\n');
-    expect(existsSync(join(dir, '.env.lock'))).toBe(true);
-    const busy = new SshDriver({ host: 'h', path: join(dir, '.env'), now, runner: localRunner(shell, [], stubBin('flock', 'exit 1')) });
-    await expect(busy.write('A=3\n', { ifEtag: (await busy.read()).etag, backup: false })).rejects.toSatisfy((e) => e instanceof CliError && e.code === 6 && /rm -r /.test(e.message));
-    expect(readFileSync(join(dir, '.env'), 'utf8')).toBe('A=2\n');
+    expect(existsSync(victim)).toBe(false);
+    expect(lstatSync(join(dir, '.env.lock')).isSymbolicLink()).toBe(true);
     expect(existsSync(join(dir, '.env.lock.d'))).toBe(false);
   });
 

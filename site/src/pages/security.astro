@@ -86,8 +86,7 @@ const advisories = `${GITHUB_URL}/security/advisories/new`;
           <li>
             <b>Lock</b>
             <span>
-              The directory <code>&lt;file&gt;.lock.d</code> (<code>mkdir</code> is atomic everywhere); over SSH also
-              {' '}<code>flock</code> where available. Two deploys never write at once.
+              The directory <code>&lt;file&gt;.lock.d</code> (<code>mkdir</code> is atomic everywhere). Two deploys never write at once.
             </span>
           </li>
           <li>
@@ -136,7 +135,7 @@ const advisories = `${GITHUB_URL}/security/advisories/new`;
             <dt>Installed on the server</dt>
             <dd>
               Nothing. It needs <code>sh</code>, <code>cat</code>, <code>cp -p</code>, <code>mv</code>, <code>rm</code>,
-              {' '}<code>mkdir</code> and <code>rmdir</code>, and uses <code>flock</code> and <code>sync</code> when they are
+              {' '}<code>mkdir</code> and <code>rmdir</code>, and uses <code>sync</code> when it is
               present.
             </dd>
           </div>

@@ -53,13 +53,13 @@ printf '%s\n' "$SSH_KNOWN_HOSTS" >> ~/.ssh/known_hosts   # the pinned host key, 
 Nothing is installed on the server. Every operation is one POSIX `sh` script sent over stdin (values never appear in the command line), using only:
 
 - `sh`, `cat`, `cp -p`, `mv`, `rm`, `mkdir`, `rmdir`
-- `flock` and `sync`, if present (used when available, not required)
+- `sync`, if present (used when available, not required)
 
 ## How a write works
 
 A whole write is one remote run, so a dropped connection leaves the old `.env` intact:
 
-1. **Lock.** Create the directory `<path>.lock.d` (atomic everywhere), plus `flock` where available. A second run fails instead of waiting.
+1. **Lock.** Create the directory `<path>.lock.d` (atomic everywhere). A second run fails instead of waiting.
 2. **Compare.** Check that the file is still byte-for-byte what the CLI read. If someone changed it in the meantime, nothing is written.
 3. **Back up.** `cp -p` the file to `.env.bak.<timestamp>`, keeping mode and owner. The backup is created exclusively, never through an existing file or symlink.
 4. **Replace.** Write a temporary file with a random name from the client, `sync` it, then `mv` it over the `.env`.

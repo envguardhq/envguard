@@ -1,6 +1,6 @@
 /**
  * ssh driver (decision 6): uses the system `ssh` (keys, agent, ProxyJump, known_hosts from ~/.ssh/config)
- * and on the server only `sh` builtins plus cat, cp -p, mv, rm, mkdir, rmdir (and flock, sync when present).
+ * and on the server only `sh` builtins plus cat, cp -p, mv, rm, mkdir, rmdir (and sync when present).
  * Nothing is installed remotely. Each operation is one script sent on stdin – values never appear in argv.
  * A write is a single remote run: lock → byte-exact check → backup → temp file → mv → prune, so a dropped
  * connection leaves the old .env intact. The lock is the directory `<file>.lock.d`, shared with the file driver.
@@ -184,7 +184,6 @@ cat "$f" || exit ${R.io}`,
     return `t="$f.envguard-tmp.${tmpSuffix()}"
 ${this.lockLines()}
 [ -L "$f" ] && exit ${R.symlink}
-if command -v flock >/dev/null 2>&1; then exec 9>>"$f.lock" || exit ${R.io}; flock -n 9 || exit ${R.busy}; fi
 ${
   old === undefined
     ? `[ -e "$f" ] && exit ${R.changed}`
