@@ -1,6 +1,7 @@
 // Hero background: a huge, dim `.env`. Variables near the light point get "checked": they light up in their
 // diff colour and fade out behind it. The light follows the mouse, or scans slowly on its own (touch, no
-// mouse yet). Reduced motion draws one static frame; off-screen or in a hidden tab no frame is scheduled.
+// mouse yet, mouse over the copy – the scrim there would hide it). Reduced motion draws one static frame;
+// off-screen or in a hidden tab no frame is scheduled.
 import { VARS, hash, stateFor, glyph, falloff, decay, tint, type CellState } from '../lib/grid.ts';
 
 type Mode = 'pointer' | 'auto' | 'static' | 'paused';
@@ -23,7 +24,10 @@ const LIT_ALPHA = 0.8; // names with a diff state, at full light
 const TAU_POINTER_MS = 45; // how closely the light follows the mouse
 const TAU_AUTO_MS = 900; // how softly it glides back to the scan path
 
-export function mountEnvGrid(canvas: HTMLCanvasElement, opts: { radius?: number } = {}): () => void {
+export function mountEnvGrid(
+  canvas: HTMLCanvasElement,
+  opts: { radius?: number; copy?: Element | null } = {},
+): () => void {
   const radius = opts.radius ?? 160;
   const hero = canvas.parentElement ?? canvas;
   const ctx = canvas.getContext('2d');
@@ -164,13 +168,25 @@ export function mountEnvGrid(canvas: HTMLCanvasElement, opts: { radius?: number 
   }
 
   // Events -------------------------------------------------------------------------------------------------
+  // The box around the copy's children (not the full-width container), so the gaps between lines count too.
+  const overCopy = (x: number, y: number) => {
+    let [l, t, r, b] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const el of opts.copy?.children ?? []) {
+      const k = el.getBoundingClientRect();
+      [l, t, r, b] = [Math.min(l, k.left), Math.min(t, k.top), Math.max(r, k.right), Math.max(b, k.bottom)];
+    }
+    return x >= l && x <= r && y >= t && y <= b;
+  };
   const onMove = (e: PointerEvent) => {
     if (e.pointerType === 'touch') return; // touch keeps the automatic scan
-    const r = canvas.getBoundingClientRect();
-    px = e.clientX - r.left;
-    py = e.clientY - r.top;
-    if (!pointerIn) {
-      pointerIn = true;
+    const inCopy = overCopy(e.clientX, e.clientY);
+    if (!inCopy) {
+      const r = canvas.getBoundingClientRect();
+      px = e.clientX - r.left;
+      py = e.clientY - r.top;
+    }
+    if (pointerIn === inCopy) {
+      pointerIn = !inCopy;
       update();
     }
   };

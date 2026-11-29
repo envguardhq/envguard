@@ -380,7 +380,7 @@ const exitTone = (code: number) => (code === 0 ? 'add' : code >= 3 && code <= 5 
   import { mountSpotlight } from '../scripts/spotlight.ts';
 
   const grid = document.getElementById('env-grid');
-  if (grid instanceof HTMLCanvasElement) mountEnvGrid(grid);
+  if (grid instanceof HTMLCanvasElement) mountEnvGrid(grid, { copy: document.querySelector('.hero-inner') });
   const cta = document.getElementById('cta');
   if (cta) mountSpotlight(cta);
 </script>
