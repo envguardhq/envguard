@@ -1,4 +1,4 @@
-/** Small shared building blocks with the exact look from docs/design/static. */
+/** Small shared building blocks with the exact look of docs/design/screenshots. */
 import { useEffect, useState, type ReactNode } from 'react';
 
 export const card = 'bg-white border border-line rounded-[16px]';

@@ -1,5 +1,5 @@
 /**
- * Users and access (docs/design/static/sk/Users.html). Community: global roles. Enterprise: roles per project /
+ * Users and access (docs/design/screenshots/Users.png). Community: global roles. Enterprise: roles per project /
  * environment on top of them (Grants). SSO is Enterprise (still locked).
  */
 import { useEffect, useState } from 'react';

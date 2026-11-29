@@ -1,6 +1,6 @@
 # Vydanie (release)
 
-Zatiaľ **len ručne**. Automatizácia je úloha v `docs/ROADMAP.md` → Release.
+Zatiaľ **len ručne**. Automatizácia príde neskôr.
 
 ## Čo sa vydáva
 

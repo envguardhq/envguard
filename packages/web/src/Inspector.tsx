@@ -1,4 +1,4 @@
-/** Environment Inspector, local mode – docs/design/static/sk/Inspector.html */
+/** Environment Inspector, local mode – docs/design/screenshots/Inspector.png */
 import { useEffect, useState } from 'react';
 import { api } from './api.js';
 import type { Key } from './i18n.js';

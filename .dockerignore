@@ -10,7 +10,7 @@ data
 docs
 examples
 scripts
-WORKLOG.md
+internal
 **/*.log
 **/.env
 **/.env.*

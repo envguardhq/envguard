@@ -1,4 +1,4 @@
-/** Prehľad (docs/design/static/sk/Projects.html): projects, recent activity, expiring tokens, quick start. */
+/** Prehľad (docs/design/screenshots/Projects.png): projects, recent activity, expiring tokens, quick start. */
 import { useEffect, useId, useState } from 'react';
 import { Badge, card, Message, PageHeader, Loader } from '../ui.js';
 import { ago, api, can } from './api.js';

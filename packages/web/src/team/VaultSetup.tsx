@@ -1,5 +1,5 @@
 /**
- * Zapnutie vaultu (docs/design/static/sk/VaultSetup.html). The root key is generated on the server and shown once
+ * Zapnutie vaultu (docs/design/screenshots/VaultSetup.png). The root key is generated on the server and shown once
  * as a recovery bundle; the vault is switched on only after the admin retypes two of its groups.
  * B (Shamir) is not built yet, C (KMS) is Enterprise.
  */

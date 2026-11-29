@@ -1,5 +1,5 @@
 /**
- * EnvGuard Send (docs/design/static/sk/Send.html): the sender screen (signed in) and the recipient page /s/<id>#k=…
+ * EnvGuard Send (docs/design/screenshots/Send.png): the sender screen (signed in) and the recipient page /s/<id>#k=…
  * (public). Encryption and decryption happen here, in the browser (sendCrypto.ts); the server sees only ciphertext.
  * Extra password: Argon2id wraps the key in the link (#p=…); the recipient's password is checked here before the link is consumed.
  */

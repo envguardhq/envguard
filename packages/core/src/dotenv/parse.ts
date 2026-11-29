@@ -5,11 +5,6 @@
  *   serialize(parse(text)) === text   — byte for byte, for every input.
  * Every node keeps its original text (including the line ending) in `raw`,
  * so writing back only ever touches nodes that were actually changed.
- *
- * Skeleton scope: blank lines, comments, `KEY=value`, `export KEY=value`,
- * single-line quoted values, inline comments on unquoted values, BOM, CRLF.
- * Still TODO (docs/ROADMAP.md): multi-line quoted values, escapes, duplicates,
- * envguard header, editing operations.
  */
 
 export type Quote = 'none' | 'single' | 'double';

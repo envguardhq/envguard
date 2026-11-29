@@ -17,7 +17,7 @@ export function LangSwitch({ lang, setLang }: { lang: Lang; setLang: (l: Lang) =
   );
 }
 
-/** Two-column frame from docs/design/static/sk/Login.html. */
+/** Two-column frame from docs/design/screenshots/Login.png. */
 export type Edition = 'community' | 'enterprise';
 
 export function AuthFrame({ t, lang, setLang, edition, children }: { t: T; lang: Lang; setLang: (l: Lang) => void; edition: Edition; children: ReactNode }) {

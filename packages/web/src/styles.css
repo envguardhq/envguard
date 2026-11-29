@@ -10,7 +10,7 @@
 @import '@fontsource/space-grotesk/600.css';
 @import '@fontsource/space-grotesk/700.css';
 
-/* Design tokens from docs/DESIGN.md and docs/design/static/*.html */
+/* Design tokens of the UI design (docs/design/screenshots) */
 @theme {
   --font-sans: Inter, system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, monospace;

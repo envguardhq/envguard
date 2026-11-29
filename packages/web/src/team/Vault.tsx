@@ -1,5 +1,5 @@
 /**
- * Vault (docs/design/static/sk/Vault.html): paths per project, masked values, reveal with 2FA (hidden after 30 s),
+ * Vault (docs/design/screenshots/Vault.png): paths per project, masked values, reveal with 2FA (hidden after 30 s),
  * copy without showing, where a value is used and whether each environment already has it, versions with rollback.
  */
 import { Fragment, useEffect, useMemo, useState } from 'react';

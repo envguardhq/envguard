@@ -12,4 +12,4 @@ Key points:
 - Never print, log or send secret values; fingerprints only via HMAC-SHA256.
 - Crypto only via libsodium. Database: PostgreSQL only.
 
-Full analysis: `docs/ANALYSIS.md`. Current tasks: `docs/ROADMAP.md`.
+Full analysis: `docs/ANALYSIS.md`. Internal notes (tasks, QA, UI design sources), if present: `internal/` (a private repo, git-ignored).

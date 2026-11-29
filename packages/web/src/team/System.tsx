@@ -1,4 +1,4 @@
-/** System (docs/design/static/sk/System.html): server and database, login policy, licence (Community). */
+/** System (docs/design/screenshots/System.png): server and database, login policy, licence (Community). */
 import { useEffect, useState, type ReactNode } from 'react';
 import { Badge, Message, PageHeader, Loader } from '../ui.js';
 import { codeText } from '../i18n.js';

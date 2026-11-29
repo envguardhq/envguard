@@ -1,4 +1,4 @@
-/** Audit log (docs/design/static/sk/Audit.html). Never shows values – only who, what, when and from where. */
+/** Audit log (docs/design/screenshots/Audit.png). Never shows values – only who, what, when and from where. */
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { Key } from '../i18n.js';
 import { Message, PageHeader, Loader } from '../ui.js';

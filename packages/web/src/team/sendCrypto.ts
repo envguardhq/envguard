@@ -1,5 +1,5 @@
 /**
- * EnvGuard Send encryption (docs/ANALYSIS.md → Jednorazové odoslanie; libsodium per CLAUDE.md, WORKLOG → Rozpory).
+ * EnvGuard Send encryption (docs/ANALYSIS.md → Jednorazové odoslanie; libsodium per CLAUDE.md).
  * Blob = version (1) ‖ nonce (24) ‖ XChaCha20-Poly1305( u32 BE meta length ‖ meta JSON {n: name, t: type} ‖ content ),
  * with the version byte as associated data. The 256-bit key travels only in the link fragment (#k=…, base64url),
  * which browsers never send to the server. Mirrored byte for byte in packages/cli/src/send-crypto.ts.

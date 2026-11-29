@@ -1,4 +1,4 @@
-/** Tokens for deploy and CLI (docs/design/static/sk/Tokens.html). A new token is shown once; creating one needs 2FA. */
+/** Tokens for deploy and CLI (docs/design/screenshots/Tokens.png). A new token is shown once; creating one needs 2FA. */
 import { useEffect, useState } from 'react';
 import { Badge, Message, PageHeader, Loader } from '../ui.js';
 import { Select } from '../Select.js';

@@ -146,15 +146,12 @@ TypeScript (strict), pnpm workspaces, Hono, Drizzle, PostgreSQL. Pravidlá pre p
 | [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) | Začíname: nový projekt a nasadenie do existujúceho |
 | [docs/LOCAL.md](docs/LOCAL.md) | Lokálne spustenie servera, webu a CLI |
 | [docs/ANALYSIS.md](docs/ANALYSIS.md) | Kompletná technická analýza a prijaté rozhodnutia |
-| [docs/ROADMAP.md](docs/ROADMAP.md) | Fázy a úlohy |
-| [docs/DESIGN.md](docs/DESIGN.md) | Návrh UI a vizuálny štýl |
-| [docs/QA.md](docs/QA.md) | Nálezy z testovania a stav opráv |
 | [docs/RELEASE.md](docs/RELEASE.md) | Vydanie: image, binárky CLI (zatiaľ ručne) |
 | [CLAUDE.md](CLAUDE.md) | Záväzné rozhodnutia, bezpečnostné pravidlá a príkazy |
 
 ## Stav
 
-Hotové sú fázy F1 (core), F2 (CLI), F2b (lokálne UI), F3 (server a web) a F3v (vault a Send). Pred produkčným nasadením ostáva prvý reálny deploy s `check` + `sync` a self-hosted produkčné nastavenie (TLS, zálohy DB). Enterprise (SSO, SCIM, KMS) je ďalšia fáza – detail v [docs/ROADMAP.md](docs/ROADMAP.md).
+Hotové sú fázy F1 (core), F2 (CLI), F2b (lokálne UI), F3 (server a web) a F3v (vault a Send). Pred produkčným nasadením ostáva prvý reálny deploy s `check` + `sync` a self-hosted produkčné nastavenie (TLS, zálohy DB). Enterprise (SSO, SCIM, KMS) je ďalšia fáza.
 
 Licencia: jadro je pod [AGPL-3.0-only](LICENSE). Priečinok `ee/` má proprietárnu [EnvGuard EE licenciu](ee/LICENSE) – produkčné použitie len s predplatným.
 

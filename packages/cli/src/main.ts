@@ -67,7 +67,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
     return ExitCode.Usage;
   }
   if (!command.run) {
-    io.stderr(`envguard ${name}: not implemented yet (see docs/ROADMAP.md)\n`);
+    io.stderr(`envguard ${name}: not implemented yet\n`);
     return ExitCode.Unexpected;
   }
   try {

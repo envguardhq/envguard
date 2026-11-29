@@ -1,6 +1,6 @@
 # EnvGuard – technická analýza
 
-Nov 25, 2026 · @Fero · aktualizované 26. 11. 2026 podľa implementácie F1–F3v (stav úloh: `docs/ROADMAP.md`, priebeh a dôvody: `WORKLOG.md`)
+Nov 25, 2026 · @Fero · aktualizované 26. 11. 2026 podľa implementácie F1–F3v
 
 ## Zhrnutie
 
@@ -520,7 +520,7 @@ interface AuthProvider {
 - **Odhlásenie (RP-initiated logout, 27. 11. 2026):** web pri SSO relácii volá `POST /api/v1/sso/logout` – ukončí reláciu v EnvGuard (vždy) a vráti `end_session_endpoint` IdP s `id_token_hint`, `client_id` a `post_logout_redirect_uri` = `ENVGUARD_PUBLIC_URL/`; prehliadač tam prejde a IdP ho po odhlásení vráti na prihlásenie. Bez toho by ďalšie „Prihlásiť cez …“ na zdieľanom počítači prešlo bez hesla. `post_logout_redirect_uri` musí admin zaregistrovať v IdP (Keycloak: *Valid post logout redirect URIs*) – panel SSO ju ukazuje pri Redirect URI. ID token sa pre `id_token_hint` ukladá pri relácii zapečatený kľúčom servera (`sessions.id_token_sealed`, AAD = organizácia + identita) a pri odhlásení sa zmaže; v adrese pre IdP ide ID token ako v špecifikácii OIDC. IdP bez `end_session_endpoint` (Google) alebo nedostupný IdP = len lokálne odhlásenie. Odhlásenie iniciované z IdP (back-channel logout) zatiaľ nie je.
 - **Issuer** sa ukladá presne tak, ako ho admin zadá (len bez medzier na okrajoch) – discovery ho porovnáva bajt po bajte; authentik a Auth0 ho majú s lomítkom na konci (QA-27).
 - **Nastavenie v IdP (overené):** Keycloak – *Valid post logout redirect URIs* = `ENVGUARD_PUBLIC_URL/`. authentik – grant `authorization_code`, redirect URI typu *logout* = `ENVGUARD_PUBLIC_URL/`, invalidation flow `default-invalidation-flow` (predvolený `default-provider-invalidation-flow` odhlási len z aplikácie, relácia v authentiku žije ďalej), prístup k aplikácii cez policy binding skupiny – riadi aj, koho SCIM posiela (`group_filters` filtruje len skupiny); authentik posiela `email_verified=false`, preto treba „Dôverovať e-mailu z IdP“.
-- **Overenie s reálnym IdP:** Keycloak 26.8 (kolo 9) a authentik 2026.8 vrátane SCIM (kolo 10) – prihlásenie, opätovné overenie (`auth_time`), prepojenie, len SSO, odhlásenie, provisioning (docs/QA.md). Entra ID a Okta zatiaľ nie; testy bežia aj proti falošnému IdP (`ee/server/test/fake-idp.ts`).
+- **Overenie s reálnym IdP:** Keycloak 26.8 (kolo 9) a authentik 2026.8 vrátane SCIM (kolo 10) – prihlásenie, opätovné overenie (`auth_time`), prepojenie, len SSO, odhlásenie, provisioning. Entra ID a Okta zatiaľ nie; testy bežia aj proti falošnému IdP (`ee/server/test/fake-idp.ts`).
 
 **Na rozhodnutie:** názov a cena edícií a limit používateľov v Community (návrh: žiadny alebo veľkorysý – edície sa líšia funkciami, nie počtom ľudí). SSO je len v Enterprise; prvá verzia má OIDC (Keycloak, Entra ID, Google, Okta), SAML príde neskôr (F4c). Pri SSO: (1) či povoliť mapovanie skupiny na rolu Admin (dnes nie), (2) či prepojenie podľa e-mailu zapínať predvolene (dnes vypnuté), (3) či skupiny mapovať aj na granty per projekt/prostredie, (4) či odoberať rolu, keď používateľ zo skupín vypadne (dnes rola ostáva, kým sa nezhoduje iná skupina).
 

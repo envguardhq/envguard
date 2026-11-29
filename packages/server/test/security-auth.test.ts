@@ -1,4 +1,4 @@
-/** docs/QA.md → Kolo 4 · bezpečnostný test: server auth findings (SEC-01/02/03/04/07/08/09/11/25). */
+/** QA round 4 · security test: server auth findings (SEC-01/02/03/04/07/08/09/11/25). */
 import { and, eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { hashPassword } from '../src/auth.js';

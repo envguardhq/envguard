@@ -1,4 +1,4 @@
-/** Release Diff – docs/design/static/sk/Main.html */
+/** Release Diff – docs/design/screenshots/Main.png */
 import { useEffect, useState, type ReactNode } from 'react';
 import { api } from './api.js';
 import type { Key } from './i18n.js';

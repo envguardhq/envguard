@@ -1,5 +1,5 @@
 # Release – MANUAL ONLY for now (Actions → Release → Run workflow, or `gh workflow run release.yml -f version=X.Y.Z`).
-# TODO(docs/ROADMAP.md): automate later – trigger on a pushed tag `v*` instead of workflow_dispatch.
+# TODO: automate later – trigger on a pushed tag `v*` instead of workflow_dispatch.
 #
 # Before running: node scripts/bump-version.mjs X.Y.Z, commit, push to main. The run checks that the input equals
 # the version in the repo, runs tests, then publishes:

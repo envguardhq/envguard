@@ -14,3 +14,6 @@ coverage/
 tmp/
 .claude/worktrees/
 data/
+
+# internal notes – a separate private repo cloned here (tasks, QA, design sources, worklog)
+internal/

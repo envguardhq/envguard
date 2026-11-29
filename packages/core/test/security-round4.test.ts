@@ -1,4 +1,4 @@
-/** Regression tests for docs/QA.md → Kolo 4 (SEC-15, SEC-16, SEC-18, SEC-19). */
+/** Regression tests for QA round 4 (SEC-15, SEC-16, SEC-18, SEC-19). */
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

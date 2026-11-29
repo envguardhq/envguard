@@ -83,7 +83,7 @@ describe('migrate', () => {
       from pg_index i join pg_class c on c.oid = i.indrelid join pg_namespace n on n.oid = c.relnamespace
       join pg_attribute a on a.attrelid = i.indrelid and a.attnum = i.indkey[0]
       where n.nspname = 'public' and c.relname not like 'audit_events_y%'`);
-    // exceptions (WORKLOG → Návrhy na zmenu rozhodnutí): organizations is the tenant itself; global lookups that find the
+    // exceptions: organizations is the tenant itself; global lookups that find the
     // organization – token hash, session cookie hash, login e-mail, the public Send id; envguard_migrations is not tenant data
     const allowed = new Set(['organizations_pkey', 'tokens_hash', 'sessions_token_hash', 'users_email', 'sends_id', 'envguard_migrations_pkey', 'scim_tokens_hash']); // scim_tokens_hash: a request finds its token (and organization) by the hash alone
     const bad = idx.rows.filter((r) => r.first !== 'organization_id' && !allowed.has(r.index));
