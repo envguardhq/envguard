@@ -76,7 +76,7 @@ Vstup: zoznam verzií, vybraná verzia, `Manifest` vybranej verzie (príp. chyba
 
 ### Lokálny režim (`envguard ui`)
 - Navigácia: nová položka „Schéma“ (`/schema`) vedľa Release Diff a Inspectora (`packages/web/src/App.tsx`, `pageOf`, `Layout` + ikona v `ICONS`).
-- `packages/cli/src/ui/api.ts`: `GET /api/schema?version=<v>` → `{ manifest }` z `listManifests` (rovnaké zdroje ako Release Diff, vrátane `--manifests <dir>`); `version=working` → `compileManifest` nad aktuálnym `env.schema.yaml` projektu. *(Rozhodnutie návrhu.)* Verzia pre kompiláciu = posledná exportovaná, ak nie je žiadna `0.0.0`; projekt z `.envguardrc`, inak `local`. V UI sa nikdy neukáže číslo, len „Rozpracovaná“, bez `sha256` a `createdAt`. Porovnávacím základom pre „nové“ a „Od verzie“ je posledná exportovaná verzia; premenná, ktorá nie je v žiadnom exporte, má „Od verzie: zatiaľ neexportovaná“. Odkaz do Release Diff sa pri rozpracovanej verzii nezobrazí (`/api/release-diff` pozná len exportované manifesty, nerozširujeme ho). Chyba schémy → 400 s chybami (riadok, cesta, správa) – UI ich zobrazí namiesto tabuľky. `/api/info` dostane `schemaWorking: boolean` (či `env.schema.yaml` existuje).
+- `packages/cli/src/ui/api.ts`: `GET /api/schema?version=<v>` → `{ manifest }` z `listManifests` (rovnaké zdroje ako Release Diff, vrátane `--manifests <dir>`); `version=working` → `compileManifest` nad aktuálnym `env.schema.yaml` projektu. *(Rozhodnutie návrhu.)* Verzia pre kompiláciu = posledná exportovaná, ak nie je žiadna `0.0.0`; projekt z `.envguardrc`, inak `local`. V UI sa nikdy neukáže číslo, len „Rozpracovaná“, bez `sha256` a `createdAt`. Porovnávacím základom pre „nové“ a „Od verzie“ je posledná exportovaná verzia; premenná, ktorá nie je v žiadnom exporte, má „Od verzie: zatiaľ neexportovaná“. Odkaz do Release Diff sa pri rozpracovanej verzii nezobrazí (`/api/release-diff` pozná len exportované manifesty, nerozširujeme ho). Chyba schémy → 200 s `workingErrors` (riadok, stĺpec, cesta, správa) – UI ich zobrazí namiesto tabuľky. `/api/info` dostane `schemaWorking: boolean` (či `env.schema.yaml` existuje).
   - Implementované (plán): jeden `GET /api/schema` → `{ manifests, working, workingErrors }` (200; chyby schémy vo `workingErrors`).
 - Výber verzie: „Rozpracovaná (env.schema.yaml)“ ako prvá možnosť, ak existuje; predvolene vybraná posledná exportovaná verzia, alebo rozpracovaná, keď exportovaná nie je žiadna.
 - Na „Od verzie“ a „nové“ pošle API aj ostatné manifesty (alebo UI vyžiada `/api/schema` pre všetky verzie – rozhodne builder; manifesty sú malé).
@@ -122,7 +122,7 @@ Schéma                                   11 premenných · 2 migrácie · 29. 1
 ## Overenie
 - core: testy `description` (load, chyba typu, manifest, codegen JSDoc, JSON Schema).
 - web: testy funkcie popisu pravidiel (vrátane override `env.prod.required`, `source`, `generate`, `min/max`), filter „nové“ s premenovaním.
-- cli: test `/api/schema` (verzia, `working`, chyba schémy → 400 s riadkom).
+- cli: test `/api/schema` (verzia, `working`, chyba schémy → 200 s `workingErrors` a riadkom).
 - e2e: `pnpm team:e2e` doplniť o návštevu `/schema` (snímka `tmp/shots/team-schema.png`).
 - Bezpečnosť: test, že `/api/schema` ani obrazovka nikdy nenačíta `.env`/vault (endpoint pracuje len s manifestmi a schémou).
 - `pnpm test && pnpm typecheck && pnpm build`, `pnpm --dir site build && pnpm --dir site test`.
