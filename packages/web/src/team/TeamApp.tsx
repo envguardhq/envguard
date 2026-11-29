@@ -17,6 +17,7 @@ import { Setup } from './Setup.js';
 import { System } from './System.js';
 import { TeamDiff } from './TeamDiff.js';
 import { TeamInspector } from './TeamInspector.js';
+import { TeamSchema } from './TeamSchema.js';
 import { Vault } from './Vault.js';
 import { VaultSetup } from './VaultSetup.js';
 import { Tokens } from './Tokens.js';
@@ -48,6 +49,7 @@ async function passkeyReauth() {
 const ROUTES: { id: string; href: string; label: Key; permission?: string; grantable?: boolean; enterprise?: boolean }[] = [
   { id: 'overview', href: '/', label: 'navOverview' },
   { id: 'diff', href: '/diff', label: 'navReleaseDiff' },
+  { id: 'schema', href: '/schema', label: 'navSchema', permission: 'manifest:read' },
   { id: 'inspector', href: '/inspector', label: 'navInspector', permission: 'env:read', grantable: true },
   { id: 'vault', href: '/vault', label: 'navVault', permission: 'vault:read', grantable: true },
   { id: 'approvals', href: '/approvals', label: 'navApprovals', enterprise: true },
@@ -160,6 +162,7 @@ function SignedIn() {
   if (route === 'notfound') content = <Message title={t('notFoundTitle')} text={t('notFoundText')} action={back} />;
   else if (needs && !allowed(needs)) content = <Message title={t('noPermissionTitle')} text={t('noPermissionText')} action={back} />;
   else if (route === 'diff') content = <TeamDiff s={screen} />;
+  else if (route === 'schema') content = <TeamSchema s={screen} />;
   else if (route === 'inspector') content = <TeamInspector s={screen} />;
   else if (route === 'vault') content = under(pathname, '/vault/setup') ? <VaultSetup s={screen} /> : <Vault s={screen} />;
   else if (route === 'audit') content = <Audit s={screen} />;

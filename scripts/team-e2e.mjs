@@ -217,6 +217,16 @@ try {
   if (denied.status !== 0) throw new Error(`dry run with the prod token failed: ${denied.stderr}`);
   step('CLI: manifest from the registry; prod sync takes PAYMENT_API_KEY from the vault; staging sync; snapshots sent');
 
+  // schema inspector from the registry: sorted rows, the vault source shown, no value of any secret
+  await page.goto(`${URL0}/schema?project=shop-backend&var=PAYMENT_API_KEY`);
+  await page.locator('[data-ready="schema"]').waitFor();
+  await page.getByText(/payments\/gateway/).first().waitFor();
+  await shot('schema');
+  const schemaText = await page.locator('body').innerText();
+  if (VAULT_VALUE && schemaText.includes(VAULT_VALUE)) throw new Error('schema: the vault value is on the page');
+  await checkLeaks('schema');
+  step('schema inspector: manifest from the registry, vault source shown, no secret value');
+
   await page.getByRole('link', { name: 'Environment Inspector' }).click();
   await page.getByText('DATABASE_URL').first().waitFor();
   await page.getByText('SET ·').first().waitFor();
