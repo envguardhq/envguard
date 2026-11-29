@@ -902,5 +902,42 @@
   "ssoTrustEmailHint": "For IdPs that send no email_verified (Entra ID). Only if the company, not the users, manages e-mails in the IdP.",
   "enterpriseOnlyTitle": "This feature is part of the Enterprise edition",
   "enterpriseOnlyText": "This server runs as Community (no Enterprise licence or no Enterprise code). An admin sees the licence state under System.",
-  "code_sso_session_reset": "Reset two-factor authentication after signing in with your password (not through SSO)."
+  "code_sso_session_reset": "Reset two-factor authentication after signing in with your password (not through SSO).",
+  "navSchema": "Schema",
+  "schemaRuleType": "Type",
+  "schemaRuleTypeMasked": "masked as a secret in the output",
+  "schemaRuleRequired": "Required",
+  "schemaRuleDefault": "Default",
+  "schemaRuleOptions": "Options",
+  "schemaRulePattern": "Format",
+  "schemaRuleRange": "Range",
+  "schemaRuleGenerated": "Generated",
+  "schemaRuleVault": "Value",
+  "schemaRuleVaultText": "from the vault at {path}, otherwise the operator enters it",
+  "schemaRulePlaceholder": "Placeholder",
+  "schemaRuleHint": "Hint",
+  "schemaRuleDeprecated": "Deprecated",
+  "schemaRequiredYes": "yes, everywhere",
+  "schemaRequiredNo": "no",
+  "schemaRequiredOnly": "only {envs}",
+  "schemaRequiredExcept": "yes, except {envs}",
+  "schemaDefaultHidden": "set, hidden",
+  "schemaRangeBetween": "from {min} to {max}",
+  "schemaRangeMin": "at least {min}",
+  "schemaRangeMax": "at most {max}",
+  "schemaRangeLenBetween": "length {min} to {max} characters",
+  "schemaRangeLenMin": "length at least {min} characters",
+  "schemaRangeLenMax": "length at most {max} characters",
+  "schemaGenUuid": "UUID",
+  "schemaGenBytes": {
+    "one": "{enc}, {n} byte",
+    "other": "{enc}, {n} bytes"
+  },
+  "schemaGenChars": {
+    "one": "{n} character",
+    "other": "{n} characters"
+  },
+  "schemaOverrideRequired": "required",
+  "schemaOverrideOptional": "optional",
+  "schemaOverrideDefault": "default: {value}"
 }
