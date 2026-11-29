@@ -2,11 +2,11 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  annotateDiff, checkEnv, DiffBackwardsError, resolveSpec, compareEnvs, compareVersions, createFingerprinter, diffManifests, parse as parseEnv, parseManifest, readHeader,
+  annotateDiff, checkEnv, compileManifest, DiffBackwardsError, loadSchema, redactSensitiveDefaults, resolveSpec, compareEnvs, compareVersions, createFingerprinter, diffManifests, parse as parseEnv, parseManifest, readHeader,
   isSensitive, traceMigrations, validateValue, validateValueCode, type Manifest,
 } from '@envguardhq/core';
 import { profileNames } from '../config.js';
-import { configPath, type Context } from '../context.js';
+import { configPath, schemaPath, type Context } from '../context.js';
 import { ExitCode } from '../exit-codes.js';
 import { CliError } from '../io.js';
 import { exitCodeOf } from '../commands/check.js';
@@ -236,6 +236,23 @@ export function createApi(ctx: Context, opts: UiOptions = {}): UiApi {
       if (!rightName) throw new ApiError(400, 'Missing ?right=<profile>');
       return { body: await compare(leftName, rightName) };
     }
+    if (method === 'GET' && path === '/api/schema') {
+      // never opens a target or the registry; secret defaults are redacted before they leave the process
+      const manifests = listManifests(ctx, opts);
+      const latest = manifests[manifests.length - 1];
+      let working: Manifest | null = null;
+      let workingErrors: { line: number; col: number; path: string; message: string }[] = [];
+      const file = schemaPath(ctx);
+      if (existsSync(file)) {
+        const loaded = loadSchema(readFileSync(file, 'utf8'));
+        workingErrors = loaded.errors.map(({ line, col, path, message }) => ({ line, col, path, message }));
+        if (!workingErrors.length) {
+          const project = ctx.config.values.get('project')?.value ?? latest?.project ?? 'local';
+          working = redactSensitiveDefaults(await compileManifest(loaded.schema, { project, version: latest?.version ?? '0.0.0', createdAt: ctx.io.now().toISOString() }));
+        }
+      }
+      return { body: { manifests: manifests.map(redactSensitiveDefaults), working, workingErrors } };
+    }
     if (method === 'GET' && path === '/api/info') {
       const manifests = listManifests(ctx, opts);
       const latest = manifests[manifests.length - 1];
@@ -245,6 +262,7 @@ export function createApi(ctx: Context, opts: UiOptions = {}): UiApi {
           project: latest?.project ?? ctx.config.values.get('project')?.value ?? null,
           versions: manifests.map((m) => m.version),
           latest: latest?.version ?? null,
+          schemaWorking: existsSync(schemaPath(ctx)),
           profiles: profiles(),
         },
       };
