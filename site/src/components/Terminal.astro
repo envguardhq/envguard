@@ -12,7 +12,8 @@ const { lines, title = 'Terminal' } = Astro.props;
 
 <figure class="term">
   <figcaption><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>{title}</figcaption>
-  <pre tabindex="0"><code>{lines.map((l) => <span class={l.tone}>{l.text + '\n'}</span>)}</code></pre>
+  <!-- focusable so keyboard users can scroll it; role="group" because a plain <pre> may not carry a name -->
+  <pre tabindex="0" role="group" aria-label={`${title} – terminal output`}><code>{lines.map((l) => <span class={l.tone}>{l.text + '\n'}</span>)}</code></pre>
 </figure>
 
 <style>
