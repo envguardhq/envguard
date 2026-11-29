@@ -1,0 +1,793 @@
+---
+import Base from '../layouts/Base.astro';
+import { GITHUB_URL } from '../config.ts';
+
+// From docs/ANALYSIS.md → "Bezpečnosť", "Parser .env a bezpečný zápis", "Vault na API kľúče a secrets" (incl. Send),
+// checked against packages/cli/src/drivers, packages/core/src/secrets, packages/server/src/{tokens,vault,routes/send}.ts.
+const toc = [
+  { id: 'rule', title: 'The main rule' },
+  { id: 'write', title: 'Writing .env' },
+  { id: 'ssh', title: 'Over SSH' },
+  { id: 'fingerprints', title: 'Fingerprints' },
+  { id: 'tokens', title: 'Tokens' },
+  { id: 'vault', title: 'Vault' },
+  { id: 'root-key', title: 'Root key backup' },
+  { id: 'send', title: 'Send' },
+  { id: 'crypto', title: 'Cryptography' },
+  { id: 'report', title: 'Reporting a vulnerability' },
+];
+const num = (id: string) => String(toc.findIndex((t) => t.id === id) + 1).padStart(2, '0');
+const advisories = `${GITHUB_URL}/security/advisories/new`;
+---
+
+<Base
+  title="Security model – EnvGuard"
+  description="How EnvGuard handles secrets: what never leaves the CLI, how .env is written, HMAC fingerprints, tokens, the vault key hierarchy and root key backup, and one-time Send links."
+>
+  <header class="intro">
+    <div class="container">
+      <p class="kicker">Security model</p>
+      <h1>How EnvGuard handles secrets</h1>
+      <p class="lead">
+        For whoever reviews EnvGuard before it touches production. What follows describes how the code behaves today;
+        where something is planned rather than built, it says so.
+      </p>
+    </div>
+  </header>
+
+  <div class="container layout">
+    <nav class="toc" aria-labelledby="toc-title">
+      <p id="toc-title" class="toc-title">On this page</p>
+      <ol>
+        {
+          toc.map((t) => (
+            <li>
+              <a href={`#${t.id}`}>
+                <span>{num(t.id)}</span>
+                {t.title}
+              </a>
+            </li>
+          ))
+        }
+      </ol>
+    </nav>
+
+    <article class="doc">
+      <section id="rule" aria-labelledby="rule-h">
+        <h2 id="rule-h"><span class="n">{num('rule')}</span>The main rule</h2>
+        <p>
+          A raw secret value never leaves the memory of the CLI: not to the screen, not to <code>--json</code> output,
+          logs, the audit log, error messages or the server. The one exception is the vault, which exists to store
+          values.
+        </p>
+        <ul>
+          <li>Validation errors never repeat the value: “invalid URL”, not “xyz is not a URL”.</li>
+          <li>
+            <code>envguard diff --reveal</code> works only in an interactive terminal, after a confirmation, and never
+            with <code>--json</code>. With a registry configured, the reveal (variable and environment names only) is
+            written to the audit log first; if that fails, no values are shown. Without a registry the CLI warns that
+            nothing was recorded.
+          </li>
+        </ul>
+      </section>
+
+      <section id="write" aria-labelledby="write-h">
+        <h2 id="write-h"><span class="n">{num('write')}</span>Writing <code>.env</code></h2>
+        <p>
+          The <code>.env</code> parser builds a concrete syntax tree, not a key–value map. Each line keeps its original
+          text, and a write changes only the nodes that actually changed: <code>serialize(parse(s)) === s</code> byte
+          for byte. Comments, ordering, CRLF/LF, BOM and lines EnvGuard does not understand stay as they are; such
+          lines are reported with their line number and never deleted. New variables go to a marked block at the end of
+          the file. Inside double quotes, EnvGuard escapes <code>$</code> and <code>`</code>, so a file loaded with
+          {' '}<code>source</code>, docker compose or dotenv-expand expands nothing and runs nothing.
+        </p>
+        <p>Every write, with either driver, follows the same steps:</p>
+        <ol class="flow">
+          <li>
+            <b>Lock</b>
+            <span>
+              The directory <code>&lt;file&gt;.lock.d</code> (<code>mkdir</code> is atomic everywhere); over SSH also
+              {' '}<code>flock</code> where available. Two deploys never write at once.
+            </span>
+          </li>
+          <li>
+            <b>Check</b>
+            <span>
+              Right before writing, the file must still be what was read. If someone changed it in the meantime, the
+              write stops and nothing is written.
+            </span>
+          </li>
+          <li>
+            <b>Back up</b>
+            <span>
+              <code>.env.bak.&lt;timestamp&gt;</code> with <code>cp -p</code> semantics: the file mode is kept, and the
+              owner where the system allows it.
+            </span>
+          </li>
+          <li>
+            <b>Swap</b>
+            <span>
+              Write a temporary file in the same directory, flush it to disk, then <code>rename</code> it over the
+              original. There is never a half-written <code>.env</code>.
+            </span>
+          </li>
+          <li>
+            <b>Prune</b>
+            <span>Keep the last 5 backups. Backups contain the same secrets, so they must not pile up.</span>
+          </li>
+        </ol>
+        <p>
+          The temporary file and the backup are created exclusively – an existing name or a symlink is never used – and
+          the temporary file gets a random suffix chosen by the client. Another user on the server therefore cannot plant
+          a symlink there in advance. The <code>file</code> driver also records a random owner token in the lock and takes over a stale lock
+          (older than 10 minutes) by renaming that token, so only one run wins and each run releases only its own lock.
+        </p>
+      </section>
+
+      <section id="ssh" aria-labelledby="ssh-h">
+        <h2 id="ssh-h"><span class="n">{num('ssh')}</span>Over SSH</h2>
+        <p>
+          The <code>ssh</code> driver runs the system <code>ssh</code> client, so it uses your
+          {' '}<code>~/.ssh/config</code>, agent, ProxyJump and <code>known_hosts</code> exactly as your deploy scripts do.
+          Host keys are always checked against <code>known_hosts</code>; EnvGuard never turns host key checking off.
+        </p>
+        <dl class="facts">
+          <div>
+            <dt>Installed on the server</dt>
+            <dd>
+              Nothing. It needs <code>sh</code>, <code>cat</code>, <code>cp -p</code>, <code>mv</code>, <code>rm</code>,
+              {' '}<code>mkdir</code> and <code>rmdir</code>, and uses <code>flock</code> and <code>sync</code> when they are
+              present.
+            </dd>
+          </div>
+          <div>
+            <dt>One remote run per write</dt>
+            <dd>
+              Lock, check, backup, swap and prune are a single script on the remote side. If the connection drops halfway,
+              the old <code>.env</code> is left intact.
+            </dd>
+          </div>
+          <div>
+            <dt>Values stay off the command line</dt>
+            <dd>The script, including the new file content, is sent on stdin, never as arguments.</dd>
+          </div>
+          <div>
+            <dt>Check without hashing tools</dt>
+            <dd>
+              A plain POSIX server may have no SHA-256 tool, so under the lock the script compares the current file byte for byte with
+              what was read.
+            </dd>
+          </div>
+          <div>
+            <dt>Refuses unsafe targets</dt>
+            <dd>
+              A <code>.env</code> that is a symlink is not replaced, and the driver stops rather than leave a file the
+              app's user can no longer read. Host names may only use <code>A-Za-z0-9_.@:%[]-</code> and must not start
+              with <code>-</code>.
+            </dd>
+          </div>
+          <div>
+            <dt>Stale locks</dt>
+            <dd>
+              Not taken over automatically. If no run is active, remove the lock by hand:
+              {' '}<code>rm -r &lt;file&gt;.lock.d</code>.
+            </dd>
+          </div>
+        </dl>
+      </section>
+
+      <section id="fingerprints" aria-labelledby="fp-h">
+        <h2 id="fp-h"><span class="n">{num('fingerprints')}</span>Fingerprints instead of plain hashes</h2>
+        <p>
+          A truncated SHA-256 of a low-entropy value such as <code>Admin123</code> falls to a dictionary in seconds. So
+          wherever EnvGuard compares secrets, a fingerprint is the first 8 hex characters of
+          {' '}<code>HMAC-SHA256(key, value)</code> – never a plain SHA-256.
+        </p>
+        <ul>
+          <li>
+            <b>Local diff.</b> When <code>envguard diff</code> compares local and server values, the same CLI reads both,
+            so it uses a random one-time key for that run. Fingerprints cannot be compared across runs, and so cannot be
+            misused.
+          </li>
+          <li>
+            <b>Snapshots and vault.</b> The server uses a persistent key per environment, derived from the project's
+            fingerprint key: <code>HMAC-SHA256(project key, "envguard:v1:fingerprint:" + env)</code>. A staging token
+            never receives the key that fingerprints prod values. Comparing values across environments is therefore
+            deliberately impossible.
+          </li>
+          <li>
+            <b>Who sees them.</b> With the environment key, someone could test weak secrets offline. Fingerprints are
+            therefore shown only to principals with <code>vault:reveal</code>, who may see the value anyway. Operators,
+            viewers and tokens see only the state and whether a value is deployed.
+          </li>
+        </ul>
+      </section>
+
+      <section id="tokens" aria-labelledby="tokens-h">
+        <h2 id="tokens-h"><span class="n">{num('tokens')}</span>Tokens</h2>
+        <table class="kv">
+          <caption class="sr-only">Token prefixes</caption>
+          <thead>
+            <tr><th scope="col">Prefix</th><th scope="col">Token</th></tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row"><code>egp_</code></th><td>Personal access token</td></tr>
+            <tr><th scope="row"><code>egd_</code></th><td>Deploy token</td></tr>
+            <tr><th scope="row"><code>egc_</code></th><td>SCIM client of your identity provider (Enterprise)</td></tr>
+          </tbody>
+        </table>
+        <ul>
+          <li>The prefix lets secret scanners in your code and CI recognise a leaked token.</li>
+          <li>The server stores only a hash of each token. The token itself is shown once, when it is created.</li>
+          <li>
+            A deploy token is bound to a project, its scopes (for example <code>manifest:read</code>,
+            {' '}<code>env:report</code>) and an expiry, and optionally to one environment. Reading the vault requires a token
+            bound to exactly that environment; the server rejects any other.
+          </li>
+          <li>
+            A personal token is valid only while its creator is active. Its effective scopes are the token's scopes
+            intersected with the creator's current role, so blocking or demoting a user limits their tokens at once.
+          </li>
+          <li>
+            A personal token with <code>vault:read</code> bound only to an environment (no project) reads that
+            environment's vault values in every project of the organisation. This is deliberate; the web UI marks such
+            tokens with a warning.
+          </li>
+          <li>
+            The CLI sends a token only to an <code>https://</code> registry (except <code>localhost</code>,
+            {' '}<code>127.0.0.0/8</code> and <code>[::1]</code>) and never follows redirects.
+          </li>
+        </ul>
+      </section>
+
+      <section id="vault" aria-labelledby="vault-h">
+        <h2 id="vault-h"><span class="n">{num('vault')}</span>Vault</h2>
+        <p>
+          The vault stores external keys (payment gateway, SMTP, third-party APIs) once; <code>sync</code> fills them into
+          the <code>.env</code> on the server with a deploy token that has <code>vault:read</code>. Your app still reads
+          {' '}<code>.env</code>.
+        </p>
+        <p>
+          It uses server-side envelope encryption with a fixed key hierarchy, not end-to-end encryption. That is a
+          trade-off: the server can sync values to your servers, and a compromised server together with its root key
+          would expose them. Enable the vault per project, keep the root key out of database backups, and ideally make
+          the server reachable only over a VPN.
+        </p>
+        <figure class="keys" aria-labelledby="keys-cap">
+          <ol>
+            <li>
+              <b>Root key</b>
+              <span>256-bit, never in the database. A file <code>root.key</code> with mode 0400, outside the database
+                volume, or the <code>ENVGUARD_ROOT_KEY</code> variable. An existing key is never overwritten.</span>
+              <ol>
+                <li>
+                  <b>Project key</b>
+                  <span>Random, stored encrypted with the root key. Can be rotated without rewriting every value.</span>
+                  <ol>
+                    <li>
+                      <b>Secret value</b>
+                      <span>Encrypted with the project key (XChaCha20-Poly1305). Organisation, project, environment, path
+                        and version are bound as additional data, and each value carries its <code>key_version</code>.</span>
+                    </li>
+                  </ol>
+                </li>
+              </ol>
+            </li>
+          </ol>
+          <figcaption id="keys-cap">
+            Key hierarchy. A ciphertext moved to another value, environment, version or project does not decrypt.
+          </figcaption>
+        </figure>
+        <ul>
+          <li>
+            If the root key is missing or does not match its check value, the vault is locked (HTTP 423) and everything
+            else keeps working. <code>envguard-server recover</code> unlocks it without a restart.
+          </li>
+          <li>
+            Showing a value in the web UI requires signing in again (2FA or passkey), lasts 30 seconds and is recorded in
+            the audit log. Writing a new value and rolling back to an older version require it too. Values can be copied
+            without being shown.
+          </li>
+          <li>
+            <code>sync</code> with a <code>vault:read</code> token that the server rejects, or that finds the vault locked,
+            stops the deploy (exit 8 or 6) rather than leave an operator to type a production key by hand.
+            {' '}<code>check</code> asks the server only whether a path exists, never for the value.
+          </li>
+          <li>
+            TOTP secrets of local accounts are encrypted in the database (XChaCha20-Poly1305) with a separate server key,
+            bound to the organisation and user. The server key belongs in the same backup as <code>root.key</code>, not in
+            the database backup.
+          </li>
+        </ul>
+      </section>
+
+      <section id="root-key" aria-labelledby="root-h">
+        <h2 id="root-h"><span class="n">{num('root-key')}</span>Root key backup</h2>
+        <p>
+          Without the root key, secrets in a database backup are unreadable – nobody can recover them, the authors of
+          EnvGuard included. The vault is therefore enabled only after an admin has confirmed a backup of the key.
+        </p>
+        <div class="scroll" role="region" aria-labelledby="backup-cap" tabindex="0">
+          <table class="grid">
+            <caption id="backup-cap" class="sr-only">Root key backup methods</caption>
+            <thead>
+              <tr><th scope="col">Method</th><th scope="col">How it works</th><th scope="col">Edition</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">A · Recovery key</th>
+                <td>
+                  The server shows the key once as text <code>EGRK1-…</code> (base32 with a checksum; it can be printed
+                  from the browser). The admin stores it in a safe or password manager and confirms by retyping 2 random
+                  groups.
+                </td>
+                <td>Community, Enterprise</td>
+              </tr>
+              <tr>
+                <th scope="row">B · Split into shares</th>
+                <td>
+                  Shamir's secret sharing: 5 shares <code>EGRS1-…</code> for 5 people, any 3 rebuild the key. Nobody holds
+                  the whole key alone. Confirming the backup means entering 3 shares back. An alternative to A.
+                </td>
+                <td>Community, Enterprise</td>
+              </tr>
+              <tr>
+                <th scope="row">C · KMS</th>
+                <td>The key is wrapped by an external KMS or HSM, whose provider handles backup and availability.</td>
+                <td>Enterprise, <em>on the roadmap</em></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <ul>
+          <li>
+            <b>Check value.</b> The database stores a keyed BLAKE2b fingerprint of the key, never the key, so the server
+            can verify a recovered key or set of shares. Until the admin confirms the backup, a new key exists only in the
+            server's memory and encrypts nothing.
+          </li>
+          <li>
+            <b>Recovery.</b> <code>envguard-server recover</code> reads the key or shares from standard input – never from
+            an argument, which would stay in the shell history – verifies the check value, and only then writes the key
+            file. It never overwrites a different existing key, and it is recorded in the audit log.
+          </li>
+          <li>
+            <b>Recovery test.</b> An admin can enter the key or shares at any time; the server only checks that they match
+            and changes nothing. The System screen shows the date of the last successful test.
+          </li>
+          <li>The key and its shares are never in a database backup, in logs or in an organisation export.</li>
+        </ul>
+      </section>
+
+      <section id="send" aria-labelledby="send-h">
+        <h2 id="send-h"><span class="n">{num('send')}</span>Send: one-time links</h2>
+        <p>
+          Send shares a certificate, a key or a piece of text through a link that opens once. The server holds only
+          ciphertext it cannot read, the whole time.
+        </p>
+        <figure class="url" aria-labelledby="url-cap">
+          <p class="url-line">
+            <span class="srv">https://envguard.example.com/s/7Qk2…</span><span class="frag">#k=Zx9…</span>
+          </p>
+          <div class="url-legend">
+            <p><i class="srv" aria-hidden="true"></i>Sent to the server: which ciphertext to fetch.</p>
+            <p><i class="frag" aria-hidden="true"></i>The key, after <code>#</code>. Browsers never send this part to the server.</p>
+          </div>
+          <figcaption id="url-cap" class="sr-only">Anatomy of a Send link</figcaption>
+        </figure>
+        <ol>
+          <li>
+            The sender's browser (or <code>envguard send</code>) generates a random 256-bit key and encrypts the content,
+            its name and type with XChaCha20-Poly1305 (libsodium).
+          </li>
+          <li>
+            Only the ciphertext goes to the server, with an expiry (1 hour to 7 days), a number of views (1 by default) and
+            an optional password.
+          </li>
+          <li>
+            Opening the page does not use up the link. Only the recipient's click (a POST) consumes it, atomically in the
+            database, returns the ciphertext and deletes it on the server. Link previews in Slack, Teams or Outlook
+            therefore do not burn the link.
+          </li>
+          <li>The recipient's browser decrypts the content. A second visit shows that the link has been used.</li>
+        </ol>
+        <ul>
+          <li>
+            <b>Password.</b> The key is encrypted once more with a key derived from the password (Argon2id) and the link
+            carries <code>#p=…</code> instead of <code>#k=…</code>. Send the password through another channel. The
+            browser checks it before opening, so a wrong password does not consume the link. The server never sees the
+            password or the key derived from it.
+          </li>
+          <li>
+            <b>Private keys.</b> Content that looks like a private key (<code>BEGIN PRIVATE KEY</code>,
+            {' '}<code>BEGIN RSA PRIVATE KEY</code>, <code>BEGIN EC PRIVATE KEY</code>, <code>.pfx</code> or
+            {' '}<code>.p12</code>) is detected in the browser before encryption and gets a mandatory password, one view and
+            an expiry of at most 24 hours.
+          </li>
+          <li>
+            <b>Limits.</b> Files up to 10 MB. Unused links are deleted after they expire. The ciphertext is stored outside
+            the database in files with mode 0600. The audit log records who sent what to whom and when – never the content.
+            The sender can revoke a link until it is opened.
+          </li>
+          <li>
+            <b>What it cannot do.</b> A one-time link prevents reuse and leaks of an old link from mail or chat. It cannot
+            stop the recipient from saving the content after opening it. If a private key leaks, the only real fix is to
+            revoke the certificate and issue a new one.
+          </li>
+        </ul>
+      </section>
+
+      <section id="crypto" aria-labelledby="crypto-h">
+        <h2 id="crypto-h"><span class="n">{num('crypto')}</span>Cryptography</h2>
+        <ul>
+          <li>
+            Encryption goes through libsodium: XChaCha20-Poly1305 for data, Argon2id for Send passwords. There is no
+            home-grown cryptography.
+          </li>
+          <li>
+            Account passwords are hashed with Argon2id. Fingerprints and token hashes use the platform's standard
+            HMAC-SHA256 and SHA-256.
+          </li>
+          <li>
+            Passkeys (WebAuthn) and the verification of OpenID Connect ID tokens for SSO are handled by audited libraries,
+            not by EnvGuard's own code.
+          </li>
+          <li>
+            Enterprise licence keys are signed with Ed25519 and verified offline with public keys built into the server.
+            The server never calls home, and a missing or invalid licence never stops it.
+          </li>
+        </ul>
+      </section>
+
+      <section id="report" aria-labelledby="report-h">
+        <h2 id="report-h"><span class="n">{num('report')}</span>Reporting a vulnerability</h2>
+        <p>
+          Do not open a public issue. Report it privately through
+          {' '}<a href={advisories}>GitHub Security Advisories</a>.
+        </p>
+      </section>
+    </article>
+  </div>
+</Base>
+
+<style>
+  .intro {
+    padding: 56px 0 40px;
+    border-bottom: 1px solid var(--eg-border);
+    background: var(--eg-surface);
+  }
+  .kicker {
+    margin-bottom: 8px;
+    font-family: var(--eg-font-mono);
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--eg-indigo);
+  }
+  h1 {
+    max-width: 20ch;
+    font-size: clamp(34px, 6vw, 52px);
+  }
+  .lead {
+    max-width: 62ch;
+    margin-top: 16px;
+    font-size: 18px;
+    color: #475467;
+  }
+
+  /* Long-form layout: a sticky table of contents beside one readable column. */
+  .layout {
+    display: grid;
+    gap: 32px;
+    padding-top: 40px;
+    padding-bottom: 96px;
+  }
+  .layout > * {
+    min-width: 0;
+  }
+  @media (min-width: 960px) {
+    .layout {
+      grid-template-columns: 220px minmax(0, 72ch);
+      gap: 64px;
+    }
+    .toc {
+      position: sticky;
+      top: 24px;
+      align-self: start;
+    }
+  }
+  .toc-title {
+    margin-bottom: 10px;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #475467;
+  }
+  .toc ol {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    border-left: 1px solid var(--eg-border);
+  }
+  .toc a {
+    display: flex;
+    gap: 10px;
+    padding: 5px 0 5px 14px;
+    margin-left: -1px;
+    border-left: 2px solid transparent;
+    font-size: 14px;
+    color: #344054;
+    text-decoration: none;
+  }
+  .toc a:hover {
+    border-left-color: var(--eg-indigo);
+    color: var(--eg-indigo);
+  }
+  .toc a span {
+    font-family: var(--eg-font-mono);
+    font-size: 12px;
+    line-height: 21px;
+    color: #667085;
+  }
+  /* On narrow screens the contents become two compact columns above the text. */
+  @media (max-width: 959px) {
+    .toc {
+      padding: 16px;
+      border: 1px solid var(--eg-border);
+      border-radius: 12px;
+    }
+    .toc ol {
+      border-left: 0;
+      columns: 2 130px;
+    }
+    .toc a {
+      padding-left: 0;
+      border-left: 0;
+    }
+  }
+
+  .doc {
+    color: #344054;
+    overflow-wrap: anywhere;
+  }
+  .doc section {
+    padding-top: 40px;
+    scroll-margin-top: 16px;
+  }
+  .doc section:first-child {
+    padding-top: 0;
+  }
+  .doc section + section {
+    margin-top: 40px;
+    border-top: 1px solid var(--eg-border);
+  }
+  .doc h2 {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+    margin-bottom: 16px;
+    font-size: clamp(24px, 3.5vw, 30px);
+    color: var(--eg-navy);
+  }
+  .n {
+    font-family: var(--eg-font-mono);
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: 0;
+    color: var(--eg-indigo);
+  }
+  .doc p,
+  .doc ul,
+  .doc ol,
+  .doc dl,
+  .doc table,
+  .doc figure,
+  .doc .scroll {
+    margin: 0 0 16px;
+  }
+  .doc ul,
+  .doc ol {
+    padding-left: 22px;
+  }
+  .doc li + li {
+    margin-top: 8px;
+  }
+  .doc b {
+    color: var(--eg-navy);
+  }
+  .doc :not(pre) > code {
+    font-size: 0.88em;
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: var(--eg-surface);
+    border: 1px solid var(--eg-border);
+    color: var(--eg-navy);
+  }
+  .doc code {
+    font-variant-ligatures: none;
+  }
+  .doc h2 code {
+    font-size: 0.85em;
+  }
+
+  /* Write procedure: numbered pipeline. */
+  .doc .flow {
+    padding: 0;
+    list-style: none;
+    counter-reset: step;
+    border: 1px solid var(--eg-border);
+    border-radius: 12px;
+  }
+  .flow li {
+    counter-increment: step;
+    display: grid;
+    grid-template-columns: 112px 1fr;
+    gap: 16px;
+    margin: 0;
+    padding: 14px 18px;
+    border-top: 1px solid #eef0f3;
+  }
+  .doc .flow li + li {
+    margin-top: 0;
+  }
+  .flow li:first-child {
+    border-top: 0;
+  }
+  .flow b {
+    font-family: var(--eg-font-mono);
+    font-size: 14px;
+  }
+  .flow b::before {
+    content: counter(step) '  ';
+    color: var(--eg-indigo);
+    white-space: pre;
+  }
+  @media (max-width: 519px) {
+    .flow li {
+      grid-template-columns: 1fr;
+      gap: 4px;
+    }
+  }
+
+  /* SSH facts. */
+  .facts > div {
+    padding: 12px 0;
+    border-top: 1px solid #eef0f3;
+  }
+  .facts > div:first-child {
+    border-top: 0;
+    padding-top: 0;
+  }
+  dt {
+    font-weight: 600;
+    color: var(--eg-navy);
+  }
+  dd {
+    margin: 2px 0 0;
+  }
+
+  /* Tables. */
+  /* relative: keeps the absolutely positioned sr-only caption inside the scroll box */
+  .scroll {
+    position: relative;
+    overflow-x: auto;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 15px;
+  }
+  .grid {
+    min-width: 560px;
+  }
+  th,
+  td {
+    padding: 10px 12px;
+    border-top: 1px solid var(--eg-border);
+    text-align: left;
+    vertical-align: top;
+  }
+  thead th {
+    border-top: 0;
+    border-bottom: 2px solid var(--eg-border);
+    font-size: 13px;
+    font-weight: 600;
+    color: #475467;
+  }
+  tbody th {
+    font-weight: 600;
+    color: var(--eg-navy);
+    white-space: nowrap;
+  }
+  .kv {
+    max-width: 480px;
+  }
+  .grid td:last-child {
+    white-space: nowrap;
+  }
+  em {
+    font-style: normal;
+    font-weight: 600;
+    color: var(--eg-chg);
+  }
+
+  /* Key hierarchy: nested boxes. */
+  .keys ol {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .keys li {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+    padding: 14px 16px;
+    border: 1px solid var(--eg-border);
+    border-left: 3px solid var(--eg-indigo);
+    border-radius: 10px;
+    background: #fff;
+  }
+  .keys > ol > li {
+    background: var(--eg-surface);
+  }
+  .keys li li {
+    margin-top: 10px;
+  }
+  .keys li li li {
+    border-left-color: var(--eg-sec);
+    background: var(--eg-sec-bg);
+  }
+  .keys b {
+    font-family: var(--eg-font-mono);
+    font-size: 14px;
+  }
+  .keys span {
+    font-size: 15px;
+  }
+  figcaption {
+    margin-top: 10px;
+    font-size: 14px;
+    color: #475467;
+  }
+
+  /* Send link anatomy. */
+  .url {
+    padding: 18px;
+    border: 1px solid var(--eg-border);
+    border-radius: 12px;
+  }
+  .url-line {
+    font-family: var(--eg-font-mono);
+    font-variant-ligatures: none;
+    font-size: 15px;
+    word-break: break-all;
+  }
+  .url-line .srv {
+    border-bottom: 3px solid #98a2b3;
+  }
+  .url-line .frag {
+    border-bottom: 3px solid var(--eg-sec);
+    color: var(--eg-sec);
+    font-weight: 600;
+  }
+  .url-legend {
+    display: grid;
+    gap: 6px;
+    font-size: 14px;
+  }
+  .doc .url-legend p {
+    margin: 0;
+  }
+  .url-legend i {
+    display: inline-block;
+    width: 14px;
+    height: 3px;
+    margin-right: 8px;
+    vertical-align: middle;
+    background: #98a2b3;
+  }
+  .url-legend i.frag {
+    background: var(--eg-sec);
+  }
+</style>
