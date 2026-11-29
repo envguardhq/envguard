@@ -14,6 +14,11 @@ on:
     branches: [main]
     paths-ignore: ['**/*.md', 'docs/**', '.github/assets/**', '.cursor/**', 'CLA.md']
   workflow_dispatch:
+    inputs:
+      npm_only:
+        description: 'Only publish an existing release tag to npm (e.g. v1.0.0) – when the npm job of that release failed'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -27,6 +32,7 @@ env:
 
 jobs:
   version:
+    if: ${{ !inputs.npm_only }}
     runs-on: ubuntu-latest
     permissions:
       contents: write # release commit + tag
@@ -162,7 +168,8 @@ jobs:
   # must exist on npm and have this workflow set as its trusted publisher (docs/RELEASE.md).
   npm:
     needs: version
-    if: needs.version.outputs.sha != '' && vars.NPM_PUBLISH == 'true'
+    # a release just made, or (npm_only) an existing tag; always(): run although version is skipped for npm_only
+    if: always() && vars.NPM_PUBLISH == 'true' && (inputs.npm_only || (needs.version.result == 'success' && needs.version.outputs.sha != ''))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -170,7 +177,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.version.outputs.sha }}
+          ref: ${{ inputs.npm_only || needs.version.outputs.sha }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -182,9 +189,13 @@ jobs:
       - name: Publish
         env:
           VERSION: ${{ needs.version.outputs.version }}
+          NPM_ONLY: ${{ inputs.npm_only }}
         run: |
+          if [ -n "$NPM_ONLY" ]; then
+            case "$NPM_ONLY" in v[0-9]*.[0-9]*.[0-9]*) VERSION="${NPM_ONLY#v}" ;; *) echo "::error::npm_only must be a release tag like v1.0.0"; exit 1 ;; esac
+          fi
           test "$(node packages/cli/dist/index.js --version)" = "$VERSION" # the bundle carries the released version
           npm install -g npm@^11.5.1 # trusted publishing needs npm 11.5.1+
           mkdir -p out
           pnpm --filter @envguardhq/cli pack --pack-destination "$PWD/out"
-          npm publish out/envguardhq-cli-*.tgz --access public
+          npm publish ./out/envguardhq-cli-*.tgz --access public # ./ – without it npm reads out/x as a GitHub repo
