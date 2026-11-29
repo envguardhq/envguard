@@ -1,6 +1,6 @@
 {
   "name": "@envguardhq/core",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "private": true,
   "license": "AGPL-3.0-only",
   "description": "EnvGuard core: YAML schema, manifest, CST .env parser, diff, migrations, secret generator. No I/O.",
