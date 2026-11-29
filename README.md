@@ -134,7 +134,9 @@ pnpm docker:seed   # demo: admin, project shop-backend, versions 1.2.0 and 1.30.
 
 ## Documentation
 
-The guides are currently in Slovak. English translations are planned.
+English documentation, guides and the CLI reference: **[envguardhq.github.io/envguard](https://envguardhq.github.io/envguard/)**.
+
+The guides below are currently in Slovak. English translations are planned.
 
 | Guide | What's inside |
 | --- | --- |

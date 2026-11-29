@@ -6,9 +6,14 @@ interface Props {
   /** Describes what is on screen, in words. */
   alt: string;
   caption: string;
+  /** Spans both columns of the home page's shot grid (container: max 1136 px of content, 24 px gap). */
+  wide?: boolean;
 }
 
-const { src, alt, caption } = Astro.props;
+const { src, alt, caption, wide = false } = Astro.props;
+const sizes = wide
+  ? '(min-width: 1200px) 1136px, (min-width: 720px) calc(100vw - 64px), calc(100vw - 32px)'
+  : '(min-width: 1200px) 556px, (min-width: 720px) calc(50vw - 44px), calc(100vw - 32px)';
 ---
 
 <figure class="shot">
@@ -16,7 +21,7 @@ const { src, alt, caption } = Astro.props;
     src={src}
     alt={alt}
     widths={[640, 960, 1440, 2160]}
-    sizes="(min-width: 1200px) 1100px, (min-width: 720px) 50vw, 100vw"
+    sizes={sizes}
     loading="lazy"
     decoding="async"
   />

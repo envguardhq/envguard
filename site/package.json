@@ -8,6 +8,7 @@
     "examples": "node scripts/check-examples.mjs",
     "preview": "astro preview",
     "shots": "node scripts/shots.mjs",
+    "smoke": "node scripts/smoke.mjs",
     "test": "node --test \"test/**/*.test.ts\""
   },
   "dependencies": {

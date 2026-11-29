@@ -1,0 +1,137 @@
+<!doctype html>
+<!--
+  Source of site/public/og.png (1200×630). Re-render from the repo root after editing:
+  node --input-type=module -e "import {chromium} from 'playwright'; const b = await chromium.launch({channel: process.env.PLAYWRIGHT_CHANNEL || undefined}); const p = await b.newPage({viewport: {width: 1200, height: 630}, deviceScaleFactor: 1}); await p.goto('file://' + process.cwd() + '/site/scripts/og.html'); await p.evaluate(() => document.fonts.ready); await p.screenshot({path: 'site/public/og.png'}); await b.close()"
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      @font-face {
+        font-family: 'Space Grotesk';
+        font-weight: 700;
+        src: url('../node_modules/@fontsource/space-grotesk/files/space-grotesk-latin-700-normal.woff2') format('woff2');
+      }
+      @font-face {
+        font-family: 'Inter Variable';
+        font-weight: 100 900;
+        src: url('../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2') format('woff2');
+      }
+      @font-face {
+        font-family: 'JetBrains Mono Variable';
+        font-weight: 100 800;
+        src: url('../node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2') format('woff2');
+      }
+      html,
+      body {
+        margin: 0;
+        width: 1200px;
+        height: 630px;
+        overflow: hidden;
+        background: #0b1220;
+        color: #fff;
+        font-family: 'Inter Variable', sans-serif;
+      }
+      .grid {
+        position: absolute;
+        inset: 0;
+        padding: 18px 0 0 0;
+        font: 15px/30px 'JetBrains Mono Variable', monospace;
+        color: rgba(255, 255, 255, 0.07);
+        white-space: nowrap;
+      }
+      .grid b {
+        font-weight: 400;
+      }
+      .add { color: #6ee7a8; }
+      .chg { color: #fdba74; }
+      .ren { color: #a5b4fc; }
+      .rem { color: #fca5a5; text-decoration: line-through; }
+      .sec { color: #c4b5fd; }
+      .scrim {
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(to bottom, transparent 65%, #0b1220 88%), radial-gradient(ellipse 760px 520px at 36% 56%, rgba(11, 18, 32, 0.94) 50%, transparent);
+      }
+      .copy {
+        position: absolute;
+        left: 80px;
+        top: 72px;
+        right: 80px;
+        display: flex;
+        flex-direction: column;
+        gap: 28px;
+      }
+      .badge {
+        align-self: flex-start;
+        margin: 0;
+        padding: 6px 16px;
+        border-radius: 999px;
+        border: 1px solid #243049;
+        background: #141c2e;
+        color: #c7d2fe;
+        font-size: 20px;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+      }
+      h1 {
+        margin: 0;
+        max-width: 15ch;
+        font: 700 76px/1.08 'Space Grotesk', sans-serif;
+        letter-spacing: -0.02em;
+      }
+      h1 code {
+        font-family: 'JetBrains Mono Variable', monospace;
+        font-size: 0.9em;
+        font-weight: 600;
+        color: #a5b4fc;
+      }
+      .foot {
+        position: absolute;
+        left: 80px;
+        right: 80px;
+        bottom: 56px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 22px;
+        color: #c9d1dd;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="grid" aria-hidden="true">
+      <div>APP_ENV&nbsp;&nbsp;&nbsp;<b class="add">+ MAILER</b>&nbsp;&nbsp;&nbsp;DATABASE_URL&nbsp;&nbsp;&nbsp;REDIS_URL&nbsp;&nbsp;&nbsp;CACHE_DRIVER&nbsp;&nbsp;&nbsp;<b class="sec">• APP_KEY</b>&nbsp;&nbsp;&nbsp;SESSION_TTL&nbsp;&nbsp;&nbsp;SMTP_PORT&nbsp;&nbsp;&nbsp;TZ</div>
+      <div>&nbsp;&nbsp;LOG_LEVEL&nbsp;&nbsp;&nbsp;SMTP_HOST&nbsp;&nbsp;&nbsp;S3_BUCKET&nbsp;&nbsp;&nbsp;CDN_URL&nbsp;&nbsp;&nbsp;OAUTH_CLIENT_ID&nbsp;&nbsp;&nbsp;PORT&nbsp;&nbsp;&nbsp;HOST&nbsp;&nbsp;&nbsp;<b class="chg">~ SESSION_TTL</b>&nbsp;&nbsp;&nbsp;APP_URL</div>
+      <div>WORKER_CONCURRENCY&nbsp;&nbsp;&nbsp;MAIL_FROM&nbsp;&nbsp;&nbsp;S3_REGION&nbsp;&nbsp;&nbsp;ELASTIC_URL&nbsp;&nbsp;&nbsp;APP_DEBUG&nbsp;&nbsp;&nbsp;DB_POOL_SIZE&nbsp;&nbsp;&nbsp;JWT_SECRET&nbsp;&nbsp;&nbsp;<b class="add">+ SENTRY_DSN</b></div>
+      <div>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;ALLOWED_ORIGINS&nbsp;&nbsp;&nbsp;RATE_LIMIT_RPM&nbsp;&nbsp;&nbsp;QUEUE_DRIVER&nbsp;&nbsp;&nbsp;SMTP_USER&nbsp;&nbsp;&nbsp;STRIPE_PUBLIC_KEY&nbsp;&nbsp;&nbsp;APP_ENV&nbsp;&nbsp;&nbsp;REDIS_URL</div>
+      <div>&nbsp;SESSION_SECRET&nbsp;&nbsp;&nbsp;CDN_URL&nbsp;&nbsp;&nbsp;TZ&nbsp;&nbsp;&nbsp;PORT&nbsp;&nbsp;&nbsp;OTEL_EXPORTER_ENDPOINT&nbsp;&nbsp;&nbsp;MAILER&nbsp;&nbsp;&nbsp;LOG_LEVEL&nbsp;&nbsp;&nbsp;<b class="ren">→ SMTP_HOST</b></div>
+      <div>&nbsp;&nbsp;&nbsp;DATABASE_URL&nbsp;&nbsp;&nbsp;HOST&nbsp;&nbsp;&nbsp;S3_BUCKET&nbsp;&nbsp;&nbsp;FEATURE_NEW_CHECKOUT&nbsp;&nbsp;&nbsp;APP_URL&nbsp;&nbsp;&nbsp;SMTP_PORT&nbsp;&nbsp;&nbsp;ENCRYPTION_KEY&nbsp;&nbsp;&nbsp;CACHE_DRIVER</div>
+      <div>AWS_ACCESS_KEY_ID&nbsp;&nbsp;&nbsp;MAIL_FROM&nbsp;&nbsp;&nbsp;APP_DEBUG&nbsp;&nbsp;&nbsp;S3_REGION&nbsp;&nbsp;&nbsp;ELASTIC_URL&nbsp;&nbsp;&nbsp;TZ&nbsp;&nbsp;&nbsp;JWT_SECRET&nbsp;&nbsp;&nbsp;<b class="sec">• PAYMENT_API_KEY</b></div>
+      <div>&nbsp;&nbsp;&nbsp;&nbsp;QUEUE_DRIVER&nbsp;&nbsp;&nbsp;SMTP_USER&nbsp;&nbsp;&nbsp;PORT&nbsp;&nbsp;&nbsp;OAUTH_CLIENT_SECRET&nbsp;&nbsp;&nbsp;HOST&nbsp;&nbsp;&nbsp;RATE_LIMIT_RPM&nbsp;&nbsp;&nbsp;APP_ENV&nbsp;&nbsp;&nbsp;CDN_URL&nbsp;&nbsp;&nbsp;<b class="chg">~ LOG_LEVEL</b></div>
+      <div>&nbsp;&nbsp;REDIS_URL&nbsp;&nbsp;&nbsp;DB_POOL_SIZE&nbsp;&nbsp;&nbsp;MAILER&nbsp;&nbsp;&nbsp;S3_BUCKET&nbsp;&nbsp;&nbsp;SESSION_TTL&nbsp;&nbsp;&nbsp;APP_URL&nbsp;&nbsp;&nbsp;TZ&nbsp;&nbsp;&nbsp;WORKER_CONCURRENCY&nbsp;&nbsp;&nbsp;<b class="add">+ QUEUE_DRIVER</b></div>
+      <div>ALLOWED_ORIGINS&nbsp;&nbsp;&nbsp;SMTP_HOST&nbsp;&nbsp;&nbsp;APP_DEBUG&nbsp;&nbsp;&nbsp;PORT&nbsp;&nbsp;&nbsp;CACHE_DRIVER&nbsp;&nbsp;&nbsp;ENCRYPTION_KEY&nbsp;&nbsp;&nbsp;MAIL_FROM&nbsp;&nbsp;&nbsp;HOST&nbsp;&nbsp;&nbsp;<b class="rem">LEGACY_CACHE</b></div>
+      <div>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;DATABASE_URL&nbsp;&nbsp;&nbsp;S3_REGION&nbsp;&nbsp;&nbsp;STRIPE_PUBLIC_KEY&nbsp;&nbsp;&nbsp;LOG_LEVEL&nbsp;&nbsp;&nbsp;SESSION_SECRET&nbsp;&nbsp;&nbsp;APP_ENV&nbsp;&nbsp;&nbsp;SENTRY_DSN&nbsp;&nbsp;&nbsp;TZ</div>
+      <div>&nbsp;JWT_SECRET&nbsp;&nbsp;&nbsp;REDIS_URL&nbsp;&nbsp;&nbsp;CDN_URL&nbsp;&nbsp;&nbsp;APP_URL&nbsp;&nbsp;&nbsp;OTEL_EXPORTER_ENDPOINT&nbsp;&nbsp;&nbsp;SMTP_PORT&nbsp;&nbsp;&nbsp;PORT&nbsp;&nbsp;&nbsp;QUEUE_DRIVER&nbsp;&nbsp;&nbsp;HOST</div>
+      <div>&nbsp;&nbsp;&nbsp;SMTP_USER&nbsp;&nbsp;&nbsp;ELASTIC_URL&nbsp;&nbsp;&nbsp;MAILER&nbsp;&nbsp;&nbsp;DB_POOL_SIZE&nbsp;&nbsp;&nbsp;FEATURE_NEW_CHECKOUT&nbsp;&nbsp;&nbsp;APP_DEBUG&nbsp;&nbsp;&nbsp;RATE_LIMIT_RPM&nbsp;&nbsp;&nbsp;S3_BUCKET</div>
+      <div>SESSION_TTL&nbsp;&nbsp;&nbsp;CACHE_DRIVER&nbsp;&nbsp;&nbsp;APP_ENV&nbsp;&nbsp;&nbsp;TZ&nbsp;&nbsp;&nbsp;MAIL_FROM&nbsp;&nbsp;&nbsp;WORKER_CONCURRENCY&nbsp;&nbsp;&nbsp;LOG_LEVEL&nbsp;&nbsp;&nbsp;APP_URL&nbsp;&nbsp;&nbsp;SMTP_HOST&nbsp;&nbsp;&nbsp;PORT</div>
+      <div>&nbsp;&nbsp;DATABASE_URL&nbsp;&nbsp;&nbsp;HOST&nbsp;&nbsp;&nbsp;REDIS_URL&nbsp;&nbsp;&nbsp;OAUTH_CLIENT_ID&nbsp;&nbsp;&nbsp;S3_REGION&nbsp;&nbsp;&nbsp;ENCRYPTION_KEY&nbsp;&nbsp;&nbsp;CDN_URL&nbsp;&nbsp;&nbsp;APP_DEBUG&nbsp;&nbsp;&nbsp;MAILER&nbsp;&nbsp;&nbsp;TZ</div>
+      <div>JWT_SECRET&nbsp;&nbsp;&nbsp;SMTP_PORT&nbsp;&nbsp;&nbsp;QUEUE_DRIVER&nbsp;&nbsp;&nbsp;ALLOWED_ORIGINS&nbsp;&nbsp;&nbsp;SESSION_SECRET&nbsp;&nbsp;&nbsp;PORT&nbsp;&nbsp;&nbsp;DB_POOL_SIZE&nbsp;&nbsp;&nbsp;ELASTIC_URL&nbsp;&nbsp;&nbsp;HOST&nbsp;&nbsp;&nbsp;APP_ENV</div>
+      <div>&nbsp;&nbsp;&nbsp;&nbsp;MAIL_FROM&nbsp;&nbsp;&nbsp;APP_URL&nbsp;&nbsp;&nbsp;S3_BUCKET&nbsp;&nbsp;&nbsp;STRIPE_PUBLIC_KEY&nbsp;&nbsp;&nbsp;LOG_LEVEL&nbsp;&nbsp;&nbsp;CACHE_DRIVER&nbsp;&nbsp;&nbsp;TZ&nbsp;&nbsp;&nbsp;SENTRY_DSN&nbsp;&nbsp;&nbsp;REDIS_URL&nbsp;&nbsp;&nbsp;PORT</div>
+      <div>&nbsp;CDN_URL&nbsp;&nbsp;&nbsp;SMTP_USER&nbsp;&nbsp;&nbsp;APP_DEBUG&nbsp;&nbsp;&nbsp;WORKER_CONCURRENCY&nbsp;&nbsp;&nbsp;HOST&nbsp;&nbsp;&nbsp;MAILER&nbsp;&nbsp;&nbsp;SESSION_TTL&nbsp;&nbsp;&nbsp;DATABASE_URL&nbsp;&nbsp;&nbsp;APP_ENV&nbsp;&nbsp;&nbsp;TZ</div>
+      <div>&nbsp;&nbsp;&nbsp;RATE_LIMIT_RPM&nbsp;&nbsp;&nbsp;S3_REGION&nbsp;&nbsp;&nbsp;PORT&nbsp;&nbsp;&nbsp;OTEL_EXPORTER_ENDPOINT&nbsp;&nbsp;&nbsp;SMTP_HOST&nbsp;&nbsp;&nbsp;JWT_SECRET&nbsp;&nbsp;&nbsp;APP_URL&nbsp;&nbsp;&nbsp;ELASTIC_URL&nbsp;&nbsp;&nbsp;HOST</div>
+      <div>QUEUE_DRIVER&nbsp;&nbsp;&nbsp;ENCRYPTION_KEY&nbsp;&nbsp;&nbsp;LOG_LEVEL&nbsp;&nbsp;&nbsp;CDN_URL&nbsp;&nbsp;&nbsp;DB_POOL_SIZE&nbsp;&nbsp;&nbsp;REDIS_URL&nbsp;&nbsp;&nbsp;MAIL_FROM&nbsp;&nbsp;&nbsp;APP_DEBUG&nbsp;&nbsp;&nbsp;TZ&nbsp;&nbsp;&nbsp;S3_BUCKET</div>
+      <div>&nbsp;&nbsp;SESSION_SECRET&nbsp;&nbsp;&nbsp;PORT&nbsp;&nbsp;&nbsp;APP_ENV&nbsp;&nbsp;&nbsp;MAILER&nbsp;&nbsp;&nbsp;ALLOWED_ORIGINS&nbsp;&nbsp;&nbsp;HOST&nbsp;&nbsp;&nbsp;SMTP_PORT&nbsp;&nbsp;&nbsp;SESSION_TTL&nbsp;&nbsp;&nbsp;CACHE_DRIVER&nbsp;&nbsp;&nbsp;APP_URL</div>
+    </div>
+    <div class="scrim"></div>
+    <div class="copy">
+      <img src="../src/assets/logo-dark.svg" alt="EnvGuard" width="225" height="48" />
+      <p class="badge">Self-hosted · Open source</p>
+      <h1>Keep your <code>.env</code> in sync with every release.</h1>
+    </div>
+    <div class="foot">
+      <span>Schema in code · immutable manifest per version · safe sync</span>
+      <span>envguardhq.github.io/envguard</span>
+    </div>
+  </body>
+</html>
