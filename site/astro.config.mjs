@@ -51,6 +51,8 @@ export default defineConfig({
         }),
       ],
       head: [
+        // Starlight emits the other og:/twitter: tags; the share image is the marketing pages' one (src/layouts/Base.astro).
+        { tag: 'meta', attrs: { property: 'og:image', content: `${SITE_URL}${BASE}/og.png` } },
         {
           // `/docs/#search` (the "Search docs" link on non-docs pages) opens the search dialog.
           // The button is enabled only once <site-search> upgrades, so wait for it.
