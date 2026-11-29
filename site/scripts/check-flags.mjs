@@ -55,8 +55,10 @@ function codeOf(text) {
 }
 
 const STOP = /^(\||\|\||&&|;|\)|>|<|2>|#.*)$/;
-// envguard in command position: line start, after a shell operator, after a case arm `3|4)`, or after then/do/else
-const INVOCATION = /(?:^\s*|[;&|(]\s*|\)\s+|\b(?:then|do|else)\s+)(?:envguard|npx\s+(?:--yes\s+)?@envguardhq\/cli(?:@\S+)?)[ \t]+(\S.*)$/;
+/** Every `envguard <word>` (or `npx @envguardhq/cli <word>`) on a line, wherever it stands (YAML `run:`, `- `, `VAR=1 …`). */
+const INVOCATION = /(?<![\w./-])(?:envguard|npx\s+(?:--yes\s+)?@envguardhq\/cli(?:@\S+)?)[ \t]+(?=(\S[^\n]*))/g;
+/** Command position: line start, after a shell operator, a case arm `3|4)`, then/do/else, or a YAML `run:` / `- `. */
+const COMMAND_POSITION = /(?:^\s*|[;&|(]\s*|\)\s+|\b(?:then|do|else)\s+|^\s*(?:-\s+|run:\s+|-\s+run:\s+))$/;
 
 const problems = [];
 let checked = 0;
@@ -65,32 +67,33 @@ for (const file of files) {
   const text = readFileSync(join(docsDir, file), 'utf8');
   for (const { line, code } of codeOf(text)) {
     for (const [offset, codeLine] of code.split('\n').entries()) {
-      const m = INVOCATION.exec(codeLine);
-      if (!m) continue;
-      const where = `${file}:${line + offset}`;
-      const tokens = [];
-      for (const t of m[1].trim().split(/\s+/)) {
-        if (STOP.test(t) || t.startsWith('#')) break;
-        tokens.push(t.replace(/;$/, ''));
-      }
-      const [first = ''] = tokens;
-      if (first.startsWith('-')) {
-        if (!GLOBAL_FLAGS.has(first)) problems.push(`${where}: envguard ${first} is not a global flag`);
+      for (const m of codeLine.matchAll(INVOCATION)) {
+        const where = `${file}:${line + offset}`;
+        const commandPosition = COMMAND_POSITION.test(codeLine.slice(0, m.index));
+        const tokens = [];
+        for (const t of m[1].trim().split(/\s+/)) {
+          if (STOP.test(t) || t.startsWith('#')) break;
+          tokens.push(t.replace(/;$/, ''));
+          if (t.endsWith(';')) break; // `envguard check --quiet; then …`
+        }
+        const [first = ''] = tokens;
+        if (!commands.has(first)) {
+          // outside command position this is prose or another tool's argument ("another envguard run", "-U envguard -d")
+          if (!commandPosition) continue;
+          if (first.startsWith('-')) {
+            if (!GLOBAL_FLAGS.has(first)) problems.push(`${where}: envguard ${first} is not a global flag`);
+            checked++;
+          } else if (/^[a-z]+$/.test(first)) problems.push(`${where}: unknown command envguard ${first}`);
+          continue;
+        }
+        const sub = SUBCOMMANDS[first] && tokens[1] === SUBCOMMANDS[first] ? `${first} ${tokens[1]}` : first;
+        const known = helpFor(sub);
+        for (const t of tokens.slice(1)) {
+          const flag = /^--[a-z][a-z0-9-]*/.exec(t)?.[0];
+          if (flag && flag !== '--help' && !known.has(flag)) problems.push(`${where}: envguard ${sub} has no ${flag}`);
+        }
         checked++;
-        continue;
       }
-      if (!/^[a-z]+$/.test(first)) continue; // prose such as "added by envguard 0.1.0"
-      if (!commands.has(first)) {
-        problems.push(`${where}: unknown command envguard ${first}`);
-        continue;
-      }
-      const sub = SUBCOMMANDS[first] && tokens[1] === SUBCOMMANDS[first] ? `${first} ${tokens[1]}` : first;
-      const known = helpFor(sub);
-      for (const t of tokens.slice(1)) {
-        const flag = /^--[a-z][a-z0-9-]*/.exec(t)?.[0];
-        if (flag && flag !== '--help' && !known.has(flag)) problems.push(`${where}: envguard ${sub} has no ${flag}`);
-      }
-      checked++;
     }
   }
 }

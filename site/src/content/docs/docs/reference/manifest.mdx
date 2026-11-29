@@ -14,7 +14,7 @@ envguard export --version 2.5.0 --publish   # and uploads it to the registry
 
 ## Example
 
-Abridged output of `envguard export --version 2.5.0` for a schema with one rename and one removal:
+Output of `envguard export --version 2.5.0` for a schema with one rename and one removal, abridged (some variables left out, `sha256` shortened):
 
 ```json
 {
@@ -34,7 +34,7 @@ Abridged output of `envguard export --version 2.5.0` for a schema with one renam
     { "since": "2.5.0", "rename": "MAIL_HOST", "to": "SMTP_HOST" },
     { "since": "2.5.0", "remove": "DEBUG", "reason": "Use LOG_LEVEL" }
   ],
-  "sha256": "a47a498940e9ffad291d4e1e4316408ad4d68e1756637f9c21287ed5ea1d4c55"
+  "sha256": "a47a498940e9…"
 }
 ```
 

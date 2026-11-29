@@ -30,7 +30,8 @@ A full `deploy.sh` is in [Deploy integration](/docs/guides/deploy/).
 | `sync` | `0` after a successful write and re-check, `3` when input is missing without a terminal, `4` for an invalid `--set`/`--answers`/vault value, `6`, `7`, `8`, `9` |
 | `schema lint` | `0`, `5` (with `--strict`), `2` for schema errors |
 | `export` | `0`, `2` for schema errors or a missing `--version`; with `--publish` also `6` and `8` |
-| `diff`, `config list`, `init`, `codegen` | `0`, `2`, `7` (`diff` when a manifest is not found) |
+| `diff` | `0`, `2`, `6` (profile over SSH, or registry unreachable), `7` (manifest not found), `8` (registry refused the token) |
+| `config list`, `init`, `codegen` | `0`, `2` |
 | `send`, `login` | `0`, `2`, `6`, `8` |
 
 Every command returns `2` for invalid flags or configuration and `1` for an unexpected error.

@@ -36,7 +36,7 @@ Register the URIs shown in the panel in your IdP:
 - The first SSO sign-in creates the account (just in time) with the role from the group mapping, or the default role. Without a match and without a default role there is no access. Without a trusted e-mail no account is created.
 - At every SSO sign-in the role follows the matching group. SSO never creates or changes an **admin**: admins are local accounts or accounts linked by the admin.
 - Accounts are identified by provider and subject (`sub`), never by e-mail alone. Linking an existing account by e-mail is off by default and never links into an admin or a disabled account.
-- Any user can link their own account to the IdP from **My account → Link my account**, which proves both sides.
+- A signed-in user can link their own account to the IdP (**Link my account** next to the provider). It asks for a fresh second factor and then a sign-in at the IdP, which proves both sides.
 - MFA for SSO sessions is done by the IdP. Signing in to the same account with a password always requires EnvGuard's 2FA.
 - Sensitive actions (showing a vault value, creating tokens) ask the IdP to authenticate again and accept only a fresh sign-in of the same identity.
 - Signing out also signs out of the IdP when it supports it (RP-initiated logout). Google has no such endpoint; then only the EnvGuard session ends.

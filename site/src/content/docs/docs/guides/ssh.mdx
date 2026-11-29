@@ -41,10 +41,11 @@ host = alice@app1.example.com
 
 The driver runs the system `ssh` client, so it uses exactly what your deploy scripts already use: `~/.ssh/config`, the SSH agent, `ProxyJump`, ports and `known_hosts`. EnvGuard has no SSH settings of its own. The OpenSSH client that ships with Windows 10 and 11 works too.
 
-Host keys are checked as usual. EnvGuard never disables host key checking. Add the server to `known_hosts` before the first run, for example by connecting once with `ssh deploy@app1.example.com`, or in CI:
+Host keys are checked as usual. EnvGuard never disables host key checking. Add the server to `known_hosts` before the first run: connect once with `ssh deploy@app1.example.com` and compare the fingerprint with the one the server's admin reads with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. In CI, store the verified `known_hosts` line as a secret and write it before the deploy:
 
 ```bash
-ssh-keyscan app1.example.com >> ~/.ssh/known_hosts   # then compare the fingerprint with the server's
+mkdir -p ~/.ssh
+printf '%s\n' "$SSH_KNOWN_HOSTS" >> ~/.ssh/known_hosts   # the pinned host key, never fetched blindly at deploy time
 ```
 
 ## What the server needs

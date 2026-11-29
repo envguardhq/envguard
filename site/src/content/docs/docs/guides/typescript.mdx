@@ -77,7 +77,11 @@ Commit `src/env.ts` and regenerate it whenever `env.schema.yaml` changes, for ex
 { "scripts": { "prebuild": "envguard codegen --lang ts --out src/env.ts" } }
 ```
 
-Only TypeScript is supported. PHP and WordPress projects call `envguard check --profile local` at startup or in the deploy script; a PHP generator is on the roadmap.
+Only TypeScript is supported. PHP and WordPress projects call `envguard check --profile local` at startup or in the deploy script.
+
+## On the roadmap
+
+A loader generator for PHP.
 
 ## Related
 
