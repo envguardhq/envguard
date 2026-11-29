@@ -37,6 +37,8 @@ SENTRY_DSN:
 PAYMENT_API_KEY:
   kind: string
   pattern: ^sk_(live|test)_
+  description: |                           # plain text, shown in the Schema Inspector and in JSDoc
+    Stripe key. Live key only in prod; staging and local use sk_test_.
   source: vault:payments/gateway           # value comes from the vault
 
 $migrations:
@@ -61,11 +63,14 @@ Each top-level key is a variable name as it appears in `.env`: letters, digits a
 | `generate` | no, `secret` only | `sync` generates a missing value: `hex:N`, `base64:N`, `base64url:N` (N random bytes), `alnum:N` (N characters) or `uuid` (UUIDv4). Existing values are never replaced. |
 | `label` | no | Short human name, shown by `sync` and the web UI. |
 | `hint` | no | Help text shown when asking for the value. |
+| `description` | no | Longer plain text (line breaks are kept, no Markdown) about what the variable does. Shown in the [Schema Inspector](/docs/guides/local-ui/) and added to the JSDoc of [generated TypeScript](/docs/guides/typescript/). Not available inside `env` overrides. |
 | `placeholder` | no | Example shown in the empty input field. |
 | `env` | no | Per-environment overrides of `required` and `default`, see [Per-environment overrides](#per-environment-overrides). |
 | `source` | no | `vault:<path>`: `sync` takes the value from the EnvGuard vault. See [Vault](/docs/guides/vault/). |
 | `since` | no | Version that added the variable. Shown in the Release Diff. |
 | `deprecated` | no | Version or note. `sync` offers to comment the variable out. |
+
+`description` is part of the manifest and therefore of its `sha256`: changing only a description is a new version, and an older CLI drops the field and computes a different hash for the same version, so a second publish gets a 409. Publish with a CLI that knows the field.
 
 A `default` must itself be a valid value (for `select`, one of the `options`). A field EnvGuard does not know produces a warning and is ignored.
 

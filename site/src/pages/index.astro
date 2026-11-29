@@ -6,6 +6,7 @@ import Terminal from '../components/Terminal.astro';
 import DarkCode from '../components/DarkCode.astro';
 import Shot from '../components/Shot.astro';
 import releaseDiff from '../assets/shots/ReleaseDiff.webp';
+import schema from '../assets/shots/Schema.webp';
 import inspector from '../assets/shots/Inspector.webp';
 import projects from '../assets/shots/Projects.webp';
 import vault from '../assets/shots/Vault.webp';
@@ -188,16 +189,18 @@ const exitTone = (code: number) => (code === 0 ? 'add' : code >= 3 && code <= 5 
   <section id="screenshots" class="section" aria-labelledby="shots-title">
     <div class="container">
       <p class="eyebrow">Screenshots</p>
-      <h2 id="shots-title">Release Diff, Inspector, Vault and audit log</h2>
+      <h2 id="shots-title">Release Diff, Schema, Inspector, Vault and audit log</h2>
       <div class="shots">
-        <div class="wide">
-          <Shot
-            wide
-            src={releaseDiff}
-            alt="Release Diff screen for the shop-backend project, upgrading from v1.2.0 to v1.30.0. Counters show 3 added, 4 changed, 1 renamed and 1 removed variable, and a deploy readiness panel offers the sync command and an operator checklist. Below, the added variables MAILER, QUEUE_DRIVER and SENTRY_DSN are listed with their options."
-            caption="Release Diff: what the move to a new version brings"
-          />
-        </div>
+        <Shot
+          src={releaseDiff}
+          alt="Release Diff screen for the shop-backend project, upgrading from v1.2.0 to v1.30.0. Counters show 3 added, 4 changed, 1 renamed and 1 removed variable, and a deploy readiness panel offers the sync command and an operator checklist. Below, the added variables MAILER, QUEUE_DRIVER and SENTRY_DSN are listed with their options."
+          caption="Release Diff: what the move to a new version brings"
+        />
+        <Shot
+          src={schema}
+          alt="Schema Inspector for shop-backend v1.30.0. A table lists the 11 variables alphabetically with type, required and value columns; PAYMENT_API_KEY is selected, and the detail panel shows its description, its rules in plain words (vault source, format, since 1.2.0) and a YAML snippet."
+          caption="Schema Inspector: every variable of a version, with its rules in plain words"
+        />
         <Shot
           src={inspector}
           alt="Environment Inspector comparing a local .env at v1.30.0 with a prod .env at v1.2.0. Variables are listed with their status: different, missing in prod, or only in prod. Secret values appear only as short fingerprints, and passwords inside URLs are masked."
@@ -606,11 +609,6 @@ const exitTone = (code: number) => (code === 0 ? 'add' : code >= 3 && code <= 5 
   }
   .shots > * {
     min-width: 0;
-  }
-  @media (min-width: 720px) {
-    .wide {
-      grid-column: 1 / -1;
-    }
   }
 
   /* Why ------------------------------------------------------------------- */

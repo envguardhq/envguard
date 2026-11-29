@@ -37,13 +37,14 @@ docker compose --profile app down        # zastaví; dáta ostanú
 1. **Prihlásenie** `admin@envguard.local` + heslo zo seedu → nové heslo → naskenuj QR kód → kód z aplikácie.
 2. **Prehľad** – projekt, posledná aktivita, expirujúce tokeny.
 3. **Release Diff** – 1.2.0 → 1.30.0: pridané, zmenené, premenované (MAIL_HOST → SMTP_HOST), odstránené.
-4. **Tokeny** – nový deploy token (vyžiada kód 2FA); token sa ukáže len raz.
-5. **Systém → Nastaviť zálohu kľúča** – A: obnovovací kľúč `EGRK1-…` (ulož si ho, prepíš 2 skupiny), alebo B: 5 častí `EGRS1-…`, z ktorých ľubovoľné 3 obnovia kľúč (na overenie vlož 3). Potom vyskúšaj v Systéme **Skúšku obnovy**.
-6. **Vault** – zapni vault pre `shop-backend`, klikni na navrhnutú cestu `payments/gateway`, ulož hodnotu (napr. `sk_live_test_123`). **Zobraziť** vyžiada 2FA a po 30 s hodnotu skryje. Verzie a návrat na starú verziu.
-7. **Používatelia** – pridaj používateľa (dostane dočasné heslo), zmeň rolu, zablokuj.
-8. **Audit log** – všetko vyššie, bez hodnôt.
-9. **Send** – jednorazový odkaz na súbor alebo text; šifruje sa v prehliadači, kľúč je len za `#`. Otvor ho v anonymnom okne – načítanie stránky odkaz nespotrebuje, až tlačidlo Zobraziť; druhé otvorenie hlási „Odkaz už bol použitý“. Voliteľne **heslo navyše** (príjemca ho zadá na stránke; zlé heslo odkaz nespotrebuje). Súkromný kľúč (`BEGIN … PRIVATE KEY`) má vynútené 1 otvorenie, ≤ 24 h a heslo.
-10. **Môj účet** (klik na meno vľavo dole) – pridaj **passkey** (Touch ID, Windows Hello, bezpečnostný kľúč), odhlás sa a prihlás sa cez „Prihlásiť sa cez passkey“. Passkey funguje aj namiesto kódu v dialógu 2FA.
+4. **Schéma** (Schema Inspector) – všetky premenné jednej verzie abecedne, prepínač verzie, filtre (secrets, vault, generované, nové, zastarané), v detaile popis (`description`), pravidlá slovami, prepisy podľa prostredia a YAML. Predvolené hodnoty secretov sa neukážu.
+5. **Tokeny** – nový deploy token (vyžiada kód 2FA); token sa ukáže len raz.
+6. **Systém → Nastaviť zálohu kľúča** – A: obnovovací kľúč `EGRK1-…` (ulož si ho, prepíš 2 skupiny), alebo B: 5 častí `EGRS1-…`, z ktorých ľubovoľné 3 obnovia kľúč (na overenie vlož 3). Potom vyskúšaj v Systéme **Skúšku obnovy**.
+7. **Vault** – zapni vault pre `shop-backend`, klikni na navrhnutú cestu `payments/gateway`, ulož hodnotu (napr. `sk_live_test_123`). **Zobraziť** vyžiada 2FA a po 30 s hodnotu skryje. Verzie a návrat na starú verziu.
+8. **Používatelia** – pridaj používateľa (dostane dočasné heslo), zmeň rolu, zablokuj.
+9. **Audit log** – všetko vyššie, bez hodnôt.
+10. **Send** – jednorazový odkaz na súbor alebo text; šifruje sa v prehliadači, kľúč je len za `#`. Otvor ho v anonymnom okne – načítanie stránky odkaz nespotrebuje, až tlačidlo Zobraziť; druhé otvorenie hlási „Odkaz už bol použitý“. Voliteľne **heslo navyše** (príjemca ho zadá na stránke; zlé heslo odkaz nespotrebuje). Súkromný kľúč (`BEGIN … PRIVATE KEY`) má vynútené 1 otvorenie, ≤ 24 h a heslo.
+11. **Môj účet** (klik na meno vľavo dole) – pridaj **passkey** (Touch ID, Windows Hello, bezpečnostný kľúč), odhlás sa a prihlás sa cez „Prihlásiť sa cez passkey“. Passkey funguje aj namiesto kódu v dialógu 2FA.
 
 ## CLI proti lokálnemu serveru
 ```bash
@@ -57,6 +58,8 @@ $CLI sync --profile prod --to 1.30.0    # interaktívne; PAYMENT_API_KEY sa dopl
 $CLI diff --from 1.2.0 --to 1.30.0      # verzie z registra
 ```
 Po `sync` pošle CLI snapshot (len odtlačky) – v **Environment Inspector** uvidíš prod. Druhé prostredie: vytvor vo webe token pre `staging` a pridaj si do `tmp/local/shop-backend/.envguardrc` profil `[profile.staging]` s `path = ./staging.env` a `env = staging`.
+
+Lokálne UI bez servera: `$CLI ui` (v priečinku projektu) ponúka Release Diff, Environment Inspector aj **Schému** – popri exportovaných verziách aj rozpracovaný `env.schema.yaml` (s chybami schémy, ak ich má).
 
 Send z CLI (osobný token): `$CLI send cert.pem --expires 24h --views 1` vypíše odkaz; `--password` sa na heslo spýta v termináli (pri súkromnom kľúči sa pýta vždy).
 

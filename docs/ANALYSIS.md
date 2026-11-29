@@ -30,7 +30,7 @@ flowchart LR
   A[Kód aplikácie<br/>env.schema.yaml] -->|schéma| B[Release build v CI<br/>envguard export + publish]
   B -->|publish| C[Register manifestov<br/>verzie, tokeny, audit]
   C -->|stiahne manifest| E[envguard CLI<br/>check · sync · diff · ui]
-  C -->|API| F[Web UI<br/>Release Diff · Inspector]
+  C -->|API| F[Web UI<br/>Release Diff · Schema · Inspector]
   D[Deploy skript bash] -->|volá| E
   E -.->|lokálne| F
   G[.envguardrc<br/>profily, register, tokeny] -->|konfigurácia| E
@@ -44,7 +44,7 @@ CLI je jediná časť, ktorá sa dotýka hodnôt v `.env`; register a web pracuj
 | --- | --- | --- |
 | `@envguardhq/core` | Parser a validátor YAML schémy, codegen pre TypeScript, typy manifestu, CST parser `.env`, diff engine, migrácie, generátor secrets | `yaml` (YAML 1.2); žiadne I/O, beží aj v prehliadači |
 | `@envguardhq/cli` | Príkazy `init`, `export`, `codegen`, `schema lint`, `check`, `sync`, `diff`, `config`, `send`, `login`, `ui`; loader `.envguardrc`; drivery `file` a `ssh` (neskôr `api`) | core, `@clack/prompts`, `picocolors`, libsodium (len `send`) |
-| `@envguardhq/web` | React aplikácia (jeden bundle pre lokálny aj tímový režim): Release Diff, Environment Inspector, Vault, Send, používatelia, tokeny, audit, systém | core, libsodium (len Send), `@simplewebauthn/browser` |
+| `@envguardhq/web` | React aplikácia (jeden bundle pre lokálny aj tímový režim): Release Diff, Schema Inspector, Environment Inspector, Vault, Send, používatelia, tokeny, audit, systém | core, libsodium (len Send), `@simplewebauthn/browser` |
 | `@envguardhq/server` | REST API, používatelia a roly, tokeny, audit, snapshoty, vault, Send; servíruje aj web; príkaz `envguard-server` (`migrate`, `create-admin`, `seed-demo`, `recover`, `reset-2fa`, `serve`) | core, Hono, Drizzle + `pg`, libsodium, `@node-rs/argon2`, `otpauth`, `@simplewebauthn/server`, `shamir-secret-sharing` |
 
 ## Schéma (env.schema.yaml) a manifest
@@ -81,6 +81,8 @@ SENTRY_DSN:
 PAYMENT_API_KEY:
   kind: string
   pattern: ^sk_(live|test)_
+  description: |                         # voliteľný popis pre web a JSDoc
+    Kľúč k platobnej bráne Stripe. Ostrý kľúč len v prod, inde sk_test_.
   source: vault:payments/gateway         # hodnota z vaultu, keď bude zapnutý
 
 $migrations:
@@ -98,6 +100,7 @@ $migrations:
 | `pattern`, `min`, `max` | nie | Validácia |
 | `generate` | pri `secret` | `hex:32`, `base64:32`, `alnum:24`, `uuid` |
 | `label`, `hint`, `placeholder` | nie | Texty pre sync a web |
+| `description` | nie | Viacriadkový obyčajný text (bez Markdownu) o tom, čo premenná robí; zobrazí ho Schema Inspector a `codegen` ho dá do JSDoc. Nie je v override `env`. Je súčasťou manifestu, a teda aj jeho `sha256` – zmena samotného popisu je nová verzia; publikuj CLI, ktoré pole pozná (staršie CLI ho zahodí a vyrobí iný hash, druhý publish dostane 409) |
 | `env` | nie | Prepisy pre konkrétne prostredie |
 | `source` | nie | `vault:<cesta>` – hodnota z vaultu |
 | `since`, `deprecated` | nie | Verzia pridania alebo zastarania |
@@ -384,9 +387,11 @@ Každá tabuľka má primárny kľúč `(organization_id, id)` a cudzie kľúče
 | Režim | Spustenie | Čo vidí |
 | --- | --- | --- |
 | Lokálny | `envguard ui` otvorí `http://127.0.0.1:<port>` s jednorazovým kódom v URL (`#code=…`, 2 min, raz; stránka ho vymení za token – SEC-20) | Živé porovnanie lokál vs. ľubovoľný profil cez drivery CLI; funguje bez servera |
-| Tímový | Web na centrálnom serveri | Release Diff, posledné snapshoty prostredí a audit log |
+| Tímový | Web na centrálnom serveri | Release Diff, Schema Inspector, posledné snapshoty prostredí a audit log |
 
 Lokálny režim zodpovedá tomu, čo si žiada časť 3.3 návrhu, a dá sa dodatíš už vo fáze 2. Tímový režim prináša prehľad pre viac ľudí a patrí do fázy 3.
+
+**Schema Inspector** (`/schema`) je obrazovka len na čítanie: tabuľka premenných jednej verzie vľavo, detail vybranej premennej vpravo (popis, pravidlá slovami, prepisy podľa prostredia, úryvok YAML, odkaz do Release Diffu), pod tabuľkou migrácie. Premenné, prepisy prostredí aj migrácie (podľa `since`) sú zoradené **abecedne** v oboch režimoch – server ukladá manifest ako `jsonb`, ktorý poradie kľúčov nezachová, a jeho zachovanie by vyžadovalo migráciu DB. V lokálnom režime (`GET /api/schema`, len manifesty a `env.schema.yaml`, nikdy `.env`, vault ani snapshoty) ponúkne okrem exportovaných verzií aj **rozpracovanú** (`env.schema.yaml`; bez `sha256` a bez čísla verzie, „nové“ a „Od verzie“ sa počítajú voči poslednej exportovanej); chyby schémy (riadok, stĺpec, cesta, správa) ukáže namiesto tabuľky. V tímovom režime číta len `GET /api/v1/projects/:p/manifests` a `…/manifests/:version` (`manifest:read`), server sa nemení. **Predvolená hodnota citlivej premennej** (`kind: secret` alebo `source`, aj v prepise `env.<názov>`) sa nezobrazí nikdy: lokálne API ju z odpovede vynechá, tímové API vracia manifest celý, takže ju skrýva komponenta. Predvolené hodnoty typu `url` idú cez `maskUrlPassword`. Release Diff pri zmene popisu ukáže len „description: zmenený“ (EN „description: changed“).
 
 **Spustenie sync z webu** je možné len v lokálnom režime (`envguard ui`), kde web beží nad CLI a jeho drivermi. Akcia vyžaduje potvrdenie; pri profile s `confirm = true` aj napísanie názvu prostredia. Tímový web na serveri k cieľovým serverom prístup nemá a mať nebude – namiesto tlačidla zobrazí príkaz na skopírovanie. V tímovom režime Inspector porovnáva dve prostredia zo snapshotov (napr. staging vs. prod) len podľa stavu (`set`/`empty`/`missing`) – každé prostredie má vlastný kľúč odtlačkov, nastavené hodnoty dvoch prostredí sú „neporovnateľné“ (SEC-06).
 
@@ -736,6 +741,7 @@ Najväčšie riziko je rozsah: fáza 3 (server, tokeny, audit, web) je práce vi
 | 26. 11. 2026 | Send: heslo navyše a súkromné kľúče | Heslo obalí kľúč v odkaze (`#p=`, Argon2id); pri súkromnom kľúči je heslo, 1 otvorenie a ≤ 24 h povinné aj na serveri. |
 | 26. 11. 2026 | Jeden token na register v `~/.envguardrc` | Tvar ako npm: `//host/:_authToken`; `ENVGUARD_TOKEN` má prednosť. |
 | 29. 11. 2026 | Šifrovanie dát len cez libsodium; ostatné primitíva len z knižníc menovaných v analýze (spresňuje „kryptografia len cez libsodium“) | Vault, Send a tajomstvá TOTP šifruje libsodium XChaCha20-Poly1305. Mimo libsodium, lebo ich nemá: heslá argon2id (`@node-rs/argon2`), TOTP (`otpauth`), passkeys (`@simplewebauthn/server`), ID tokeny OIDC (`openid-client`), Shamir (`shamir-secret-sharing`), HMAC-SHA256 odtlačkov a webhookov a SHA-256 hash tokenov (WebCrypto / `node:crypto`). Žiadna vlastná kryptografia. |
+| 29. 11. 2026 | Schema Inspector a voliteľné pole schémy `description` | `description` je voliteľný reťazec premennej, súčasť manifestu a jeho `sha256` (zmena samotného popisu je nová verzia; publikuj novším CLI, ktoré pole pozná – staršie ho zahodí a vyrobí iný hash, druhý publish dostane 409). Schema Inspector beží v lokálnom `envguard ui` aj v tímovom webe (`manifest:read`), premenné sú abecedne, predvolené hodnoty citlivých premenných (`secret`, `source`) sa nezobrazia nikdy. |
 
 **Návrhy na schválenie** (implementované, ale menia alebo spresňujú predošlé rozhodnutia; do schválenia nie sú v tabuľke vyššie)
 

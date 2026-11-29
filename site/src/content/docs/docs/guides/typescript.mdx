@@ -53,6 +53,7 @@ export const env = loadEnv();          // reads process.env; throws EnvError if 
 `loadEnv` reads `process.env` by default; load `.env` into it first, for example with `node --env-file=.env`. Pass another object as the first argument, and `{ env: 'prod' }` as the second to apply the schema's `env:` overrides for that environment.
 
 - Defaults from the schema apply when a variable is missing or empty.
+- A variable's `label` and `hint` become the JSDoc of its property in `Env`, followed by the `description` from the schema (multi-line), so editors show them on hover.
 - Validation follows the same rules as `envguard check` (kinds, `pattern`, `min`, `max`, `options`).
 - `EnvError` lists every problem at once. Messages never contain the value.
 

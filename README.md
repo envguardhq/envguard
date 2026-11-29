@@ -49,7 +49,7 @@ flowchart LR
   M -->|--publish| R[(Registry<br/>envguard-server)]
   R --> C[envguard check / sync<br/>in the deploy script]
   C -->|lock · backup · atomic write| E[.env on the server<br/>file / ssh]
-  R --> W[Web UI<br/>Release Diff · Inspector · Vault]
+  R --> W[Web UI<br/>Release Diff · Schema · Inspector · Vault]
 ```
 
 1. **Schema**: `env.schema.yaml` is the single source of truth. Only the name and `kind` are required.
@@ -104,8 +104,8 @@ esac
 | | |
 | --- | --- |
 | **CLI** `envguard` | `init` (schema from an existing `.env`), `export`, `codegen` (TypeScript types), `schema lint`, `check`, `sync`, `diff`, `config`, `send`, `login`, `ui`. Drivers `file` and `ssh`. Nothing is installed on the server: it only needs POSIX tools (`sh`, `cat`, `cp`, `mv`, `rm`, `mkdir`, `rmdir`). |
-| **Local UI** `envguard ui` | Release Diff and Environment Inspector in the browser, without a server, bound to `127.0.0.1`. |
-| **Server & web** | Manifest registry, users and roles, deploy and personal tokens, 2FA (TOTP and passkeys), audit log, environment snapshots (HMAC fingerprints only, never values). English and Slovak. |
+| **Local UI** `envguard ui` | Release Diff, Schema Inspector and Environment Inspector in the browser, without a server, bound to `127.0.0.1`. |
+| **Server & web** | Manifest registry, users and roles, deploy and personal tokens, 2FA (TOTP and passkeys), audit log, a Schema Inspector over every published version, environment snapshots (HMAC fingerprints only, never values). English and Slovak. |
 | **Vault** | Encrypted secrets with versions and rollback. `sync` fetches them itself via `source: vault:…`. Reading or writing a value requires 2FA again. The vault is only enabled after you confirm a backup of the root key. |
 | **Send** | One-time links for a file or text. Encrypted in the browser. The key lives only after `#` in the URL, so the server never sees it. |
 

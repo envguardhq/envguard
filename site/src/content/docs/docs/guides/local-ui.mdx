@@ -1,6 +1,6 @@
 ---
 title: Local UI
-description: Run envguard ui for a Release Diff and Environment Inspector in the browser, bound to 127.0.0.1, without a server.
+description: Run envguard ui for a Release Diff, Schema Inspector and Environment Inspector in the browser, bound to 127.0.0.1, without a server.
 ---
 
 This page explains `envguard ui`, the local web UI that runs on your machine without any server.
@@ -21,10 +21,13 @@ The browser opens automatically in a terminal session; `--no-open` prints the UR
 ## What it shows
 
 - **Release Diff.** What moving from one version to another brings: added, changed, renamed and removed variables, and what a sync will do. Versions come from the project manifest and the older manifests in `history/` (add more directories with `--manifests <dir>`, repeatable).
+- **Schema Inspector.** Every variable of one version in a table (alphabetical), with the selected variable's description, its rules in plain words, per-environment overrides and a YAML snippet. Switch between versions, filter by secrets, vault, generated, new or deprecated, and search by name, label or description. It also offers the working copy, your current `env.schema.yaml`, and shows schema errors with line and column instead of the table. Defaults of secrets and vault-sourced variables are never shown. The screen reads only manifests and the schema, never a `.env`.
 - **Environment Inspector.** Your local `.env` compared with any profile, local or over SSH: different, missing, extra. Secrets appear only as short fingerprints; passwords inside URLs are masked.
 - **Sync.** You can run a sync from the UI. It asks for confirmation, and for a profile with `confirm = true` you type the environment name.
 
 ![Release Diff in the local UI for shop-backend from v1.2.0 to v1.30.0: counters for added, changed, renamed and removed variables, a deploy readiness panel with the sync command, and the list of added variables with their options.](../../../../assets/shots/ReleaseDiff.webp)
+
+![Schema Inspector in the local UI for shop-backend v1.30.0: a table of variables with type, required and value columns on the left, and on the right the selected PAYMENT_API_KEY with its description, rules in plain words (vault source, format) and a YAML snippet.](../../../../assets/shots/Schema.webp)
 
 ![Environment Inspector comparing a local .env with a prod .env: each variable is marked as different, missing in prod or only in prod; secret values appear only as short fingerprints.](../../../../assets/shots/Inspector.webp)
 
@@ -38,7 +41,7 @@ Stop it with Ctrl+C.
 
 ## Team mode
 
-The same UI runs on the EnvGuard server for a team, with the Release Diff from the registry, the last known state of every environment (from snapshots, fingerprints only), the vault and the audit log. The server cannot reach your servers, so it never runs a sync; it shows the command to copy instead. See [Self-hosting the server](/docs/guides/self-hosting/).
+The same UI runs on the EnvGuard server for a team, with the Release Diff and the Schema Inspector over every published version from the registry, the last known state of every environment (from snapshots, fingerprints only), the vault and the audit log. The server cannot reach your servers, so it never runs a sync; it shows the command to copy instead. See [Self-hosting the server](/docs/guides/self-hosting/).
 
 ## Related
 

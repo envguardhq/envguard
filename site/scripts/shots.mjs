@@ -4,7 +4,7 @@
  * Needs the root `pnpm build` (packages/cli/dist, packages/server/dist).
  *
  * Part A (always): demo data from examples/shop-backend in a temp dir, the real `envguard ui`
- *   -> ReleaseDiff.webp, Inspector.webp
+ *   -> ReleaseDiff.webp, Schema.webp, Inspector.webp
  * Part B (--team, needs the docker compose PostgreSQL on 127.0.0.1:5433; server on SHOTS_PORT, default 8099, so `pnpm docker:up` on 8080 can stay running): a separate database
  *   `envguard_shots` (re-created every run; the developer's `envguard` database is never touched),
  *   seed-demo, the real server on the host, login with password + TOTP
@@ -105,6 +105,9 @@ async function partA(demo) {
   await page.click('text=Release Diff');
   await page.waitForSelector('text=What the upgrade brings');
   await shot(page, 'ReleaseDiff', 'text=Variable changes');
+  await page.getByRole('link', { name: 'Schema', exact: true }).click(); // in-app navigation keeps the session token
+  await page.getByRole('row', { name: /PAYMENT_API_KEY/ }).click();
+  await shot(page, 'Schema', '[data-ready="schema"]');
   await page.click('text=Environment Inspector');
   await shot(page, 'Inspector', '[data-ready="inspector"]');
   await page.context().close();
