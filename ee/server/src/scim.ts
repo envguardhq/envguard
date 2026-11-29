@@ -9,7 +9,7 @@ import { and, asc, count, eq, isNull, sql } from 'drizzle-orm';
 import type { Context, Hono } from 'hono';
 import {
   UUID, fail, hashPassword, revokeSessions, scimTokens, users, type AppCtx, type Ctx, type Env,
-} from '@envguard/server';
+} from '@envguardhq/server';
 import { requireEnterprise, requireWritable } from './guard.js';
 
 const CORE_USER = 'urn:ietf:params:scim:schemas:core:2.0:User';

@@ -7,7 +7,7 @@
 import { basename, resolve } from 'node:path';
 import { readFileSync } from 'node:fs';
 import pc from 'picocolors';
-import { createFingerprinter, isSensitive, parse as parseEnv, readHeader, type EnvDocument, maskUrlPassword, resolveSpec, validateValue, warnings as envWarnings, type Manifest, type VarSpec } from '@envguard/core';
+import { createFingerprinter, isSensitive, parse as parseEnv, readHeader, type EnvDocument, maskUrlPassword, resolveSpec, validateValue, warnings as envWarnings, type Manifest, type VarSpec } from '@envguardhq/core';
 import { parse } from '../args.js';
 import { context } from '../context.js';
 import { ExitCode } from '../exit-codes.js';

@@ -4,7 +4,7 @@
  * Exit codes: unreachable → 6, 401/403 → 8, manifest/version not found → 7.
  */
 import { hostname } from 'node:os';
-import { createFingerprinter, entriesOf, getValue, parseManifest, type EnvDocument, type Manifest } from '@envguard/core';
+import { createFingerprinter, entriesOf, getValue, parseManifest, type EnvDocument, type Manifest } from '@envguardhq/core';
 import type { Context } from './context.js';
 import { ExitCode } from './exit-codes.js';
 import { CliError } from './io.js';

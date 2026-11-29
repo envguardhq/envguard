@@ -435,6 +435,8 @@
   "scopeManifestRead": "read manifests",
   "scopeVaultRead": "read the vault during sync",
   "selfHosted": "Self-hosted · {edition}",
+  "sourceCode": "Source code (AGPL-3.0)",
+  "thirdPartyLicences": "Third-party licences",
   "serverDb": "Server and database",
   "serverVersion": "Server version",
   "setupPasswordText": "The account has a temporary password. Choose your own.",

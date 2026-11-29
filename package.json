@@ -13,7 +13,7 @@
     "test:watch": "vitest",
     "typecheck": "pnpm -r typecheck",
     "build": "pnpm -r build",
-    "build:bin": "pnpm -r build && pnpm --filter @envguard/cli build:bin",
+    "build:bin": "pnpm -r build && pnpm --filter @envguardhq/cli build:bin",
     "ui:shot": "pnpm build && node scripts/ui-shot.mjs",
     "local:up": "node scripts/local.mjs up",
     "local:seed": "node scripts/local.mjs seed",

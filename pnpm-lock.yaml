@@ -203,10 +203,10 @@ importers:
 
   ee/server:
     dependencies:
-      '@envguard/core':
+      '@envguardhq/core':
         specifier: workspace:*
         version: link:../../packages/core
-      '@envguard/server':
+      '@envguardhq/server':
         specifier: workspace:*
         version: link:../../packages/server
       drizzle-orm:
@@ -237,7 +237,7 @@ importers:
       '@clack/prompts':
         specifier: ^1.9.0
         version: 1.9.0
-      '@envguard/core':
+      '@envguardhq/core':
         specifier: workspace:*
         version: link:../core
       libsodium-wrappers-sumo:
@@ -255,7 +255,7 @@ importers:
 
   packages/server:
     dependencies:
-      '@envguard/core':
+      '@envguardhq/core':
         specifier: workspace:*
         version: link:../core
       '@hono/node-server':
@@ -332,7 +332,7 @@ importers:
         specifier: ^19.3.1
         version: 19.3.1(react@19.3.1)
     devDependencies:
-      '@envguard/core':
+      '@envguardhq/core':
         specifier: workspace:*
         version: link:../core
       '@tailwindcss/vite':

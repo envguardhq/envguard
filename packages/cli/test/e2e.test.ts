@@ -16,7 +16,7 @@ beforeAll(() => {
   const r = spawnSync('pnpm', ['-r', 'build'], { cwd: repo, encoding: 'utf8' });
   expect(r.status, r.stderr).toBe(0);
   if (hasBun) {
-    const b = spawnSync('pnpm', ['--filter', '@envguard/cli', 'build:bin'], { cwd: repo, encoding: 'utf8' });
+    const b = spawnSync('pnpm', ['--filter', '@envguardhq/cli', 'build:bin'], { cwd: repo, encoding: 'utf8' });
     expect(b.status, b.stderr).toBe(0);
   }
 }, 120_000);

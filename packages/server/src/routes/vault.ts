@@ -6,7 +6,7 @@
  */
 import { and, desc, eq } from 'drizzle-orm';
 import type { Hono } from 'hono';
-import { compareVersions, parseManifest, resolveSpec, validateValue, validateValueCode, type VarSpec } from '@envguard/core';
+import { compareVersions, parseManifest, resolveSpec, validateValue, validateValueCode, type VarSpec } from '@envguardhq/core';
 import { manifests, projects, snapshots, users, vaultValues } from '../db/schema.js';
 import { fail, type AppCtx, type Ctx, type Env, type ProjectAccess } from '../http.js';
 import { ANY_ENV } from '../access.js';

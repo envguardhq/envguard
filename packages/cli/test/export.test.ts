@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { parseManifest } from '@envguard/core';
+import { parseManifest } from '@envguardhq/core';
 import { run, tmpTree } from './helpers.js';
 
 const example = readFileSync(join(import.meta.dirname, '../../../examples/shop-backend/env.schema.yaml'), 'utf8');

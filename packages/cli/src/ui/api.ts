@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import {
   annotateDiff, checkEnv, DiffBackwardsError, resolveSpec, compareEnvs, compareVersions, createFingerprinter, diffManifests, parse as parseEnv, parseManifest, readHeader,
   isSensitive, traceMigrations, validateValue, validateValueCode, type Manifest,
-} from '@envguard/core';
+} from '@envguardhq/core';
 import { profileNames } from '../config.js';
 import { configPath, type Context } from '../context.js';
 import { ExitCode } from '../exit-codes.js';

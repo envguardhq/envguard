@@ -1,6 +1,6 @@
 /** Release Diff in team mode: manifests from the server, the diff computed by core in the browser (same code as the CLI). */
 import { useCallback, useEffect, useState } from 'react';
-import { annotateDiff, parseManifest, type Manifest } from '@envguard/core';
+import { annotateDiff, parseManifest, type Manifest } from '@envguardhq/core';
 import { ReleaseDiff } from '../ReleaseDiff.js';
 import type { Info, ReleaseDiffResponse } from '../types.js';
 import { Message, Loader } from '../ui.js';

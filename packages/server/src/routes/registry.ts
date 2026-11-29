@@ -2,7 +2,7 @@
 import { and, eq } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import { compareVersions, diffManifests, isVersion, manifestHash, parseManifest, type Manifest } from '@envguard/core';
+import { compareVersions, diffManifests, isVersion, manifestHash, parseManifest, type Manifest } from '@envguardhq/core';
 import { manifests } from '../db/schema.js';
 import { fail, isUniqueViolation, type AppCtx, type Env } from '../http.js';
 

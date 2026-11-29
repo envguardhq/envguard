@@ -1,5 +1,5 @@
 {
-  "name": "@envguard/ee-server",
+  "name": "@envguardhq/ee-server",
   "version": "0.1.0",
   "license": "SEE LICENSE IN ../LICENSE",
   "private": true,
@@ -7,12 +7,12 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "bundle": "esbuild src/index.ts --bundle --platform=node --target=node24 --format=esm --outfile=bundle/server.mjs --external:@node-rs/argon2 --external:pg-native --alias:@envguard/server=../../packages/server/src/lib.ts --alias:@envguard/core=../../packages/core/src/index.ts --banner:js=\"import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);\" --legal-comments=none --minify-whitespace --minify-syntax",
+    "bundle": "esbuild src/index.ts --bundle --platform=node --target=node24 --format=esm --outfile=bundle/server.mjs --external:@node-rs/argon2 --external:pg-native --alias:@envguardhq/server=../../packages/server/src/lib.ts --alias:@envguardhq/core=../../packages/core/src/index.ts --banner:js=\"import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);\" --legal-comments=none --minify-whitespace --minify-syntax",
     "license": "esbuild src/license-tool.ts --bundle --platform=node --target=node24 --format=esm --outfile=dist/license-tool.mjs --log-level=warning --banner:js=\"import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);\" && node dist/license-tool.mjs"
   },
   "dependencies": {
-    "@envguard/core": "workspace:*",
-    "@envguard/server": "workspace:*",
+    "@envguardhq/core": "workspace:*",
+    "@envguardhq/server": "workspace:*",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.22",
     "libsodium-wrappers": "^0.8.4",

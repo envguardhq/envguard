@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { manifestHash, parseManifest } from '@envguard/core';
+import { manifestHash, parseManifest } from '@envguardhq/core';
 import { hashToken } from '../src/tokens.js';
 import { auditEvents, projects } from '../src/db/schema.js';
 import { MANIFEST_1_2, manifestJson, setup } from './helpers.js';

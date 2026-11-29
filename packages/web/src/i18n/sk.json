@@ -439,6 +439,8 @@
   "scopeManifestRead": "čítať manifesty",
   "scopeVaultRead": "čítať vault pri sync",
   "selfHosted": "Self-hosted · {edition}",
+  "sourceCode": "Zdrojový kód (AGPL-3.0)",
+  "thirdPartyLicences": "Licencie tretích strán",
   "serverDb": "Server a databáza",
   "serverVersion": "Verzia servera",
   "setupPasswordText": "Účet má dočasné heslo. Zvoľ si vlastné.",

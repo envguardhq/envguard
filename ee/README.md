@@ -6,7 +6,7 @@ Tento priečinok má vlastnú proprietárnu licenciu ([LICENSE](LICENSE), podľa
 
 ## Štruktúra
 
-- `ee/server` – vstupný bod Enterprise servera (`src/index.ts`): jadro + rozšírenie podľa licencie. Bundle: `pnpm --filter @envguard/ee-server bundle` (používa ho Dockerfile).
+- `ee/server` – vstupný bod Enterprise servera (`src/index.ts`): jadro + rozšírenie podľa licencie. Bundle: `pnpm --filter @envguardhq/ee-server bundle` (používa ho Dockerfile).
 - `src/license.ts` – formát a overenie licencie, `src/extension.ts` – licencia → edícia, `src/trusted-keys.ts` – dôveryhodné verejné kľúče.
-- `src/license-tool.ts` – vystavenie licencií (offline): `pnpm --filter @envguard/ee-server license keygen --out <súbor>` a `license sign --key <súbor> --customer "…" --expires 2027-12-31 [--users 50]`.
+- `src/license-tool.ts` – vystavenie licencií (offline): `pnpm --filter @envguardhq/ee-server license keygen --out <súbor>` a `license sign --key <súbor> --customer "…" --expires 2027-12-31 [--users 50]`.
 - Jadro (`packages/`) nikdy neimportuje `ee/`. Detail: `docs/ANALYSIS.md` → Licencia.

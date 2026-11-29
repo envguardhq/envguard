@@ -42,10 +42,10 @@ CLI je jediná časť, ktorá sa dotýka hodnôt v `.env`; register a web pracuj
 
 | Balík | Obsah | Závislosti |
 | --- | --- | --- |
-| `@envguard/core` | Parser a validátor YAML schémy, codegen pre TypeScript, typy manifestu, CST parser `.env`, diff engine, migrácie, generátor secrets | `yaml` (YAML 1.2); žiadne I/O, beží aj v prehliadači |
-| `@envguard/cli` | Príkazy `init`, `export`, `codegen`, `schema lint`, `check`, `sync`, `diff`, `config`, `send`, `login`, `ui`; loader `.envguardrc`; drivery `file` a `ssh` (neskôr `api`) | core, `@clack/prompts`, `picocolors`, libsodium (len `send`) |
-| `@envguard/web` | React aplikácia (jeden bundle pre lokálny aj tímový režim): Release Diff, Environment Inspector, Vault, Send, používatelia, tokeny, audit, systém | core, libsodium (len Send), `@simplewebauthn/browser` |
-| `@envguard/server` | REST API, používatelia a roly, tokeny, audit, snapshoty, vault, Send; servíruje aj web; príkaz `envguard-server` (`migrate`, `create-admin`, `seed-demo`, `recover`, `reset-2fa`, `serve`) | core, Hono, Drizzle + `pg`, libsodium, `@node-rs/argon2`, `otpauth`, `@simplewebauthn/server`, `shamir-secret-sharing` |
+| `@envguardhq/core` | Parser a validátor YAML schémy, codegen pre TypeScript, typy manifestu, CST parser `.env`, diff engine, migrácie, generátor secrets | `yaml` (YAML 1.2); žiadne I/O, beží aj v prehliadači |
+| `@envguardhq/cli` | Príkazy `init`, `export`, `codegen`, `schema lint`, `check`, `sync`, `diff`, `config`, `send`, `login`, `ui`; loader `.envguardrc`; drivery `file` a `ssh` (neskôr `api`) | core, `@clack/prompts`, `picocolors`, libsodium (len `send`) |
+| `@envguardhq/web` | React aplikácia (jeden bundle pre lokálny aj tímový režim): Release Diff, Environment Inspector, Vault, Send, používatelia, tokeny, audit, systém | core, libsodium (len Send), `@simplewebauthn/browser` |
+| `@envguardhq/server` | REST API, používatelia a roly, tokeny, audit, snapshoty, vault, Send; servíruje aj web; príkaz `envguard-server` (`migrate`, `create-admin`, `seed-demo`, `recover`, `reset-2fa`, `serve`) | core, Hono, Drizzle + `pg`, libsodium, `@node-rs/argon2`, `otpauth`, `@simplewebauthn/server`, `shamir-secret-sharing` |
 
 ## Schéma (env.schema.yaml) a manifest
 
@@ -452,7 +452,7 @@ Hlavné pravidlo: raw hodnota secretu nikdy neopustí pamäť CLI – ani na obr
 
 ## Prihlásenie do administrácie a edície
 
-Základná edícia **Community** má lokálne účty s heslom a 2FA. **Enterprise** pridáva SSO (OIDC a SAML), automatickú správu účtov z firemného adresára a rozšírený audit. Oficiálny image je Enterprise build (jadro + `ee/`) a bez licencie beží ako Community; Enterprise funkcie odomkne podpísaný licenčný kľúč. Čistý AGPL build bez `ee/` (`pnpm --filter @envguard/server bundle`) je vždy Community. *Spresnené 26. 11. 2026: pôvodne „ten istý kód“ – jadro pod AGPL nesmie `ee/` importovať, preto `ee/` pridáva vlastný vstupný bod.*
+Základná edícia **Community** má lokálne účty s heslom a 2FA. **Enterprise** pridáva SSO (OIDC a SAML), automatickú správu účtov z firemného adresára a rozšírený audit. Oficiálny image je Enterprise build (jadro + `ee/`) a bez licencie beží ako Community; Enterprise funkcie odomkne podpísaný licenčný kľúč. Čistý AGPL build bez `ee/` (`pnpm --filter @envguardhq/server bundle`) je vždy Community. *Spresnené 26. 11. 2026: pôvodne „ten istý kód“ – jadro pod AGPL nesmie `ee/` importovať, preto `ee/` pridáva vlastný vstupný bod.*
 
 | Funkcia | Community | Enterprise |
 | --- | --- | --- |
@@ -500,8 +500,8 @@ interface AuthProvider {
 - **Kto čo vidí:** zákazníka, platnosť a limit používateľov len admin (`/api/v1/system`). Verejný `GET /api/v1/edition` (odznak na prihlásení) vracia len názov edície.
 - **Limit používateľov** len upozorní (System, červený text) – nikdy neblokuje prihlásenie, nových používateľov ani deploy.
 - **Audit:** Community 90 dní; Enterprise bez limitu – aj po expirácii licencie (vypršaná licencia nikdy nemaže dáta).
-- **Vystavenie licencie** (offline, na stroji so súkromným kľúčom, nikdy na serveri zákazníka): `pnpm --filter @envguard/ee-server license keygen --out <súbor>` a `… license sign --key <súbor> --customer "…" --expires 2027-12-31 [--users 50]`.
-- **Hranica AGPL:** nič v `packages/` neimportuje `ee/` (test v `packages/server/test/edition.test.ts`). `ee/server` volá `main(argv, io, extension)` jadra cez `@envguard/server` (`src/lib.ts`, bez vedľajších efektov); rozšírenie je zatiaľ len `edition(now)` – ďalšie body napojenia (routy, `AuthProvider`, kontroly pred akciou) pribudnú s funkciami, ktoré ich potrebujú.
+- **Vystavenie licencie** (offline, na stroji so súkromným kľúčom, nikdy na serveri zákazníka): `pnpm --filter @envguardhq/ee-server license keygen --out <súbor>` a `… license sign --key <súbor> --customer "…" --expires 2027-12-31 [--users 50]`.
+- **Hranica AGPL:** nič v `packages/` neimportuje `ee/` (test v `packages/server/test/edition.test.ts`). `ee/server` volá `main(argv, io, extension)` jadra cez `@envguardhq/server` (`src/lib.ts`, bez vedľajších efektov); rozšírenie je zatiaľ len `edition(now)` – ďalšie body napojenia (routy, `AuthProvider`, kontroly pred akciou) pribudnú s funkciami, ktoré ich potrebujú.
 - Po expirácii platí 30-dňová lehota. Potom sa Enterprise nastavenia uzamknú len na čítanie, ale **deploye nikdy nezastaví**: `check` a `sync` fungujú ďalej a adminov to nevyhodí zo systému.
 - Model „open core“: jadro je pod **AGPL-3.0-only**, Enterprise kód v priečinku `ee/` má proprietárnu licenciu `ee/LICENSE` (predloha GitLab EE: zdrojový kód viditeľný, úpravy a vývoj/testovanie zadarmo, produkcia len s predplatným na počet používateľov; z Elastic License 2.0 zákaz obchádzať licenčný kľúč; zákaz ponúkať ako službu). Docker image nesie oba texty (`/app/LICENSE`, `/app/LICENSE.ee`). Keďže `ee/` ide spolu s jadrom pod inou licenciou, treba vlastniť autorské práva k celému jadru – od prvého externého príspevku sa vyžaduje CLA (`CLA.md`, podľa Apache ICLA 2.2: prispievateľ dáva držiteľovi práv – Ing. František Ferko – licenciu aj na iné, vrátane proprietárnych licencií). Podpis komentárom v PR cez CLA Assistant Lite (`.github/workflows/cla.yml`), podpisy na vetve `cla-signatures`.
 

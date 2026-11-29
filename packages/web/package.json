@@ -1,5 +1,5 @@
 {
-  "name": "@envguard/web",
+  "name": "@envguardhq/web",
   "version": "0.1.0",
   "license": "AGPL-3.0-only",
   "private": true,
@@ -7,7 +7,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && node ../../scripts/third-party-licenses.mjs ../cli/dist/web/THIRD_PARTY_LICENSES.txt",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
@@ -20,7 +20,7 @@
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@envguard/core": "workspace:*",
+    "@envguardhq/core": "workspace:*",
     "@tailwindcss/vite": "^4.3.5",
     "@types/react": "^19.3.1",
     "@types/react-dom": "^19.3.0",

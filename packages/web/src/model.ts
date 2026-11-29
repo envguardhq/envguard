@@ -1,5 +1,5 @@
 /** Pure view logic for the screens (tested in test/model.test.ts; components only render). */
-import { compareVersions, type ChangeAction } from '@envguard/core';
+import { compareVersions, type ChangeAction } from '@envguardhq/core';
 import type { CompareResponse, CompareRow, DiffRow, ProfileInfo, ReleaseDiffResponse } from './types.js';
 
 export const v = (version: string) => (version.startsWith('v') ? version : `v${version}`);

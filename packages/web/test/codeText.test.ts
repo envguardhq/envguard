@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { validateValue, validateValueCode, type VarSpec } from '@envguard/core';
+import { validateValue, validateValueCode, type VarSpec } from '@envguardhq/core';
 import { DICTS, codeText, reasonText } from '../src/i18n.js';
 
 describe('server error codes (code_<code>)', () => {

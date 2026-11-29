@@ -3,7 +3,7 @@
   "compilerOptions": {
     "rootDir": "../..",
     "types": ["node"],
-    "paths": { "@envguard/core": ["../core/src/index.ts"] }
+    "paths": { "@envguardhq/core": ["../core/src/index.ts"] }
   },
   "include": ["src", "test", "drizzle.config.ts"]
 }

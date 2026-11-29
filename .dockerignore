@@ -10,6 +10,7 @@ data
 docs
 examples
 scripts
+!scripts/third-party-licenses.mjs
 internal
 **/*.log
 **/.env

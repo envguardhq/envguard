@@ -4,7 +4,7 @@
  * When values are invalid and something is missing at the same time, 4 wins (sync fixes both).
  */
 import pc from 'picocolors';
-import { checkAction, checkEnv, parse as parseEnv, unknownEnvOverrides, warnings as envWarnings, type CheckItem, type CheckResult, type Manifest } from '@envguard/core';
+import { checkAction, checkEnv, parse as parseEnv, unknownEnvOverrides, warnings as envWarnings, type CheckItem, type CheckResult, type Manifest } from '@envguardhq/core';
 import { parse } from '../args.js';
 import { profileEnvs } from '../config.js';
 import { context } from '../context.js';

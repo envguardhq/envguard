@@ -12,7 +12,7 @@ import sodium from 'libsodium-wrappers';
 import {
   GRANT_ROLES, MAX_MS, SESSION_COOKIE, UUID, createSession, fail, hashPassword, identities, open, organizations, seal, sessionPrincipal,
   sessions, ssoProviders, users, uuidv7, type AppCtx, type Ctx, type Env, type GrantRole,
-} from '@envguard/server';
+} from '@envguardhq/server';
 import { requireEnterprise, requireWritable } from './guard.js';
 
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}$/;

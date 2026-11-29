@@ -3,6 +3,7 @@ import { codeText, type Lang } from '../i18n.js';
 import { startAuthentication } from '@simplewebauthn/browser';
 import { ApiFailure, api, ssoStart } from './api.js';
 import type { T } from './TeamApp.js';
+import { LegalLinks } from '../ui.js';
 import { ErrorText, Field, btn, input } from './ui.js';
 
 export function LangSwitch({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
@@ -42,7 +43,10 @@ export function AuthFrame({ t, lang, setLang, edition, children }: { t: T; lang:
             <li key={k} className="flex gap-2.5"><span className="text-[#4ADE80]">✓</span>{t(k)}</li>
           ))}
         </ul>
-        <span className="mt-auto text-xs text-[#8E9AB0]">{t('selfHosted', { edition: edition === 'enterprise' ? 'Enterprise' : 'Community' })}</span>
+        <div className="mt-auto flex flex-col gap-1.5 text-xs text-[#8E9AB0]">
+          <span>{t('selfHosted', { edition: edition === 'enterprise' ? 'Enterprise' : 'Community' })}</span>
+          <LegalLinks t={t} />
+        </div>
       </aside>
       <main className="flex-[1_1_480px] bg-white px-8 py-8 flex flex-col box-border">
         <div className="flex justify-end">

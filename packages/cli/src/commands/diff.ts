@@ -10,7 +10,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { hostname } from 'node:os';
 import pc from 'picocolors';
-import { compareEnvs, createFingerprinter, DiffBackwardsError, diffManifests, getValue, isVersion, parse as parseEnv, parseManifest, type CompareItem, type Manifest, type SideValue } from '@envguard/core';
+import { compareEnvs, createFingerprinter, DiffBackwardsError, diffManifests, getValue, isVersion, parse as parseEnv, parseManifest, type CompareItem, type Manifest, type SideValue } from '@envguardhq/core';
 import { parse } from '../args.js';
 import { context, type Context } from '../context.js';
 import { ExitCode } from '../exit-codes.js';

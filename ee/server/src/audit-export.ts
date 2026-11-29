@@ -10,7 +10,7 @@ import { isIP } from 'node:net';
 import { and, asc, eq, gt, lte, or } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import sodium from 'libsodium-wrappers';
-import { UUID, auditEvents, auditExports, fail, open, projects, seal, users, uuidv7, type AppCtx, type Ctx, type Env } from '@envguard/server';
+import { UUID, auditEvents, auditExports, fail, open, projects, seal, users, uuidv7, type AppCtx, type Ctx, type Env } from '@envguardhq/server';
 import { requireEnterprise, requireWritable } from './guard.js';
 
 const BATCH = 500;

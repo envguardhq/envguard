@@ -9,7 +9,7 @@ afterEach(async () => {
   server = undefined;
 });
 
-const statics = () => tmpTree({ 'index.html': '<!doctype html><title>EnvGuard</title>', 'assets/app.js': 'console.log(1)', '../secret.txt': 'nope' });
+const statics = () => tmpTree({ 'index.html': '<!doctype html><title>EnvGuard</title>', 'assets/app.js': 'console.log(1)', 'THIRD_PARTY_LICENSES.txt': 'MIT', '../secret.txt': 'nope' });
 
 async function start(api: ApiHandler = async () => ({ body: { ok: true } })) {
   server = await startUi({ staticDir: statics(), api });
@@ -31,6 +31,14 @@ function raw(s: UiServer, path: string, headers: Record<string, string> = {}, me
 }
 
 describe('envguard ui server', () => {
+  it('serves the third-party licences as plain text (linked from the menu)', async () => {
+    const s = await start();
+    const r = await raw(s, '/THIRD_PARTY_LICENSES.txt');
+    expect(r.status).toBe(200);
+    expect(r.headers['content-type']).toBe('text/plain; charset=utf-8');
+    expect(r.body).toBe('MIT');
+  });
+
   it('listens on 127.0.0.1 with a random port; the URL carries a one-time code, never the API token (SEC-20)', async () => {
     const s = await start();
     expect(s.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/#code=[A-Za-z0-9_-]{43}$/);

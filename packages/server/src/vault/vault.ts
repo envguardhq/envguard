@@ -5,7 +5,7 @@
  */
 import { createHmac, randomBytes, randomInt } from 'node:crypto';
 import { and, desc, eq, max } from 'drizzle-orm';
-import { createFingerprinter } from '@envguard/core';
+import { createFingerprinter } from '@envguardhq/core';
 import type { Db } from '../db/client.js';
 import { projects, vaultConfig, vaultKeys, vaultValues } from '../db/schema.js';
 import { aad, bundleGroups, encodeBundle, keyCheck, keyFromRecoveryText, newKey, open, ready, seal, splitKey, THRESHOLD, wipe } from './crypto.js';

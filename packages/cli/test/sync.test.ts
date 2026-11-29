@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { getValue, parse } from '@envguard/core';
+import { getValue, parse } from '@envguardhq/core';
 import type { SshRunner } from '../src/drivers/ssh.js';
 import type { Prompter } from '../src/prompter.js';
 import { run, tmpTree } from './helpers.js';

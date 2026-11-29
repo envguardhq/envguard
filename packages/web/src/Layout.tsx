@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { Key, Lang } from './i18n.js';
+import { LegalLinks } from './ui.js';
 
 export type Page = 'diff' | 'inspector';
 export interface NavItem {
@@ -166,6 +167,7 @@ export function Layout(props: {
                 </span>
               </div>
             )}
+            <LegalLinks t={t} className="px-2 text-side-dim" />
           </div>
         </div>
       </aside>

@@ -6,7 +6,7 @@ import { createProject, findProject } from '../admin.js';
 import { AUDIT_ACTIONS, ROLES, SCOPES, auditEvents, manifests, passkeys, projects, sessions, snapshots, tokens, users, vaultValues, type Role, type Scope } from '../db/schema.js';
 import { ENV, UUID, fail, isUniqueViolation, type AppCtx, type Ctx, type Env } from '../http.js';
 import { createToken, type TokenType } from '../tokens.js';
-import { compareVersions } from '@envguard/core';
+import { compareVersions } from '@envguardhq/core';
 import { VERSION } from '../version.js';
 import { auditRetentionDays } from '../edition.js';
 import { ANY_ENV, effectivePermissions, grantAllows, type Grant } from '../access.js';

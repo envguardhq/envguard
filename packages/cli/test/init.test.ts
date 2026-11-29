@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { loadSchema } from '@envguard/core';
+import { loadSchema } from '@envguardhq/core';
 import { guessKind } from '../src/commands/init.js';
 import { run, tmpTree } from './helpers.js';
 

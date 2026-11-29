@@ -14,7 +14,7 @@ Pred väčšou zmenou si prečítaj príslušnú sekciu analýzy. Ak sa niečo v
 - TypeScript (strict), Node.js LTS, pnpm workspaces, Vitest.
 - `packages/core` – bez I/O, beží aj v prehliadači (YAML schéma, manifest, CST parser `.env`, diff, migrácie, generátor secrets).
 - `packages/cli` – príkazy `init, export, codegen, check, sync, diff, send, login, ui`; drivery `file`, `ssh`.
-- `packages/web` (fáza 2b/3), `packages/server` (fáza 3), `ee/` – Enterprise kód (vlastná licencia). `ee/server` = vstupný bod Enterprise servera: volá `main(argv, io, extension)` jadra cez `@envguard/server` (`packages/server/src/lib.ts`). **Nič v `packages/` nesmie importovať `ee/`** (test hranice). Jadro: AGPL-3.0-only – nové závislosti len s kompatibilnou licenciou (MIT, ISC, BSD, Apache-2.0; nie SSPL/BUSL).
+- `packages/web` (fáza 2b/3), `packages/server` (fáza 3), `ee/` – Enterprise kód (vlastná licencia). `ee/server` = vstupný bod Enterprise servera: volá `main(argv, io, extension)` jadra cez `@envguardhq/server` (`packages/server/src/lib.ts`). **Nič v `packages/` nesmie importovať `ee/`** (test hranice). Jadro: AGPL-3.0-only – nové závislosti len s kompatibilnou licenciou (MIT, ISC, BSD, Apache-2.0; nie SSPL/BUSL).
 - Server: PostgreSQL **len** (žiadne SQLite), Drizzle ORM + drizzle-kit, Hono alebo Fastify.
 - Kryptografia **len** cez libsodium (XChaCha20-Poly1305). Žiadna vlastná kryptografia. Výnimky: WebAuthn (`@simplewebauthn/server`) a overenie ID tokenov OIDC (`openid-client`) – auditované knižnice, nič vlastné.
 

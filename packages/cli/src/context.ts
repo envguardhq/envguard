@@ -1,7 +1,7 @@
 /** Paths shared by commands: project root, schema and manifest (flags > .envguardrc > defaults). */
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
-import { loadSchema, type Schema } from '@envguard/core';
+import { loadSchema, type Schema } from '@envguardhq/core';
 import { loadConfig, type ConfigFlags, type LoadedConfig } from './config.js';
 import { ExitCode } from './exit-codes.js';
 import { CliError, type Io } from './io.js';

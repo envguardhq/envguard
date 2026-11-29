@@ -7,11 +7,11 @@
  */
 import { and, desc, eq, gt, isNotNull, lte, or, sql } from 'drizzle-orm';
 import type { Hono } from 'hono';
-import { isVersion, parseManifest } from '@envguard/core';
+import { isVersion, parseManifest } from '@envguardhq/core';
 import {
   ENV, ROLE_PERMISSIONS, UUID, approvalRequests, fail, grantAllows, loadGrants, manifests, organizations, projects, tokens, users, uuidv7,
   type AppCtx, type Ctx, type Env, type Intercepted,
-} from '@envguard/server';
+} from '@envguardhq/server';
 import { requireEnterprise, requireWritable } from './guard.js';
 
 const PENDING_MS = 24 * 3_600_000;

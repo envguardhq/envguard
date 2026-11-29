@@ -4,7 +4,7 @@
  * the trusted public keys (no call home). libsodium only (CLAUDE.md). Call after `sodium.ready`.
  */
 import sodium from 'libsodium-wrappers';
-import type { LicenseInfo } from '@envguard/server';
+import type { LicenseInfo } from '@envguardhq/server';
 
 export const PREFIX = 'EGL1';
 export const GRACE_DAYS = 30;

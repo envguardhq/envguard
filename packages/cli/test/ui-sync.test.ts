@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { getValue, parse } from '@envguard/core';
+import { getValue, parse } from '@envguardhq/core';
 import { localSh, SENTINEL, serve, serverLog, uiProject } from './ui-helpers.js';
 
 const ANSWER = 'answer-sentinel-0b7e';

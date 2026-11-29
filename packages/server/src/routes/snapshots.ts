@@ -7,7 +7,7 @@
 import { and, desc, eq } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import { isVersion } from '@envguard/core';
+import { isVersion } from '@envguardhq/core';
 import { projects, snapshots } from '../db/schema.js';
 import { ENV, fail, type AppCtx, type Ctx, type Env } from '../http.js';
 import { seesFingerprints } from './vault.js';

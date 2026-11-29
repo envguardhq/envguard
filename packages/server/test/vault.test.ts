@@ -3,7 +3,7 @@ import { existsSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'n
 import { and, eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
-import { createFingerprinter } from '@envguard/core';
+import { createFingerprinter } from '@envguardhq/core';
 import { auditEvents, projects, snapshots, vaultConfig, vaultKeys, vaultValues } from '../src/db/schema.js';
 import { decodeBundle } from '../src/vault/crypto.js';
 import { FileKeyProvider } from '../src/vault/keys.js';

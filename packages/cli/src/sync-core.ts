@@ -6,7 +6,7 @@
 import {
   applySync, checkEnv, generateSecret, getValue, parse as parseEnv, planSync, readHeader, serialize, set, UnsafeEditError,
   validateValue, warnings as envWarnings, type CheckResult, type EnvDocument, type GenerateSpec, type Manifest, type SyncPlan,
-} from '@envguard/core';
+} from '@envguardhq/core';
 import { exitCodeOf } from './commands/check.js';
 import type { ReadResult } from './drivers/types.js';
 import { ExitCode } from './exit-codes.js';

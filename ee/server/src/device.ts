@@ -5,7 +5,7 @@
  */
 import { createHash, randomBytes, randomInt } from 'node:crypto';
 import type { Hono } from 'hono';
-import { SCOPES, createToken, fail, type AppCtx, type Ctx, type Env, type Scope } from '@envguard/server';
+import { SCOPES, createToken, fail, type AppCtx, type Ctx, type Env, type Scope } from '@envguardhq/server';
 import { requireEnterprise } from './guard.js';
 
 export const DEVICE_PUBLIC = /^\/api\/v1\/auth\/device(\/token)?$/;

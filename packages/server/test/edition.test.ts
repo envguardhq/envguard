@@ -61,7 +61,8 @@ describe('AGPL boundary', () => {
         if (['node_modules', 'dist', 'bundle'].includes(name)) continue;
         const p = join(dir, name);
         if (statSync(p).isDirectory()) walk(p);
-        else if (/\.(ts|tsx|mts|js|mjs)$/.test(name) && /from\s+['"](@envguard\/ee[-/]|(\.\.\/)+ee\/)|import\(\s*['"](@envguard\/ee|(\.\.\/)+ee\/)/.test(readFileSync(p, 'utf8'))) offenders.push(p);
+        // from '…', import '…', import('…'), require('…') of the Enterprise package or a relative path into ee/
+        else if (/\.(ts|tsx|mts|js|mjs)$/.test(name) && /(?:\bfrom|\bimport|\bimport\(|\brequire\()\s*['"](?:@envguardhq\/ee[-/]|(?:\.\.\/)+ee\/)/.test(readFileSync(p, 'utf8'))) offenders.push(p);
       }
     };
     walk(root);

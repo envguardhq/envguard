@@ -8,7 +8,7 @@
     "types": ["vite/client"],
     "resolveJsonModule": true,
     "noEmit": true,
-    "paths": { "@envguard/core": ["../core/src/index.ts"] }
+    "paths": { "@envguardhq/core": ["../core/src/index.ts"] }
   },
   "include": ["src", "test", "vite.config.ts"]
 }

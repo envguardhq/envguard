@@ -1,5 +1,5 @@
 /** Shapes of the envguard ui JSON API (packages/cli/src/ui/api.ts). */
-import type { ChangeAction, CompareItem, ManifestChange, ReleaseDiff, VarSpec } from '@envguard/core';
+import type { ChangeAction, CompareItem, ManifestChange, ReleaseDiff, VarSpec } from '@envguardhq/core';
 
 export interface ProfileInfo {
   name: string;

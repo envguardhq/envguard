@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Enterprise entrypoint: the core server plus the licence-gated extension. Without a valid licence it behaves as Community.
 import sodium from 'libsodium-wrappers';
-import { main, nodeIo } from '@envguard/server';
+import { main, nodeIo } from '@envguardhq/server';
 import { enterprise, licenseSourceFrom } from './extension.js';
 import { TRUSTED_LICENSE_KEYS } from './trusted-keys.js';
 

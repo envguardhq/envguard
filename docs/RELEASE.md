@@ -8,9 +8,26 @@
 | Artefakt | Kam | Poznámka |
 | --- | --- | --- |
 | Docker image `envguard-server` (Enterprise build, bez licencie beží ako Community) | `ghcr.io/envguardhq/envguard-server:X.Y.Z` (+ `:latest`, ak to nie je pre-release) | `linux/amd64` + `linux/arm64` |
-| CLI ako samostatný spustiteľný súbor (Bun `--compile`) | GitHub Release `vX.Y.Z` | `linux-x64`, `linux-arm64` (glibc), `linux-*-musl` (Alpine, potrebuje `apk add libstdc++`), `darwin-x64`, `darwin-arm64` + `SHA256SUMS` + `LICENSE` |
+| CLI ako samostatný spustiteľný súbor (Bun `--compile`) | GitHub Release `vX.Y.Z` | `linux-x64`, `linux-arm64` (glibc), `linux-*-musl` (Alpine, potrebuje `apk add libstdc++`), `darwin-x64`, `darwin-arm64` + `SHA256SUMS` + `LICENSE` + `THIRD_PARTY_LICENSES.txt` |
+| npm balíky `@envguardhq/core` a `@envguardhq/cli` (s webom pre `envguard ui`) | npmjs.com, provenance cez trusted publishing | zapína repo premenná `NPM_PUBLISH=true` |
 
-Npm balík CLI zatiaľ **nie** – pôjde pod scope `@envguardhq` (scope `@envguard` na npm patrí inému projektu).
+Licencie závislostí: `scripts/third-party-licenses.mjs` zapíše texty licencií všetkých produkčných závislostí do
+`THIRD_PARTY_LICENSES.txt` – pri builde webu (je v npm balíku CLI, v `envguard ui`, v image ako `/app/THIRD_PARTY_LICENSES.txt`
+a na `/THIRD_PARTY_LICENSES.txt` servera) a pri binárkach. Licencia mimo povoleného zoznamu (MIT, ISC, BSD, Apache-2.0, …)
+build zastaví. Web má v menu aj na prihlásení odkaz na zdrojový kód (AGPL-3.0 §13) – `SOURCE_URL` v `packages/web/src/ui.tsx`.
+
+## npm
+
+Balíky sú pod scope `@envguardhq` (scope `@envguard` patrí inému projektu). Publikuje ich job `npm` cez **trusted
+publishing** (OIDC, bez tokenu, npm pridá provenance). Prvé nastavenie:
+
+1. Prvé publikovanie ručne (trusted publisher sa nastavuje pri existujúcom balíku): po vydaní, na commite s tagom,
+   `pnpm install && pnpm build`, potom `pnpm --filter @envguardhq/core publish --no-git-checks` a to isté pre `cli`
+   (najprv `core`). Potrebuje `npm login` a 2FA.
+2. npmjs.com → každý balík → Settings → **Trusted publisher** → GitHub Actions: organizácia `envguardhq`, repo
+   `envguard`, workflow `release.yml`.
+3. Repo premenná `NPM_PUBLISH=true` (`gh variable set NPM_PUBLISH -R envguardhq/envguard --body true`). Odvtedy každý
+   release publikuje aj na npm.
 
 ## Verzia
 
@@ -41,7 +58,6 @@ Change visibility.
 
 ## Pred prvým verejným vydaním
 
-- Licencie tretích strán: bundle servera má `--legal-comments=none` a image, web ani binárky nenesú `THIRD_PARTY_LICENSES`.
-- Názov a ochranná známka (EnvGuard je na npm/GitHub obsadený), potom npm balík.
+- Názov a ochranná známka (EnvGuard je na npm/GitHub obsadený).
 - Repo verejné (inak sú vydania aj image dostupné len členom organizácie).
 - macOS binárky nie sú podpísané ani notarizované – stiahnuté prehliadačom ich Gatekeeper zablokuje (`curl` nie).

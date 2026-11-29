@@ -5,8 +5,8 @@
     "noEmit": true,
     "types": ["node"],
     "paths": {
-      "@envguard/server": ["../../packages/server/src/lib.ts"],
-      "@envguard/core": ["../../packages/core/src/index.ts"]
+      "@envguardhq/server": ["../../packages/server/src/lib.ts"],
+      "@envguardhq/core": ["../../packages/core/src/index.ts"]
     }
   },
   "include": ["src", "test"]

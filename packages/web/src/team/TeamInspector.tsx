@@ -5,7 +5,7 @@
  * so instead of a sync button it shows the command to run.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { isSensitive, parseManifest, type Manifest } from '@envguard/core';
+import { isSensitive, parseManifest, type Manifest } from '@envguardhq/core';
 import { pickEnvs, snapshotRows, syncCommand, type SnapshotItem } from '../model.js';
 import { Badge, Message, PageHeader, Loader } from '../ui.js';
 import { Select } from '../Select.js';

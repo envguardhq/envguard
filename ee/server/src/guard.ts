@@ -1,5 +1,5 @@
 /** Licence checks for Enterprise routes (docs/ANALYSIS.md → Licencia). */
-import { fail, type AppCtx } from '@envguard/server';
+import { fail, type AppCtx } from '@envguardhq/server';
 
 /** Enterprise is active (valid, grace or expired licence). Reading Enterprise settings needs only this. */
 export function requireEnterprise(ctx: AppCtx) {

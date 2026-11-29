@@ -1,14 +1,39 @@
 {
-  "name": "@envguard/cli",
+  "name": "@envguardhq/cli",
   "version": "0.1.0",
   "license": "AGPL-3.0-only",
   "description": "EnvGuard CLI: init, export, codegen, check, sync, diff, send, login, ui.",
+  "keywords": [
+    "env",
+    "dotenv",
+    ".env",
+    "config",
+    "secrets",
+    "deploy",
+    "migration",
+    "schema",
+    "cli"
+  ],
+  "homepage": "https://github.com/envguardhq/envguard#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/envguardhq/envguard.git",
+    "directory": "packages/cli"
+  },
+  "bugs": "https://github.com/envguardhq/envguard/issues",
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "bin": {
     "envguard": "./dist/index.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "!dist/bin"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
@@ -19,7 +44,7 @@
   },
   "dependencies": {
     "@clack/prompts": "^1.9.0",
-    "@envguard/core": "workspace:*",
+    "@envguardhq/core": "workspace:*",
     "libsodium-wrappers-sumo": "^0.8.4",
     "picocolors": "^1.1.1"
   }

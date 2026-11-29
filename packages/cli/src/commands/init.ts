@@ -1,7 +1,7 @@
 /** envguard init: env.schema.yaml + .envguardrc from an existing .env. Kinds are guessed; values are never copied. */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
-import { entriesOf, parse as parseEnv } from '@envguard/core';
+import { entriesOf, parse as parseEnv } from '@envguardhq/core';
 import { parse } from '../args.js';
 import { ExitCode } from '../exit-codes.js';
 import { CliError, type Io } from '../io.js';

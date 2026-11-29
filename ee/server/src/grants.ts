@@ -7,7 +7,7 @@ import type { Hono } from 'hono';
 import {
   ENV, GRANT_ROLES, ROLE_PERMISSIONS, UUID, effectivePermissions, fail, findProject, grantsWithSlugs, loadGrants, roleGrants, tokens, users,
   type AppCtx, type Ctx, type Env, type GrantRole,
-} from '@envguard/server';
+} from '@envguardhq/server';
 import { requireEnterprise, requireWritable } from './guard.js';
 
 const userOf = async (ctx: AppCtx, c: Ctx, organizationId: string) => {

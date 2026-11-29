@@ -2,7 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { compileManifest, parseManifest } from '@envguard/core';
+import { compileManifest, parseManifest } from '@envguardhq/core';
 import { parse } from '../args.js';
 import { configPath, context, readSchema, schemaPath } from '../context.js';
 import { ExitCode } from '../exit-codes.js';

@@ -1,6 +1,7 @@
 {
-  "name": "@envguard/server",
+  "name": "@envguardhq/server",
   "version": "0.1.0",
+  "private": true,
   "license": "AGPL-3.0-only",
   "description": "EnvGuard server: manifest registry, tokens, audit, snapshots (F3).",
   "type": "module",
@@ -21,7 +22,7 @@
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "db:generate": "drizzle-kit generate",
-    "bundle": "esbuild src/index.ts --bundle --platform=node --target=node24 --format=esm --outfile=bundle/server.mjs --external:@node-rs/argon2 --external:pg-native --alias:@envguard/core=../core/src/index.ts --banner:js=\"import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);\" --legal-comments=none --minify-whitespace --minify-syntax"
+    "bundle": "esbuild src/index.ts --bundle --platform=node --target=node24 --format=esm --outfile=bundle/server.mjs --external:@node-rs/argon2 --external:pg-native --alias:@envguardhq/core=../core/src/index.ts --banner:js=\"import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);\" --legal-comments=none --minify-whitespace --minify-syntax"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.0",
@@ -32,7 +33,7 @@
     "esbuild": "0.28.2"
   },
   "dependencies": {
-    "@envguard/core": "workspace:*",
+    "@envguardhq/core": "workspace:*",
     "@hono/node-server": "^2.1.11",
     "@node-rs/argon2": "^2.2.2",
     "@simplewebauthn/server": "^14.1.0",

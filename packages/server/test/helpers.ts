@@ -6,7 +6,7 @@ import { newKey, ready } from '../src/vault/crypto.js';
 import { PGlite } from '@electric-sql/pglite';
 import { beforeAll } from 'vitest';
 import { drizzle } from 'drizzle-orm/pglite';
-import { compileManifest, loadSchema, manifestHash } from '@envguard/core';
+import { compileManifest, loadSchema, manifestHash } from '@envguardhq/core';
 import { createApp, type AppOptions } from '../src/app.js';
 import { createProject } from '../src/admin.js';
 import { FileBlobStore } from '../src/blobstore.js';

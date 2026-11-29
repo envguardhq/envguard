@@ -1,7 +1,7 @@
 /** envguard codegen --lang ts: typed, self-contained loader generated from env.schema.yaml. */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
-import { generateTs } from '@envguard/core';
+import { generateTs } from '@envguardhq/core';
 import { parse } from '../args.js';
 import { context, readSchema, schemaPath } from '../context.js';
 import { ExitCode } from '../exit-codes.js';

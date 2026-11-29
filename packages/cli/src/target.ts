@@ -1,7 +1,7 @@
 /** Profile → driver, and manifest loading – shared by check, sync and diff. */
 import { existsSync, readFileSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
-import { compareVersions, parseManifest, type Manifest } from '@envguard/core';
+import { compareVersions, parseManifest, type Manifest } from '@envguardhq/core';
 import { profileNames, profileValues } from './config.js';
 import { configPath, type Context } from './context.js';
 import { FileDriver } from './drivers/file.js';

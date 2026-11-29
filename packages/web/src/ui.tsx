@@ -1,7 +1,23 @@
 /** Small shared building blocks with the exact look of docs/design/screenshots. */
 import { useEffect, useState, type ReactNode } from 'react';
+import type { Key } from './i18n.js';
 
 export const card = 'bg-white border border-line rounded-[16px]';
+
+/**
+ * AGPL-3.0 §13: everyone who uses the server over the network is offered its source – shown on the sign-in page and
+ * in the menu. A modified build must point SOURCE_URL to its own source. The licence file comes with the web build.
+ */
+export const SOURCE_URL = 'https://github.com/envguardhq/envguard';
+export function LegalLinks({ t, className = '' }: { t: (k: Key) => string; className?: string }) {
+  const link = 'text-inherit no-underline hover:underline underline-offset-2';
+  return (
+    <p className={`m-0 flex flex-wrap gap-x-3 gap-y-1 text-xs ${className}`}>
+      <a className={link} href={SOURCE_URL} target="_blank" rel="noopener noreferrer">{t('sourceCode')}</a>
+      <a className={link} href="/THIRD_PARTY_LICENSES.txt" target="_blank" rel="noopener">{t('thirdPartyLicences')}</a>
+    </p>
+  );
+}
 
 export function Badge({ children, tone = 'neutral', className = '' }: { children: ReactNode; tone?: Tone; className?: string }) {
   return <span className={`inline-flex items-center gap-1.5 px-[9px] py-[3px] rounded-full text-xs font-semibold whitespace-nowrap ${TONES[tone]} ${className}`}>{children}</span>;

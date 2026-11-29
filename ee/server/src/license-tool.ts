@@ -1,8 +1,8 @@
 /**
  * Vendor tool – run offline, on the machine that keeps the private key (never on a customer server):
- *   pnpm --filter @envguard/ee-server license keygen --out <private-key-file>
- *   pnpm --filter @envguard/ee-server license sign --key <private-key-file> --customer "Acme s.r.o." --expires 2027-12-31 [--users 50] [--id L-2026-001]
- *   pnpm --filter @envguard/ee-server license verify --public-key <base64> <licence>
+ *   pnpm --filter @envguardhq/ee-server license keygen --out <private-key-file>
+ *   pnpm --filter @envguardhq/ee-server license sign --key <private-key-file> --customer "Acme s.r.o." --expires 2027-12-31 [--users 50] [--id L-2026-001]
+ *   pnpm --filter @envguardhq/ee-server license verify --public-key <base64> <licence>
  * keygen prints the public key for src/trusted-keys.ts; sign prints the licence (EGL1.…) for the customer;
  * verify prints what the licence means today (JSON) and exits 0 only when it is valid under that public key.
  * The bundle (dist/license-tool.mjs, node builtins only) is what envguardhq/licensing runs in GitHub Actions.

@@ -73,7 +73,7 @@ function isUrl(value: string): boolean {
   }
 }
 
-/** Same rules as @envguard/core validateValue. */
+/** Same rules as @envguardhq/core validateValue. */
 export function checkValue(spec: Spec, value: string): string | null {
   if (value === '') return spec.required === false ? null : 'Must not be empty';
   let r: string | null = null;

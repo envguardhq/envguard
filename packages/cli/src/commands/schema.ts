@@ -4,7 +4,7 @@
  * Exit codes: 0 clean or warnings only · 5 warnings with --strict · 2 schema errors.
  */
 import { readFileSync } from 'node:fs';
-import { lintSchema, unknownEnvOverrides } from '@envguard/core';
+import { lintSchema, unknownEnvOverrides } from '@envguardhq/core';
 import { profileEnvs } from '../config.js';
 import { parse } from '../args.js';
 import { context, readSchema, schemaPath } from '../context.js';

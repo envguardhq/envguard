@@ -128,7 +128,7 @@ jobs:
         with:
           bun-version: 1.4.0
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @envguard/core build && pnpm --filter @envguard/cli build
+      - run: pnpm --filter @envguardhq/core build && pnpm --filter @envguardhq/cli build
       - name: Compile CLI binaries
         run: |
           mkdir -p out
@@ -138,7 +138,8 @@ jobs:
           done
           test "$(out/envguard-linux-x64 --version)" = "$VERSION"
           cp LICENSE out/LICENSE
-          (cd out && sha256sum envguard-* LICENSE > SHA256SUMS)
+          node scripts/third-party-licenses.mjs out/THIRD_PARTY_LICENSES.txt
+          (cd out && sha256sum envguard-* LICENSE THIRD_PARTY_LICENSES.txt > SHA256SUMS)
       - name: GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -146,3 +147,33 @@ jobs:
           prerelease=""; case "$VERSION" in *-*) prerelease="--prerelease" ;; esac
           gh release create "v${VERSION}" out/* --verify-tag $prerelease \
             --title "EnvGuard v${VERSION}" --generate-notes
+
+  # npm: @envguardhq/core and @envguardhq/cli (with the web UI in cli/dist/web). Trusted publishing (OIDC, no token),
+  # provenance is added by npm. Off until the repository variable NPM_PUBLISH is "true" – the packages must exist on npm
+  # and have this workflow set as their trusted publisher (docs/RELEASE.md).
+  npm:
+    needs: version
+    if: vars.NPM_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Publish (core first – the CLI depends on it)
+        run: |
+          npm install -g npm@^11.5.1 # trusted publishing needs npm 11.5.1+
+          mkdir -p out
+          for p in core cli; do pnpm --filter "@envguardhq/$p" pack --pack-destination "$PWD/out"; done
+          npm publish out/envguardhq-core-*.tgz --access public
+          npm publish out/envguardhq-cli-*.tgz --access public

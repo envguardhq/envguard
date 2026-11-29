@@ -1,6 +1,6 @@
 /** The Enterprise extension of the core server: licence → edition (docs/ANALYSIS.md → Licencia). */
 import { readFileSync } from 'node:fs';
-import type { EditionInfo, LicenseInfo, ServerExtension } from '@envguard/server';
+import type { EditionInfo, LicenseInfo, ServerExtension } from '@envguardhq/server';
 import { approvalRoutes, interceptApproval } from './approvals.js';
 import { auditExportJob, auditExportRoutes } from './audit-export.js';
 import { DEVICE_PUBLIC, DEVICE_SIGN_IN, deviceRoutes } from './device.js';
