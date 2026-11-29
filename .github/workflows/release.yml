@@ -63,12 +63,19 @@ jobs:
             git commit -qam "release: v${VERSION} [skip ci]"
           fi
           git tag -a "v${VERSION}" -m "EnvGuard v${VERSION}"
+          base=$(git rev-parse "HEAD~$([ "$BUMP" = true ] && echo 1 || echo 0)")
           # atomic: if main moved meanwhile, nothing is pushed and the queued run releases the newer tip
-          git push --atomic origin HEAD:main "v${VERSION}"
-          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          if git push --atomic origin HEAD:main "v${VERSION}"; then
+            echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          elif git fetch -q origin main && [ "$(git rev-parse origin/main)" != "$base" ]; then
+            echo "::notice::main moved during this run – nothing released here, the queued run releases the newer main"
+          else
+            exit 1
+          fi
 
   image:
     needs: version
+    if: needs.version.outputs.sha != ''
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -111,6 +118,7 @@ jobs:
 
   binaries:
     needs: version
+    if: needs.version.outputs.sha != ''
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -154,7 +162,7 @@ jobs:
   # must exist on npm and have this workflow set as its trusted publisher (docs/RELEASE.md).
   npm:
     needs: version
-    if: vars.NPM_PUBLISH == 'true'
+    if: needs.version.outputs.sha != '' && vars.NPM_PUBLISH == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
