@@ -167,3 +167,22 @@ Zdroje: viď Obmedzenia. Nie celý `ANALYSIS.md` – len to, čo potrebuje použ
 ## Otvorené (vývojár)
 - E-mail pre Enterprise kontakt (dovtedy GitHub issue odkaz).
 - Vlastná doména (dovtedy `envguardhq.github.io/envguard`).
+
+## Dodatok: tmavá téma (29. 11. 2026, schválené – prístup A)
+
+**Zámer:** celý web (úvod, cenník, Security, 404 aj docs) má svetlú aj tmavú tému s jedným prepínačom.
+
+**Prístupy:** A · jeden prepínač Auto/Light/Dark zdieľaný so Starlightom (zvolené) · B · len `prefers-color-scheme` bez prepínača (nejednotné s docs, ktoré prepínač majú) · C · web natrvalo tmavý (berie svetlé docs).
+
+**Rozhodnuté:**
+- Stav témy = Starlightov kľúč `localStorage['starlight-theme']` (`'light' | 'dark' | ''` = auto) a atribút `data-theme` na `<html>`; marketingové stránky ho nastavia inline skriptom v `<head>` pred vykreslením (bez bliknutia), rovnako ako Starlight. Predvolené Auto podľa systému.
+- Prepínač Auto/Light/Dark aj v hlavičke marketingových stránok (bez natívneho `<select>`; prístupný z klávesnice, `aria-label`), voľba platí naprieč webom.
+- Napevno zapísané farby na marketingových stránkach a v komponentoch nahradiť sémantickými premennými v `tokens.css` (`--eg-bg`, `--eg-bg-alt`, `--eg-card`, `--eg-line`, `--eg-fg`, `--eg-fg-muted`, `--eg-link`, …) so sadou pre `[data-theme='dark']`.
+- Tmavá paleta: pozadie `#0B1220`, striedavé pásy `#0F1729`, karty `#131C2E` / okraj `#1F2A3F`, text `#E6EAF2` / tlmený `#98A2B3`, odkazy a akcent `#818CF8`; diff farby svetlejšie odtiene (`+ #4ADE80`, `~ #FBBF24`, `→ #A5B4FC`, `− #F87171`, `● #C4B5FD`) – zhodné s hero mriežkou.
+- Terminály a ukážky kódu ostávajú tmavé v oboch témach (Expressive Code na marketingových stránkach nesmie prejsť na svetlú tému). Hero ostáva tmavý; v tmavej téme ho od obsahu oddelí jemný prechod/čiara.
+- Snímky aplikácie (svetlé) dostanú v tmavej téme tenký rám a jemne znížený jas; nové tmavé snímky nie (aplikácia tmavú tému nemá).
+- Docs: Starlight téma zladená s paletou (akcent, pozadia) v oboch režimoch.
+
+**Overenie:** smoke test – prepnutie na Dark na úvode → `data-theme="dark"` aj na docs stránke a naopak; Auto rešpektuje emulované `prefers-color-scheme`; žiadne bliknutie (atribút nastavený pred prvým vykreslením). Kontrast AA v oboch témach (Lighthouse Accessibility ≥ 95 v oboch). 375 px bez horizontálneho posunu v oboch.
+
+**Non-goals:** tmavá téma v aplikácii (`packages/web`), tmavé snímky.
