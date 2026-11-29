@@ -34,6 +34,7 @@ const only = args.filter((a) => !a.startsWith('--'));
 const server = process.env.ENVGUARD_URL;
 const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('ENVGUARD_')));
 
+const STEP_TIMEOUT = 60_000; // a step that waits for input must fail, not hang CI
 const filesIn = (dir) => readdirSync(dir, { recursive: true }).map((f) => join(dir, f));
 
 /** Values of secret, generated and vault variables (keys from the manifests in `dir`) as written in its env files. */
@@ -86,10 +87,13 @@ for (const slug of slugs.filter((s) => !only.length || only.includes(s))) {
     const command = `envguard ${step.args.join(' ')}`;
     const where = `${slug} step ${i + 1} (${command})`;
     const problems = [];
-    const r = spawnSync(process.execPath, [cli, ...step.args], { cwd: work, env, encoding: 'utf8' });
+    const r = spawnSync(process.execPath, [cli, ...step.args], { cwd: work, env, encoding: 'utf8', timeout: STEP_TIMEOUT });
+    r.stdout ??= '';
+    r.stderr ??= '';
     output += r.stdout + r.stderr;
     shown += `\n$ ${command}\n${(r.stdout + r.stderr).replaceAll(work, `/home/me/${slug}`)}[exit ${r.status}]\n`;
-    if (r.status !== step.exit) problems.push(`exit ${r.status}, expected ${step.exit}`);
+    if (r.status === null) problems.push(r.error?.code === 'ETIMEDOUT' ? `timed out after ${STEP_TIMEOUT / 1000} s (waiting for input?)` : `did not finish: ${r.error?.message ?? `killed by ${r.signal}`}`);
+    else if (r.status !== step.exit) problems.push(`exit ${r.status}, expected ${step.exit}`);
     for (const t of step.stdoutIncludes ?? []) if (!r.stdout.includes(t)) problems.push(`stdout lacks ${JSON.stringify(t)}`);
     if (step.fileIncludes) {
       const file = join(work, step.fileIncludes.path);
