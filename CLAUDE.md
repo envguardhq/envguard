@@ -16,7 +16,7 @@ Pred väčšou zmenou si prečítaj príslušnú sekciu analýzy. Ak sa niečo v
 - `packages/cli` – príkazy `init, export, codegen, check, sync, diff, send, login, ui`; drivery `file`, `ssh`.
 - `packages/web` (fáza 2b/3), `packages/server` (fáza 3), `ee/` – Enterprise kód (vlastná licencia). `ee/server` = vstupný bod Enterprise servera: volá `main(argv, io, extension)` jadra cez `@envguardhq/server` (`packages/server/src/lib.ts`). **Nič v `packages/` nesmie importovať `ee/`** (test hranice). Jadro: AGPL-3.0-only – nové závislosti len s kompatibilnou licenciou (MIT, ISC, BSD, Apache-2.0; nie SSPL/BUSL).
 - Server: PostgreSQL **len** (žiadne SQLite), Drizzle ORM + drizzle-kit, Hono alebo Fastify.
-- Kryptografia **len** cez libsodium (XChaCha20-Poly1305). Žiadna vlastná kryptografia. Výnimky: WebAuthn (`@simplewebauthn/server`) a overenie ID tokenov OIDC (`openid-client`) – auditované knižnice, nič vlastné.
+- Šifrovanie dát **len** cez libsodium (XChaCha20-Poly1305). Ostatné primitíva len z knižníc menovaných v analýze: argon2id (`@node-rs/argon2`), TOTP (`otpauth`), WebAuthn (`@simplewebauthn/server`), ID tokeny OIDC (`openid-client`), Shamir (`shamir-secret-sharing`), HMAC-SHA256 a SHA-256 cez WebCrypto / `node:crypto`. Žiadna vlastná kryptografia.
 
 ## Záväzné rozhodnutia (detail v docs/ANALYSIS.md → Prijaté rozhodnutia)
 1. Schéma je **len** `env.schema.yaml` (YAML 1.2, knižnica `yaml`). TS typy cez `envguard codegen`. Žiadny Zod DSL.
@@ -24,7 +24,7 @@ Pred väčšou zmenou si prečítaj príslušnú sekciu analýzy. Ak sa niečo v
 3. Manifest je nemenný pre danú verziu. Neznáme polia sa ignorujú; odmietne sa len vyššia hlavná `manifestVersion`.
 4. Parser `.env` je CST: `serialize(parse(s)) === s` bajt po bajte. Neznáme riadky sa nikdy nemenia ani nemažú.
 5. Zápis `.env`: zámok → kontrola etagu → záloha `.env.bak.<ts>` (`cp -p`) → temp súbor + `fsync` + `rename`. Ponechať posledných 5 záloh.
-6. `ssh` driver používa systémový `ssh` a na serveri len POSIX príkazy: `sh`, `cat`, `cp -p`, `mv`, `rm`, `mkdir`, `rmdir` (zámok cez `mkdir`, navyše `flock` a `sync`, ak sú). Dočasný súbor a záloha sa vytvárajú výhradne (existujúce meno ani symlink sa nepoužije); dočasný súbor má náhodnú príponu od klienta, záloha meno `.env.bak.<ts>` (pri obsadenom mene `-<n>`). Na server sa nič neinštaluje.
+6. `ssh` driver používa systémový `ssh` a na serveri len POSIX príkazy: `sh`, `cat`, `cp -p`, `mv`, `rm`, `mkdir`, `rmdir` (zámok cez `mkdir`, `sync`, ak je). Dočasný súbor a záloha sa vytvárajú výhradne (existujúce meno ani symlink sa nepoužije); dočasný súbor má náhodnú príponu od klienta, záloha meno `.env.bak.<ts>` (pri obsadenom mene `-<n>`). Na server sa nič neinštaluje.
 7. Predvolené hodnoty: `defaults = write | skip` v `.envguardrc` (predvolene `write`, značka `# envguard:default` na riadku nad hodnotou).
 8. Exit kódy CLI: 0 OK · 1 neočakávaná chyba · 2 chybné použitie · 3 treba sync · 4 neplatné hodnoty · 5 len varovania (`--strict`) · 6 cieľ nedostupný · 7 manifest nenájdený · 8 autentifikácia · 9 čaká na schválenie (Enterprise, štyri oči).
 9. DB: UUIDv7 ID, `organization_id` v každej tabuľke (prvý stĺpec indexov), audit log rozdelený po mesiacoch, žiadne PG enumy (`text` + `CHECK`), migrácie len dopredu, expand/contract.

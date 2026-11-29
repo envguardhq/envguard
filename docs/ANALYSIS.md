@@ -163,7 +163,7 @@ APP_KEY="q3J…"      # vygenerované
 
 **Postup zápisu (rovnaký pre `file` aj `ssh`)**
 
-1. Získať zámok, aby nebežali dva deploye naraz: adresár `<súbor>.lock.d` (`mkdir` je atomický na každom systéme); driver `ssh` navyše `flock`, kde je k dispozícii. Driver `file` dá do adresára súbor vlastníka (`owner.<náhodný token>`); zaseknutý zámok starší ako 10 min prevezme premenovaním tohto súboru (vyhrá len jeden beh) a uvoľní len vlastný zámok (SEC-22). Pri `ssh` sa zaseknutý zámok zatiaľ odstraňuje ručne (`rm -r <súbor>.lock.d`).
+1. Získať zámok, aby nebežali dva deploye naraz: adresár `<súbor>.lock.d` (`mkdir` je atomický na každom systéme). *Spresnené 29. 11. 2026: `flock` na `<súbor>.lock` driver `ssh` už nepoužíva – nad výhradným `mkdir` nič nepridal a otváral predvídateľné meno, cez ktoré sa dal podstrčiť symlink.* Driver `file` dá do adresára súbor vlastníka (`owner.<náhodný token>`); zaseknutý zámok starší ako 10 min prevezme premenovaním tohto súboru (vyhrá len jeden beh) a uvoľní len vlastný zámok (SEC-22). Pri `ssh` sa zaseknutý zámok zatiaľ odstraňuje ručne (`rm -r <súbor>.lock.d`).
 2. Prečítať súbor a zapamätať si jeho SHA-256 ako `etag`.
 3. Tesne pred zápisom overiť, že `etag` sedí – ak nie, niekto súbor medzitým zmenil a zápis sa zastaví. Driver `ssh` súbor pred zápisom znova prečíta a porovná `etag` na klientovi; skript na serveri (bez nástroja na SHA-256) potom pod zámkom porovná aktuálny súbor bajt po bajte s prečítaným textom.
 4. Vytvoriť zálohu `.env.bak.20261125T224100Z` cez `cp -p` (zachová práva a vlastníka).
@@ -190,7 +190,7 @@ interface EnvStoreDriver {
 | Driver | Čítanie | Zápis | Poznámka |
 | --- | --- | --- | --- |
 | `file` | `fs.readFile` | temp súbor + `rename` | Lokálny vývoj aj CLI spustené priamo na serveri |
-| `ssh` | `ssh host 'cat path'` | `ssh host` so skriptom: lock, kontrola obsahu bajt po bajte, `cp -p`, výhradne vytvorený temp + `sync` + `mv` | Použije systémový `ssh` – číta `~/.ssh/config`, agenta, ProxyJump aj `known_hosts`; volitelné `sudo -u app`. Na serveri len POSIX: vstavané príkazy `sh`, `cat`, `cp -p`, `mv`, `rm`, `mkdir`, `rmdir`; `flock` a `sync` len ak existujú. Host len z povolených znakov `A-Za-z0-9_.@:%[]-`, nezačína `-` (SEC-21) |
+| `ssh` | `ssh host 'cat path'` | `ssh host` so skriptom: lock, kontrola obsahu bajt po bajte, `cp -p`, výhradne vytvorený temp + `sync` + `mv` | Použije systémový `ssh` – číta `~/.ssh/config`, agenta, ProxyJump aj `known_hosts`; volitelné `sudo -u app`. Na serveri len POSIX: vstavané príkazy `sh`, `cat`, `cp -p`, `mv`, `rm`, `mkdir`, `rmdir`; `sync` len ak existuje. Host len z povolených znakov `A-Za-z0-9_.@:%[]-`, nezačína `-` (SEC-21) |
 | `api` | `GET /envs/:env/state` | `PUT` s `If-Match: etag` | Len ak server ukladá šifrované stavy; dá sa odložiť |
 
 **Prečo systémový `ssh` namiesto knižnice `ssh2`:** operátor už má nastavené kľúče a jump hosty pre bash deploy. EnvGuard sa potom správa presne ako jeho skripty a nepotrebuje vlastnú konfiguráciu SSH. OpenSSH klient je súčasťou Windows 10/11, takže to funguje aj z Windows stanice.
@@ -666,7 +666,7 @@ PAYMENT_API_KEY:
 
 Nahráš certifikát, kľúč alebo text, pošleš odkaz a príjemca si obsah zobrazí alebo stiahne práve raz. Server po celý čas drží len zašifrované dáta, ktoré nevie prečítať.
 
-1. Prehliadač odosielateľa (alebo `envguard send`) vygeneruje náhodný 256-bit kľúč a zašifruje súbor aj jeho názov a typ. *Implementované cez libsodium XChaCha20-Poly1305, nie WebCrypto AES-256-GCM – podľa pravidla „kryptografia len cez libsodium“ v CLAUDE.md; pozri Návrhy na schválenie.*
+1. Prehliadač odosielateľa (alebo `envguard send`) vygeneruje náhodný 256-bit kľúč a zašifruje súbor aj jeho názov a typ. *Implementované cez libsodium XChaCha20-Poly1305, nie WebCrypto AES-256-GCM – podľa pravidla „šifrovanie dát len cez libsodium“ v CLAUDE.md; pozri Návrhy na schválenie.*
 2. Na server ide len ciphertext s nastavením: platnosť (1 h – 7 dní), počet otvorení (predvolene 1), voliteľné heslo.
 3. Odkaz má tvar `https://envguard.firma.sk/s/7Qk2…#k=Zx9…`. Časť za `#` prehliadač nikdy neposiela na server, takže kľúč server nevidí.
 4. Príjemca otvorí stránku a klikne na „Zobraziť“. Až toto kliknutie (POST) atomicky „spotrebuje“ odkaz v databáze (`UPDATE … WHERE views_left > 0`), vráti ciphertext a server ho hneď zmaže.
@@ -702,7 +702,7 @@ Najväčšie riziko je rozsah: fáza 3 (server, tokeny, audit, web) je práce vi
 | --- | --- | --- |
 | Diff nerozozná premenovanie | Stratí sa hodnota, operátor ju zadáva znova alebo vznikne nový secret | Migrácie `rename` v manifeste; `check` ich ukáže ako samostatný stav |
 | Exotický `.env` (viacriadkové, interpolácia) | Poškodený súbor na produkcii | CST parser, roundtrip testy, neznáme riadky sa nemenia, vždy záloha |
-| Dva deploye naraz | Prepísané zmeny jedného z nich | Zámok `<súbor>.lock.d` (pri `ssh` aj `flock`, ak je) a kontrola etagu pred zápisom |
+| Dva deploye naraz | Prepísané zmeny jedného z nich | Zámok `<súbor>.lock.d` a kontrola etagu pred zápisom |
 | Sync v CI čaká na vstup | Zaseknutý deploy | Detekcia TTY, `--non-interactive`, `needsInput` v `check --json` |
 | Aplikácie mimo JS/TS | Nástroj sa nedá použiť na PHP/WordPress projekty | `env.schema.yaml` ako jediný zdroj schémy (vyriešené) |
 | Server bez Node.js | CLI sa nedá spustiť priamo na serveri | Jeden spustiteľný súbor (Bun `--compile` alebo Node SEA) |
@@ -716,7 +716,7 @@ Najväčšie riziko je rozsah: fáza 3 (server, tokeny, audit, web) je práce vi
 | 26. 11. 2026 | Zápis predvolených hodnôt si vyberá používateľ | defaults = write \| skip v .envguardrc pre každý profil, predvolene write. Značka # envguard:default umožní neskôr aktualizovať nezmenené predvolené hodnoty. |
 | 26. 11. 2026 | Základ dátového modelu: UUIDv7, organization\_id v každej tabuľke, audit log rozdelený po mesiacoch | Platí od prvej migrácie. Migrácie len dopredu, expand/contract, bez PG enumov; postup v sekcii Migrácie databázy. |
 | 26. 11. 2026 | Databáza len PostgreSQL | SQLite sa nepodporuje. Self-hosted inštalácia cez docker compose s pripraveným PostgreSQL; relácie, rate limiting aj fronty úloh v PostgreSQL, bez Redisu. Súbory zo Sendu cez BlobStore, nie v databáze. CLI a envguard ui databázu nepotrebujú. Zálohy databázy oddelene od koreňového kľúča vaultu. |
-| 26. 11. 2026 | Drivery file aj ssh v fáze 2 | Najprv file, hneď potom ssh s rovnakou logikou zápisu ako shell skript na serveri. Na serveri sa nič neinštaluje; kde chýba flock (macOS), zámok cez mkdir. *Spresnené 29. 11. 2026: zámok vždy cez mkdir; driver ssh navyše flock, ak je.* |
+| 26. 11. 2026 | Drivery file aj ssh v fáze 2 | Najprv file, hneď potom ssh s rovnakou logikou zápisu ako shell skript na serveri. Na serveri sa nič neinštaluje; kde chýba flock (macOS), zámok cez mkdir. *Spresnené 29. 11. 2026: zámok vždy a len cez mkdir (oba drivery).* |
 | 26. 11. 2026 | Vlastný vault | Vault je súčasťou produktu, nie integrácia. Kryptografia cez libsodium (XChaCha20-Poly1305), žiadna vlastná. Rotácie zatiaľ neriešime – čaká nás to neskôr (pozri otázky nižšie). Pred predajom treba externý penetračný test a postup obnovy koreňového kľúča. |
 | 26. 11. 2026 | Zatiaľ self-hosted, neskôr aj cloud | Súbory (Send, zálohy) a kľúče idú cez rozhrania `BlobStore` a `KeyProvider`, aby cloud nevyžadoval prepis. |
 | 26. 11. 2026 | Schéma len v YAML | `env.schema.yaml` je jediný zdroj schémy pre všetky jazyky. Pre TypeScript generuje typy a validátor príkaz envguard codegen; Zod DSL sa nerobí. |
@@ -734,13 +734,13 @@ Najväčšie riziko je rozsah: fáza 3 (server, tokeny, audit, web) je práce vi
 | 26. 11. 2026 | Vault je voliteľný aj v CLI | Token bez `vault:read` = správanie pred vaultom. Hodnoty pre `sync` dostane len token s `vault:read` viazaný presne na dané prostredie; API odmietne vytvoriť `vault:read` token bez prostredia. |
 | 26. 11. 2026 | Send: heslo navyše a súkromné kľúče | Heslo obalí kľúč v odkaze (`#p=`, Argon2id); pri súkromnom kľúči je heslo, 1 otvorenie a ≤ 24 h povinné aj na serveri. |
 | 26. 11. 2026 | Jeden token na register v `~/.envguardrc` | Tvar ako npm: `//host/:_authToken`; `ENVGUARD_TOKEN` má prednosť. |
+| 29. 11. 2026 | Šifrovanie dát len cez libsodium; ostatné primitíva len z knižníc menovaných v analýze (spresňuje „kryptografia len cez libsodium“) | Vault, Send a tajomstvá TOTP šifruje libsodium XChaCha20-Poly1305. Mimo libsodium, lebo ich nemá: heslá argon2id (`@node-rs/argon2`), TOTP (`otpauth`), passkeys (`@simplewebauthn/server`), ID tokeny OIDC (`openid-client`), Shamir (`shamir-secret-sharing`), HMAC-SHA256 odtlačkov a webhookov a SHA-256 hash tokenov (WebCrypto / `node:crypto`). Žiadna vlastná kryptografia. |
 
 **Návrhy na schválenie** (implementované, ale menia alebo spresňujú predošlé rozhodnutia; do schválenia nie sú v tabuľke vyššie)
 
 | Návrh | Prečo | Čo platí v kóde teraz |
 | --- | --- | --- |
 | Výnimky z pravidla „`organization_id` prvý stĺpec každého indexu“ pre globálne vyhľadávacie kľúče: hash tokenu, hash relácie, e-mail pri prihlásení, id odkazu Send; a systémová tabuľka migrácií | Server podľa nich zisťuje, ku ktorej organizácii požiadavka patrí – organizáciu ešte nepozná | Tieto indexy sú globálne; test ich má vymenované |
-| Spresniť „kryptografia len cez libsodium“ na „šifrovanie dát len cez libsodium; ostatné primitíva len z knižníc menovaných v analýze“ | Shamir (`shamir-secret-sharing`, libsodium ho nemá), HMAC odtlačky cez WebCrypto, TOTP, argon2id, WebAuthn a SHA-256 hash tokenov nie sú v libsodium | Vault aj Send šifrujú libsodium XChaCha20-Poly1305; ostatné podľa stĺpca vľavo |
 | Send šifruje libsodium (nie WebCrypto AES-256-GCM, ako písala táto analýza) | Pravidlo libsodium; jeden formát pre web aj CLI | libsodium; web preto potrebuje CSP `'wasm-unsafe-eval'` (povoľuje kompiláciu WebAssembly, nie `eval` JavaScriptu) |
 | Správu tokenov (vytvoriť, odvolať) smie aj Maintainer, nielen Admin | Maintainer publikuje a nasadzuje – deploy tokeny potrebuje; každé vytvorenie chce čerstvé 2FA a token nedostane viac, než má rola | Maintainer aj Admin |
 | Rate limiting verejných stránok Sendu v pamäti procesu (nie v PostgreSQL) | Jednoduché pre jednu inštanciu; za reverznou proxy treba dôverovať `X-Forwarded-For` | V pamäti, 30 požiadaviek/min na adresu (od SEC-04 aj prihlásenie a passkey prihlásenie); zámok účtu po chybných prihláseniach je v PostgreSQL. Send: najviac 20 aktívnych odkazov na používateľa |

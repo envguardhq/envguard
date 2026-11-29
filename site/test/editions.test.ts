@@ -33,7 +33,7 @@ test('COMPARE keeps the README Editions table, row by row and in order', () => {
 test('ROADMAP lists the README "On the Enterprise roadmap" items', () => {
   const sentence = /\*\*On the Enterprise roadmap:\*\*\s*(.+?)\.\n/.exec(editions)?.[1];
   assert.ok(sentence);
-  assert.equal(ROADMAP.length, 9);
+  assert.equal(ROADMAP.length, 11);
   assert.equal(ROADMAP.join(', '), sentence);
 });
 

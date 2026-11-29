@@ -31,6 +31,8 @@ export const ROADMAP: string[] = [
   'tamper-evident audit',
   'fleet-wide drift alerts (Slack, Teams, PagerDuty)',
   'multiple organisations per installation',
+  'Send policies',
+  'audit export over syslog',
   'SAML 2.0',
   'root key in KMS/HSM',
   'HA and offline installation bundle',
