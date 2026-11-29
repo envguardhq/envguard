@@ -14,6 +14,8 @@ import { tmpTree } from './helpers.js';
 
 const SECRET = 'sentinel-ssh-9d1c';
 const shells = ['/bin/sh', '/bin/dash'].filter((s) => existsSync(s));
+/** Linux has flock (macOS not): the script then also locks `<file>.lock`, which stays – deleting a flock file races. */
+const flockFile = spawnSync('sh', ['-c', 'command -v flock']).status === 0 ? ['.env.lock'] : [];
 
 /** Runs the script locally; records argv and stdin so tests can inspect them. */
 function localRunner(shell: string, calls: { args: string[]; stdin: string }[] = [], env?: NodeJS.ProcessEnv): SshRunner {
@@ -56,7 +58,7 @@ describe.each(shells)('ssh driver script under %s', (shell) => {
     expect(statSync(join(dir, '.env')).mode & 0o777).toBe(0o640);
     expect(readFileSync(backupPath as string, 'utf8')).toBe("A='it''s'\n");
     expect(statSync(backupPath as string).mode & 0o777).toBe(0o640);
-    expect(readdirSync(dir).sort()).toEqual(['.env', (backupPath as string).split('/').pop()].sort());
+    expect(readdirSync(dir).sort()).toEqual(['.env', (backupPath as string).split('/').pop(), ...flockFile].sort());
     expect((await d.read()).etag).toBe(etag);
   });
 
