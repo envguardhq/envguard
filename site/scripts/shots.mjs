@@ -5,13 +5,13 @@
  *
  * Part A (always): demo data from examples/shop-backend in a temp dir, the real `envguard ui`
  *   -> ReleaseDiff.webp, Inspector.webp
- * Part B (--team, needs the docker compose PostgreSQL on 127.0.0.1:5433): a separate database
+ * Part B (--team, needs the docker compose PostgreSQL on 127.0.0.1:5433; server on SHOTS_PORT, default 8099, so `pnpm docker:up` on 8080 can stay running): a separate database
  *   `envguard_shots` (re-created every run; the developer's `envguard` database is never touched),
  *   seed-demo, the real server on the host, login with password + TOTP
  *   -> Projects.webp, Vault.webp, Audit.webp
  *
- * Every request outside localhost is blocked. If any secret / sentinel string is in the page HTML
- * before a shot, the script fails. SHOTS_SELFTEST=1 injects the sentinel to prove that check works.
+ * Every request outside localhost is blocked. If any secret / sentinel string is in the page HTML, the visible text
+ * (innerText) or any input/textarea value before a shot, the script fails (canvas and CSS content are not checked). SHOTS_SELFTEST=1 injects the sentinel to prove that check works.
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -60,7 +60,8 @@ async function shot(page, name, ready) {
   await page.waitForTimeout(250);
   if (selftest) await page.evaluate((s) => document.body.append(s), SENTINEL);
   const html = await page.content();
-  for (const s of secrets) if (s && html.includes(s)) throw new Error(`${name}: a secret value reached the page`);
+  const visible = await page.evaluate(() => document.body.innerText + '\n' + [...document.querySelectorAll('input, textarea')].map((e) => e.value).join('\n'));
+  for (const s of secrets) if (html.includes(s) || visible.includes(s)) throw new Error(`${name}: a secret value reached the page`);
   const png = await page.screenshot({ type: 'png' });
   const webp = await sharp(png).webp({ quality: 80 }).toBuffer();
   writeFileSync(join(out, `${name}.webp`), webp);
@@ -116,12 +117,13 @@ async function partB(demo) {
   const { TOTP, Secret } = requireServer('otpauth');
   const code = (secret, offsetSteps = 0) => new TOTP({ secret: Secret.fromBase32(secret) }).generate({ timestamp: Date.now() + offsetSteps * 30_000 });
   const BASE = 'postgres://envguard:envguard-local-only@127.0.0.1:5433';
-  const PORT = Number(process.env.SHOTS_PORT ?? 8080);
+  const PORT = Number(process.env.SHOTS_PORT ?? 8099);
   const origin = `http://localhost:${PORT}`;
-  const dataDir = '/tmp/envguard-data'; // shown on the Vault screen as the root key location, so a short readable path
-  rmSync(dataDir, { recursive: true, force: true });
+  const dataDir = mkdtempSync('/tmp/envguard-'); // shown on the Vault screen as the root key location, so a short readable path
   cleanups.push(() => rmSync(dataDir, { recursive: true, force: true }));
   const env = { ...process.env, DATABASE_URL: `${BASE}/envguard_shots`, ENVGUARD_DATA_DIR: dataDir };
+  delete env.ENVGUARD_ROOT_KEY; // never pick up the developer's real keys
+  delete env.ENVGUARD_SERVER_KEY;
 
   spawnSync('docker', ['compose', 'up', '-d', '--wait'], { cwd: repo, stdio: 'ignore' }); // PostgreSQL only; no-op when it already runs
   const admin = new pg.Client(`${BASE}/envguard`);
@@ -132,7 +134,12 @@ async function partB(demo) {
   const seed = spawnSync(process.execPath, [serverJs, 'seed-demo', '--manifest', join(demo, 'history/env.manifest-1.2.0.json'), '--manifest', join(demo, 'env.manifest.json')], { env, encoding: 'utf8' });
   if (seed.status !== 0) throw new Error(`seed-demo failed: ${seed.stderr}`);
   const creds = { email: /admin +(\S+)/.exec(seed.stdout)?.[1], password: /password +(\S+)/.exec(seed.stdout)?.[1] };
-  for (const k of ['deploy', 'ci']) secrets.add(new RegExp(`${k} token +(\\S+)`).exec(seed.stdout)?.[1]);
+  for (const k of ['deploy', 'ci']) {
+    const token = new RegExp(`${k} token +(\\S+)`).exec(seed.stdout)?.[1];
+    if (!token) throw new Error(`seed-demo output has no ${k} token (format changed?)`);
+    secrets.add(token);
+  }
+  if (!creds.email || !creds.password) throw new Error('seed-demo output has no admin email/password (format changed?)');
   secrets.add(creds.password);
 
   const srv = spawn(process.execPath, [serverJs, 'serve', '--port', String(PORT)], { env, stdio: ['ignore', 'pipe', 'pipe'] });
