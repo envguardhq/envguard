@@ -15,8 +15,10 @@
 </p>
 
 <p align="center">
+  <a href="https://envguardhq.github.io/envguard/"><strong>Website</strong></a> ·
   <a href="#quick-start">Quick start</a> ·
-  <a href="#documentation">Docs</a> ·
+  <a href="https://envguardhq.github.io/envguard/docs/">Docs</a> ·
+  <a href="https://envguardhq.github.io/envguard/pricing/">Pricing</a> ·
   <a href="#editions">Community vs Enterprise</a> ·
   <a href="#contributing">Contributing</a> ·
   <a href="#security">Security</a>
