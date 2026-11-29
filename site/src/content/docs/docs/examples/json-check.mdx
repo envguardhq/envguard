@@ -1,0 +1,202 @@
+---
+title: Machine-readable check
+description: Use envguard check --json in a dashboard, a script or an AI agent – the JSON shape, needsInput, and the guarantee that values never appear.
+sidebar:
+  label: Machine-readable check
+---
+
+import { Code } from '@astrojs/starlight/components';
+import schema from '../../../../../examples/json-check/env.schema.yaml?raw';
+import rc from '../../../../../examples/json-check/.envguardrc?raw';
+import before from '../../../../../examples/json-check/.env.before?raw';
+
+This example reads the state of a `.env` as JSON, for a script, a dashboard or an AI agent.
+
+## Situation
+
+A tool needs to know whether a `.env` is up to date and what a sync would need, without parsing terminal output and without ever seeing a value. `check --json` prints one JSON object on stdout; the process exit code is the same as without `--json`.
+
+## Files
+
+<Code code={schema} lang="yaml" title="env.schema.yaml" />
+
+<Code code={rc} lang="ini" title=".envguardrc" />
+
+The `.env` at 2.4.0. `APP_KEY` holds a secret:
+
+<Code code={before} lang="ini" title=".env" />
+
+## Commands and output
+
+```bash
+envguard export --version 2.5.0
+```
+
+```text
+Wrote /home/me/json-check/env.manifest.json (shop 2.5.0, 4 variables, sha256 0ad73e50a635)
+```
+
+Exit code 3. `APP_KEY` is reported by name and kind only:
+
+```bash
+envguard check --json
+```
+
+```json
+{
+  "ok": false,
+  "exitCode": 3,
+  "project": "shop",
+  "profile": "local",
+  "target": "file:///home/me/json-check/.env",
+  "fromVersion": "2.4.0",
+  "toVersion": "2.5.0",
+  "items": [
+    {
+      "key": "APP_KEY",
+      "status": "ok",
+      "kind": "secret"
+    },
+    {
+      "key": "DATABASE_URL",
+      "status": "ok",
+      "kind": "url"
+    },
+    {
+      "key": "SMTP_HOST",
+      "status": "rename",
+      "kind": "string",
+      "from": "MAIL_HOST",
+      "autoFix": true
+    },
+    {
+      "key": "SESSION_TTL",
+      "status": "missing",
+      "kind": "number",
+      "autoFix": false,
+      "hasDefault": true
+    },
+    {
+      "key": "DEBUG",
+      "status": "deprecated",
+      "line": 5,
+      "since": "2.5.0",
+      "reason": "Use LOG_LEVEL"
+    }
+  ],
+  "summary": {
+    "ok": 2,
+    "missing": 1,
+    "invalid": 0,
+    "renamed": 1,
+    "deprecated": 1,
+    "extra": 0
+  },
+  "needsInput": [
+    "SESSION_TTL"
+  ],
+  "warnings": []
+}
+```
+
+How to read it:
+
+- `needsInput` lists what `sync` would have to ask for. Here only `SESSION_TTL`, and it has a default (`hasDefault`), so `--accept-defaults` covers it.
+- `autoFix: true` means `sync` fixes the item without input (renames, generated secrets, vault values).
+- Field reference: [Deploy integration → Machine-readable output](/docs/guides/deploy/#machine-readable-output).
+
+So this `.env` can be synced unattended:
+
+```bash
+envguard sync --non-interactive --accept-defaults
+```
+
+```text
+┌  EnvGuard sync · shop → v2.5.0
+│  target   file:///home/me/json-check/.env
+│
+◇  MAIL_HOST → SMTP_HOST  value carried over
+◇  DEBUG  commented out (deprecated since v2.5.0: Use LOG_LEVEL)
+◇  SESSION_TTL  7200
+│
+◇  Backup created .env.bak.20261129T151051Z
+◇  Written file:///home/me/json-check/.env
+└  ✓ check OK (exit 0)
+```
+
+Exit code 0:
+
+```bash
+envguard check --json
+```
+
+```json
+{
+  "ok": true,
+  "exitCode": 0,
+  "project": "shop",
+  "profile": "local",
+  "target": "file:///home/me/json-check/.env",
+  "fromVersion": "2.5.0",
+  "toVersion": "2.5.0",
+  "items": [
+    {
+      "key": "APP_KEY",
+      "status": "ok",
+      "kind": "secret"
+    },
+    {
+      "key": "DATABASE_URL",
+      "status": "ok",
+      "kind": "url"
+    },
+    {
+      "key": "SMTP_HOST",
+      "status": "ok",
+      "kind": "string"
+    },
+    {
+      "key": "SESSION_TTL",
+      "status": "ok",
+      "kind": "number"
+    }
+  ],
+  "summary": {
+    "ok": 4,
+    "missing": 0,
+    "invalid": 0,
+    "renamed": 0,
+    "deprecated": 0,
+    "extra": 0
+  },
+  "needsInput": [],
+  "warnings": []
+}
+```
+
+## In a script
+
+Decide on the exit code first, then on the JSON, for example with `jq`:
+
+```bash
+set +e
+out=$(envguard check --profile prod --json)
+rc=$?
+set -e
+case $rc in
+  0) echo "env OK" ;;
+  3|4)
+    if [ "$(printf '%s' "$out" | jq '.needsInput | length')" -eq 0 ]; then
+      envguard sync --profile prod --non-interactive --confirm prod
+    else
+      printf '%s' "$out" | jq -r '"needs input: " + (.needsInput | join(", "))' >&2
+      exit "$rc"
+    fi ;;
+  *) exit "$rc" ;;       # 6 target unreachable, 7 manifest not found, 8 authentication …
+esac
+```
+
+## Related
+
+- [Using EnvGuard with AI agents](/docs/guides/ai-agents/): `check --json` as the agent's view of the `.env`.
+- [Exit codes](/docs/reference/exit-codes/)

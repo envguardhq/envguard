@@ -1,0 +1,87 @@
+---
+title: Deploy over SSH
+description: A deploy.sh that checks and syncs the .env on the server over SSH before the release goes live – ssh profile, pinned host key, exit codes.
+sidebar:
+  label: Deploy over SSH
+---
+
+This example puts EnvGuard into an existing `deploy.sh` that ships a release to one server over SSH.
+
+This recipe is not run by the site's example check; its commands and flags are checked against `envguard --help`. The `check` and `sync` steps behave as in the [runnable examples](/docs/examples/shop-backend/).
+
+## Situation
+
+The app runs on `app1.example.com` from `/srv/shop`, as the user `shop`. You deploy from your machine (or a CI runner) with `./deploy.sh 1.30.0`. Before switching to the new release, the server's `.env` must match that version. Nothing may be installed on the server.
+
+## Files
+
+The `prod` profile points at the `.env` on the server. `sudo = shop` runs the remote commands as the file's owner; `confirm = true` asks before every write.
+
+```ini title=".envguardrc"
+project  = shop-backend
+manifest = ./dist/env.manifest.json
+
+[profile.prod]
+driver  = ssh
+host    = deploy@app1.example.com
+path    = /srv/shop/.env
+sudo    = shop
+confirm = true
+env     = prod
+```
+
+The host key is checked by your system `ssh` as usual. Pin it once: compare the fingerprint with the one the server's admin reads with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`, then keep the `known_hosts` line. EnvGuard never turns host key checking off.
+
+```bash
+ssh deploy@app1.example.com true     # first connection: compare the fingerprint, then accept
+```
+
+```bash title="deploy.sh"
+#!/bin/sh
+# Usage: ./deploy.sh 1.30.0
+set -eu
+VERSION="$1"
+
+envguard export --version "$VERSION"      # or fetch the published manifest from your registry
+
+set +e
+envguard check --profile prod --to "$VERSION"
+rc=$?
+set -e
+
+case $rc in
+  0)   ;;
+  3|4) envguard sync --profile prod --to "$VERSION" ;;   # shows the plan, asks for new values, asks you to type "prod"
+  *)   echo "envguard check failed (exit $rc) – not deploying" >&2; exit 1 ;;
+esac
+
+# ... your existing release steps, for example:
+rsync -a --delete build/ deploy@app1.example.com:/srv/shop/releases/"$VERSION"/
+ssh deploy@app1.example.com "ln -sfn /srv/shop/releases/$VERSION /srv/shop/current && sudo systemctl restart shop"
+```
+
+## What happens
+
+| `check` exit code | `deploy.sh` does |
+| --- | --- |
+| 0 | `.env` is up to date: deploy. |
+| 3, 4 | Something is missing, renamed or invalid: `sync` fixes it, then deploy. `sync` exits 0 only when the `.env` is up to date afterwards, so `set -e` stops the deploy if it fails. |
+| 6 | The server is unreachable over SSH, or the `.env` is locked or a symlink: stop. Run `ssh deploy@app1.example.com` yourself to see why. |
+| 7 | No manifest for that version: stop. |
+
+The write on the server is one POSIX `sh` script over stdin: lock, compare with what was read, back up to `.env.bak.<timestamp>`, write a temporary file and `mv` it into place. A dropped connection leaves the old `.env` intact.
+
+## Unattended
+
+For a deploy without a terminal (cron, CI), give `sync` the values and the confirmation up front:
+
+```bash
+envguard sync --profile prod --to "$VERSION" --non-interactive --answers /secure/prod-answers.json --confirm prod
+```
+
+See [CI without prompts](/docs/examples/answers-ci/) for the exit codes, and [GitHub Actions](/docs/examples/github-actions/) for the SSH key and host key from CI secrets.
+
+## Related
+
+- [SSH targets](/docs/guides/ssh/): profile keys, server requirements, troubleshooting.
+- [Deploy integration](/docs/guides/deploy/)

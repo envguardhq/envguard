@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "astro dev",
     "build": "astro check && astro build",
+    "examples": "node scripts/check-examples.mjs",
     "preview": "astro preview",
     "shots": "node scripts/shots.mjs",
     "test": "node --test \"test/**/*.test.ts\""

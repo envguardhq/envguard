@@ -35,7 +35,7 @@ export default defineConfig({
       customCss: ['./src/styles/tokens.css', './src/styles/starlight.css'],
       // The site has its own 404 page (src/pages/404.astro).
       disable404Route: true,
-      // Order follows the spec's docs tree. Task 7 adds an "Examples" group between Reference and Enterprise.
+      // Order follows the spec's docs tree.
       sidebar: [
         {
           label: 'Getting started',
@@ -67,6 +67,24 @@ export default defineConfig({
             'docs/reference/envguardrc',
             'docs/reference/cli',
             'docs/reference/exit-codes',
+          ],
+        },
+        {
+          // Runnable ones are checked against the real CLI by scripts/check-examples.mjs (pnpm examples).
+          label: 'Examples',
+          items: [
+            'docs/examples/shop-backend',
+            'docs/examples/rename',
+            'docs/examples/remove',
+            'docs/examples/generate-secrets',
+            'docs/examples/per-environment',
+            'docs/examples/vault-source',
+            'docs/examples/ssh-deploy',
+            'docs/examples/github-actions',
+            'docs/examples/gitlab-ci',
+            'docs/examples/docker-compose',
+            'docs/examples/answers-ci',
+            'docs/examples/json-check',
           ],
         },
         {

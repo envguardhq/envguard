@@ -1,0 +1,153 @@
+---
+title: Example project shop-backend
+description: Upgrade the shop-backend example from 1.2.0 to 1.30.0 – Release Diff between the versions, check, and a sync that renames, comments out and keeps every other line.
+sidebar:
+  label: Example project shop-backend
+---
+
+import { Code } from '@astrojs/starlight/components';
+import schema from '../../../../../examples/shop-backend/env.schema.yaml?raw';
+import rc from '../../../../../examples/shop-backend/.envguardrc?raw';
+import before from '../../../../../examples/shop-backend/.env.before?raw';
+
+This example takes the `shop-backend` project from the repository's [`examples/`](https://github.com/envguardhq/envguard/tree/main/examples/shop-backend) directory and upgrades a local `.env` from version 1.2.0 to 1.30.0.
+
+## Situation
+
+A developer's `.env` was last synced at 1.2.0. Between 1.2.0 and 1.30.0 the schema gained three variables, renamed `MAIL_HOST` to `SMTP_HOST` (in 1.18.0) and removed `LEGACY_CACHE` (in 1.30.0). The developer wants to see what changed, then bring the `.env` up to date without retyping anything.
+
+## Files
+
+The schema of 1.30.0:
+
+<Code code={schema} lang="yaml" title="env.schema.yaml" />
+
+The project configuration. Only the `local` profile is used here; `staging` and `prod` point at servers over SSH. The `registry` line of the repository's copy is left out, so everything runs offline.
+
+<Code code={rc} lang="ini" title=".envguardrc" />
+
+The developer's `.env` at 1.2.0 (fictional values):
+
+<Code code={before} lang="ini" title=".env" />
+
+The manifest of 1.2.0 is kept in `history/env.manifest-1.2.0.json` (from the repository's `examples/shop-backend/history/`).
+
+## Commands and output
+
+Compile the current schema into the 1.30.0 manifest. The path comes from `manifest` in `.envguardrc`:
+
+```bash
+envguard export --version 1.30.0
+```
+
+```text
+Wrote /home/me/shop-backend/dist/env.manifest.json (shop-backend 1.30.0, 11 variables, sha256 cb37051c9a3e)
+```
+
+### Release Diff
+
+Compare the two versions. Secrets are masked; this compares the manifests, not any `.env`.
+
+```bash
+envguard diff --from history/env.manifest-1.2.0.json
+```
+
+```text
+◆ EnvGuard · shop-backend  v1.2.0 → v1.30.0
+
+  + MAILER           added    select
+  + QUEUE_DRIVER     added    select
+  + SENTRY_DSN       added    url
+  ~ DATABASE_URL     changed  placeholder: – → postgres://user:pass@host:5432/db
+  ~ LOG_LEVEL        changed  options: ["debug","info","warn","error"] → ["trace","debug","info","warn","error"]
+  ~ PAYMENT_API_KEY  changed  label: – → Payment gateway key, source: – → vault:payments/gateway
+  ~ SESSION_TTL      changed  default: 3600 → 7200, min: – → 300
+  → MAIL_HOST        renamed  → SMTP_HOST (since v1.18.0)
+  - LEGACY_CACHE     removed  since v1.30.0 · Replaced by Redis
+
+  3 added · 4 changed · 1 renamed · 1 removed · 3 unchanged
+```
+
+### Check
+
+Exit code 3: a sync is needed.
+
+```bash
+envguard check
+```
+
+```text
+◆ EnvGuard · shop-backend
+  target   file:///home/me/shop-backend/.env
+  version  v1.2.0 → v1.30.0
+
+  → MAIL_HOST        rename     → SMTP_HOST
+  ! LEGACY_CACHE     deprecated since v1.30.0 · Replaced by Redis
+  ✓ 10 more variables OK
+
+  1 migration · 1 deprecated
+  Next: envguard sync --profile local --to 1.30.0
+  exit 3 (sync required)
+```
+
+The new `MAILER` and `QUEUE_DRIVER` have defaults and the `local` profile has `defaults = skip`, so they are not written: the application uses the defaults. `SENTRY_DSN` is optional outside `prod`.
+
+### Sync
+
+Nothing needs input, so `sync` runs unattended. Exit code 0.
+
+```bash
+envguard sync --non-interactive
+```
+
+```text
+┌  EnvGuard sync · shop-backend → v1.30.0
+│  target   file:///home/me/shop-backend/.env
+│
+◇  MAIL_HOST → SMTP_HOST  value carried over
+◇  LEGACY_CACHE  commented out (deprecated since v1.30.0: Replaced by Redis)
+│
+◇  Backup created .env.bak.20261129T151053Z
+◇  Written file:///home/me/shop-backend/.env
+└  ✓ check OK (exit 0)
+```
+
+The `.env` afterwards. The header has the new version; comments, order and the other values are unchanged:
+
+```ini title=".env"
+# envguard: version=1.30.0 synced=2026-11-29T15:10Z
+# shop-backend 1.2.0 – fictional values
+APP_KEY=base64:ZXhhbXBsZS1rZXktbm90LXJlYWwtMDAwMDAwMDAwMDA=
+APP_ENV=local
+DATABASE_URL=postgres://shop:change-me@localhost:5432/shop
+LOG_LEVEL=debug
+SMTP_HOST=localhost
+SMTP_PORT=1025
+SESSION_TTL=3600
+# [envguard] deprecated since 1.30.0: Replaced by Redis
+# LEGACY_CACHE=memcached://127.0.0.1:11211
+PAYMENT_API_KEY=sk_test_example
+```
+
+A second check exits 0:
+
+```bash
+envguard check
+```
+
+```text
+◆ EnvGuard · shop-backend
+  target   file:///home/me/shop-backend/.env
+  version  v1.30.0 → v1.30.0
+
+  ✓ 11 variables OK
+
+  up to date
+  exit 0 (OK)
+```
+
+## Related
+
+- [Rename a variable](/docs/examples/rename/) and [Remove a variable safely](/docs/examples/remove/): the two migrations on their own.
+- [Per-environment rules](/docs/examples/per-environment/): `SENTRY_DSN` required only in `prod`.
+- [Secret from the vault](/docs/examples/vault-source/): `PAYMENT_API_KEY` with `source: vault:…`.

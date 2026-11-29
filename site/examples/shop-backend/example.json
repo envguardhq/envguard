@@ -1,0 +1,18 @@
+{
+  "steps": [
+    { "args": ["export", "--version", "1.30.0"], "exit": 0, "stdoutIncludes": ["(shop-backend 1.30.0, 11 variables"] },
+    {
+      "args": ["diff", "--from", "history/env.manifest-1.2.0.json"],
+      "exit": 0,
+      "stdoutIncludes": ["v1.2.0 → v1.30.0", "→ SMTP_HOST (since v1.18.0)", "since v1.30.0 · Replaced by Redis", "3 added · 4 changed · 1 renamed · 1 removed · 3 unchanged"]
+    },
+    { "args": ["check"], "exit": 3, "stdoutIncludes": ["v1.2.0 → v1.30.0", "→ SMTP_HOST", "LEGACY_CACHE", "exit 3 (sync required)"] },
+    {
+      "args": ["sync", "--non-interactive"],
+      "exit": 0,
+      "stdoutIncludes": ["MAIL_HOST → SMTP_HOST  value carried over", "LEGACY_CACHE  commented out", "check OK (exit 0)"],
+      "fileIncludes": { "path": ".env", "text": ["# envguard: version=1.30.0", "SMTP_HOST=localhost", "# LEGACY_CACHE=memcached://127.0.0.1:11211", "PAYMENT_API_KEY=sk_test_example"] }
+    },
+    { "args": ["check"], "exit": 0, "stdoutIncludes": ["11 variables OK", "up to date"] }
+  ]
+}

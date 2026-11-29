@@ -1,0 +1,6 @@
+project  = shop
+manifest = ./env.manifest.json
+
+[profile.local]
+driver = file
+path   = ./.env

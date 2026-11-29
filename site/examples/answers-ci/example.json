@@ -1,0 +1,16 @@
+{
+  "secrets": ["example-only-smtp-password-7c1d"],
+  "steps": [
+    { "args": ["export", "--version", "2.0.0"], "exit": 0, "stdoutIncludes": ["(shop 2.0.0, 4 variables"] },
+    { "args": ["check", "--profile", "prod", "--quiet"], "exit": 3 },
+    { "args": ["sync", "--profile", "prod", "--non-interactive"], "exit": 3 },
+    { "args": ["sync", "--profile", "prod", "--non-interactive", "--answers", "answers.json"], "exit": 2 },
+    {
+      "args": ["sync", "--profile", "prod", "--non-interactive", "--answers", "answers.json", "--confirm", "prod"],
+      "exit": 0,
+      "stdoutIncludes": ["MAILER  ses", "SMTP_PASSWORD  SET · ", "check OK (exit 0)"],
+      "fileIncludes": { "path": "prod.env", "text": ["# envguard: version=2.0.0", "MAILER=ses", "SMTP_PASSWORD=", "LOG_LEVEL=warn"] }
+    },
+    { "args": ["check", "--profile", "prod", "--quiet"], "exit": 0 }
+  ]
+}

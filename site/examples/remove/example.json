@@ -1,0 +1,15 @@
+{
+  "steps": [
+    { "args": ["export", "--version", "2.0.0"], "exit": 0, "stdoutIncludes": ["(shop 2.0.0, 1 variables"] },
+    { "args": ["check"], "exit": 0, "stdoutIncludes": ["LEGACY_CACHE", "deprecated since v2.0.0 · Replaced by Redis", "exit 0 (OK)"] },
+    { "args": ["check", "--strict"], "exit": 5, "stdoutIncludes": ["exit 5 (warnings only)"] },
+    { "args": ["sync", "--non-interactive", "--dry-run"], "exit": 0, "stdoutIncludes": ["LEGACY_CACHE  commented out", "Dry run – nothing was written"] },
+    {
+      "args": ["sync", "--non-interactive"],
+      "exit": 0,
+      "stdoutIncludes": ["LEGACY_CACHE  commented out (deprecated since v2.0.0: Replaced by Redis)", "check OK (exit 0)"],
+      "fileIncludes": { "path": ".env", "text": ["# [envguard] deprecated since 2.0.0: Replaced by Redis", "# LEGACY_CACHE=memcached://127.0.0.1:11211", "REDIS_URL=redis://cache.example.com:6379"] }
+    },
+    { "args": ["check", "--strict"], "exit": 0, "stdoutIncludes": ["up to date"] }
+  ]
+}

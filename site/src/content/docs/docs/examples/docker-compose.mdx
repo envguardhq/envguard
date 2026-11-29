@@ -1,0 +1,82 @@
+---
+title: Docker Compose app
+description: Keep the .env next to compose.yaml up to date with envguard over SSH, then restart the containers with docker compose up -d.
+sidebar:
+  label: Docker Compose app
+---
+
+This example manages the `.env` of an application that runs with Docker Compose on a server.
+
+This recipe is not run by the site's example check; its commands and flags are checked against `envguard --help`. The `check` and `sync` steps behave as in the [runnable examples](/docs/examples/shop-backend/).
+
+## Situation
+
+The server has `/srv/shop/compose.yaml` and, next to it, `/srv/shop/.env`, which the container reads through `env_file`. A release changes the image tag and may add or rename variables. EnvGuard runs on your machine or CI runner and edits the `.env` over SSH; Docker Compose and the server stay as they are.
+
+## Files
+
+On the server:
+
+```yaml title="/srv/shop/compose.yaml"
+services:
+  app:
+    image: registry.example.com/shop:${TAG:-latest}
+    env_file: .env
+    restart: unless-stopped
+```
+
+In the repository:
+
+```ini title=".envguardrc"
+project  = shop-backend
+manifest = ./dist/env.manifest.json
+
+[profile.prod]
+driver  = ssh
+host    = deploy@app1.example.com
+path    = /srv/shop/.env
+confirm = true
+env     = prod
+```
+
+```bash title="deploy.sh"
+#!/bin/sh
+# Usage: ./deploy.sh 1.30.0
+set -eu
+VERSION="$1"
+
+set +e
+envguard check --profile prod --to "$VERSION"
+rc=$?
+set -e
+case $rc in
+  0)   ;;
+  3|4) envguard sync --profile prod --to "$VERSION" ;;
+  *)   echo "envguard check failed (exit $rc) – not deploying" >&2; exit 1 ;;
+esac
+
+ssh deploy@app1.example.com "cd /srv/shop && TAG=$VERSION docker compose pull && TAG=$VERSION docker compose up -d"
+```
+
+The `ssh` connection uses your `~/.ssh/config`, agent and `known_hosts`; pin the server's host key before the first run (see [SSH targets](/docs/guides/ssh/#uses-your-system-ssh)).
+
+## How the pieces fit
+
+- `docker compose up -d` recreates the container when its configuration has changed, and the values from `env_file` are part of it. After a `sync` the new values take effect with the next `up`.
+- Compose reads the file EnvGuard writes as it is: comment lines, the `# envguard: version=…` header and `# generated` markers are ignored. Values EnvGuard quotes are not expanded: a `$` in a value stays a `$`.
+- The write on the server keeps the owner, group and mode of the old `.env` and leaves a backup `.env.bak.<timestamp>` next to it (the last 5 are kept). Backups contain the same secrets, so keep the directory readable only by the users who run Compose.
+
+## Unattended
+
+In CI, use the same `deploy.sh` with a non-interactive `sync`:
+
+```bash
+envguard sync --profile prod --to "$VERSION" --non-interactive --answers "$RUNNER_TEMP/answers.json" --confirm prod
+```
+
+The full workflow, including the SSH key and the pinned host key from secrets: [GitHub Actions](/docs/examples/github-actions/) or [GitLab CI](/docs/examples/gitlab-ci/).
+
+## Related
+
+- [Deploy over SSH](/docs/examples/ssh-deploy/)
+- [CI without prompts](/docs/examples/answers-ci/)

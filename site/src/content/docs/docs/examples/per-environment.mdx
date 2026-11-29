@@ -1,0 +1,158 @@
+---
+title: Per-environment rules
+description: Make SENTRY_DSN required only in prod and give LOG_LEVEL a different default there, with env overrides in the schema and env = prod in the profile.
+sidebar:
+  label: Per-environment rules
+---
+
+import { Code } from '@astrojs/starlight/components';
+import schema from '../../../../../examples/per-environment/env.schema.yaml?raw';
+import rc from '../../../../../examples/per-environment/.envguardrc?raw';
+import before from '../../../../../examples/per-environment/.env.before?raw';
+import prodBefore from '../../../../../examples/per-environment/prod.env.before?raw';
+
+This example uses one schema for every environment and changes only what differs in production.
+
+## Situation
+
+Error reporting (`SENTRY_DSN`) is optional on a laptop but must be set in production. Production should also log less by default (`warn` instead of `debug`).
+
+## Files
+
+`env:` overrides `required` and `default` per environment name. The name is the profile's `env` key (or the profile name, or `--env`), not a value such as `APP_ENV`.
+
+<Code code={schema} lang="yaml" title="env.schema.yaml" />
+
+Two profiles. Here both are local files so the example runs anywhere; in real use `prod` would be an [SSH target](/docs/guides/ssh/).
+
+<Code code={rc} lang="ini" title=".envguardrc" />
+
+<Code code={before} lang="ini" title=".env" />
+
+<Code code={prodBefore} lang="ini" title="prod.env" />
+
+## Commands and output
+
+```bash
+envguard export --version 1.0.0
+```
+
+```text
+Wrote /home/me/per-environment/env.manifest.json (shop 1.0.0, 3 variables, sha256 18720407c9af)
+```
+
+Locally only `LOG_LEVEL` is missing; `SENTRY_DSN` is optional. Exit code 3:
+
+```bash
+envguard check
+```
+
+```text
+◆ EnvGuard · shop
+  target   file:///home/me/per-environment/.env
+  version  v1.0.0
+
+  ✗ LOG_LEVEL      missing    select · needs a decision
+  ✓ 2 more variables OK
+
+  1 missing
+  Next: envguard sync --profile local --to 1.0.0
+  exit 3 (sync required)
+```
+
+In `prod`, `SENTRY_DSN` is required as well:
+
+```bash
+envguard check --profile prod
+```
+
+```text
+◆ EnvGuard · shop
+  target   file:///home/me/per-environment/prod.env
+  version  v1.0.0
+
+  ✗ LOG_LEVEL      missing    select · needs a decision
+  ✗ SENTRY_DSN     missing    url · needs a value
+  ✓ 1 more variable OK
+
+  2 missing
+  Next: envguard sync --profile prod --to 1.0.0
+  exit 3 (sync required)
+```
+
+Sync the local file. `--accept-defaults` takes the default (`debug`) without asking:
+
+```bash
+envguard sync --non-interactive --accept-defaults
+```
+
+```text
+┌  EnvGuard sync · shop → v1.0.0
+│  target   file:///home/me/per-environment/.env
+│
+◇  LOG_LEVEL  debug
+│
+◇  Backup created .env.bak.20261129T151052Z
+◇  Written file:///home/me/per-environment/.env
+└  ✓ check OK (exit 0)
+```
+
+In `prod` the defaults alone are not enough. `sync` writes nothing and exits 3, naming what is missing:
+
+```bash
+envguard sync --profile prod --non-interactive --accept-defaults --confirm prod
+```
+
+```text
+┌  EnvGuard sync · shop → v1.0.0
+│  target   file:///home/me/per-environment/prod.env
+│
+error: needs input: SENTRY_DSN (use --set KEY=VALUE, --answers file.json, or run in a terminal)
+```
+
+Give the value. The profile has `confirm = true`, so without a terminal `--confirm prod` is required (otherwise exit 2). Exit code 0:
+
+```bash
+envguard sync --profile prod --non-interactive --accept-defaults --confirm prod --set SENTRY_DSN=https://key@sentry.example.com/1
+```
+
+```text
+┌  EnvGuard sync · shop → v1.0.0
+│  target   file:///home/me/per-environment/prod.env
+│
+◇  LOG_LEVEL  warn
+◇  SENTRY_DSN  https://key@sentry.example.com/1
+│
+◇  Backup created prod.env.bak.20261129T151052Z
+◇  Written file:///home/me/per-environment/prod.env
+└  ✓ check OK (exit 0)
+```
+
+The two files now differ only where the schema says so:
+
+```ini title=".env"
+# envguard: version=1.0.0 synced=2026-11-29T15:10Z
+DATABASE_URL=postgres://shop:change-me@localhost:5432/shop
+
+# --- added by envguard 1.0.0 (2026-11-29) ---
+# envguard:default
+LOG_LEVEL=debug
+```
+
+```ini title="prod.env"
+# envguard: version=1.0.0 synced=2026-11-29T15:10Z
+DATABASE_URL=postgres://shop:change-me@db.example.com:5432/shop
+
+# --- added by envguard 1.0.0 (2026-11-29) ---
+# envguard:default
+LOG_LEVEL=warn
+SENTRY_DSN=https://key@sentry.example.com/1
+```
+
+`# envguard:default` marks a value written from the schema's default (`defaults = write`, the default setting).
+
+## Related
+
+- [Schema: per-environment overrides](/docs/reference/schema/#per-environment-overrides)
+- [.envguardrc](/docs/reference/envguardrc/): `env`, `confirm` and `defaults`.
+- [CI without prompts](/docs/examples/answers-ci/): values from an answers file instead of `--set`.
