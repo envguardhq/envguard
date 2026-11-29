@@ -374,6 +374,16 @@ const shots = [
   </section>
 </Base>
 
+<script>
+  import { mountEnvGrid } from '../scripts/env-grid.ts';
+  import { mountSpotlight } from '../scripts/spotlight.ts';
+
+  const grid = document.getElementById('env-grid');
+  if (grid instanceof HTMLCanvasElement) mountEnvGrid(grid);
+  const cta = document.getElementById('cta');
+  if (cta) mountSpotlight(cta);
+</script>
+
 <style>
   /* Hero ------------------------------------------------------------------ */
   .hero {
@@ -388,6 +398,31 @@ const shots = [
     width: 100%;
     height: 100%;
     z-index: 0;
+    color: #fff; /* ink of the grid names */
+  }
+  /* Scrim between the grid and the text: a soft navy plate under the copy keeps it AA over lit names
+     (centred on the text column, which starts at the container's left edge), and the grid fades out
+     towards the next section. On narrow screens the copy spans the full width, so the plate does too. */
+  .hero::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background:
+      linear-gradient(to bottom, transparent 70%, var(--eg-navy)),
+      radial-gradient(
+        ellipse 720px 560px at max(30%, calc(50% - 300px)) 55%,
+        color-mix(in srgb, var(--eg-navy) 92%, transparent) 50%,
+        transparent
+      );
+  }
+  @media (max-width: 719px) {
+    .hero::after {
+      background:
+        linear-gradient(to bottom, transparent 70%, var(--eg-navy)),
+        color-mix(in srgb, var(--eg-navy) 85%, transparent);
+    }
   }
   .hero-inner {
     position: relative;
