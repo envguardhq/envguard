@@ -92,7 +92,7 @@ In both modes an interactive `sync` offers the default pre-selected. When a new 
 Tokens never go in the project `.envguardrc`, which is committed: a `token` or `_authToken` key there is an error (exit 2). They belong in:
 
 - `~/.envguardrc`, written by `envguard login` with mode 0600. The CLI warns if the file is readable by others.
-- `.envguardrc.local`, git-ignored (`envguard init` adds it to `.gitignore`). If it holds a token, it must be mode 0600 too.
+- `.envguardrc.local`, git-ignored (`envguard init` adds it to `.gitignore`). If it holds a token, it should be mode 0600 too (the CLI warns otherwise).
 - `ENVGUARD_TOKEN` in CI. It is never written to disk.
 
 The token for a request is `ENVGUARD_TOKEN` if set, else the `//host/path/:_authToken` entry whose path is the longest match for the registry URL, else an older `token = …` entry. The CLI sends a token only to an `https://` registry (or loopback) and never follows a redirect.

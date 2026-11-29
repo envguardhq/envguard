@@ -6,6 +6,7 @@ import { SITE_URL, BASE, GITHUB_URL } from './src/config.ts';
 /**
  * Docs Markdown links are written base-less (`/docs/…`, `/security/`); this prefixes BASE so content never
  * hard-codes it. An mdast plugin on Astro's Sätteri processor, so it runs before the links validator (hast).
+ * Known limits: only Markdown `link` nodes are rewritten (not JSX/HTML `href`s); links already starting with BASE pass through.
  */
 const baseLinks = {
   name: 'base-links',

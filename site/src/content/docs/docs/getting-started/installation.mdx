@@ -47,7 +47,7 @@ sudo mv envguard-linux-x64 /usr/local/bin/envguard
 envguard --version
 ```
 
-`--check` must print `envguard-linux-x64: OK`. Do not install a binary whose checksum does not match.
+`sha256sum --check` must print `envguard-linux-x64: OK`. Do not install a binary whose checksum does not match.
 
 The binaries contain every command except [`envguard ui`](/docs/guides/local-ui/): the web UI files are not bundled. Use the npm package for the local UI.
 

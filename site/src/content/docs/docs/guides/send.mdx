@@ -38,7 +38,7 @@ With an extra password, the key in the link is encrypted once more with a key de
 
 ## Private keys
 
-A certificate (`.crt`) is not a secret; its private key is. When the content looks like a private key (`BEGIN PRIVATE KEY`, `BEGIN RSA PRIVATE KEY`, `BEGIN EC PRIVATE KEY`, or a `.pfx`/`.p12` file), Send enforces one view, at most 24 hours and an extra password. It also suggests the safer alternative: let the recipient generate the key and a certificate request (CSR) on their server, and send back only the signed certificate.
+A certificate (`.crt`) is not a secret; its private key is. When the content looks like a private key (any `-----BEGIN … PRIVATE KEY-----` block, including RSA, EC, OpenSSH and encrypted keys, or a `.pfx`/`.p12` file), Send enforces one view, at most 24 hours and an extra password. It also suggests the safer alternative: let the recipient generate the key and a certificate request (CSR) on their server, and send back only the signed certificate.
 
 After downloading, the recipient page explains how to put the key on the server with mode 0600 and delete it from Downloads. If a private key leaks, the only real fix is to revoke the certificate and issue a new one.
 

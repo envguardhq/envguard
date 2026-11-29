@@ -112,6 +112,20 @@ for (const cmd of commands) {
   for (const flag of helpFor(name)) {
     if (flag !== '--help' && !documented.has(flag)) problems.push(`reference/cli.mdx: envguard ${name} ${flag} is not documented`);
   }
+  // and the other way: a flag in the section (tables, prose) that the command does not have
+  for (const flag of documented) {
+    if (!helpFor(name).has(flag)) problems.push(`reference/cli.mdx: envguard ${name} has no ${flag} (documented in its section)`);
+  }
+}
+
+// flags in prose and tables elsewhere: an inline span that starts with a flag (`--port 4870`) must be a flag of some command
+const allFlags = new Set([...GLOBAL_FLAGS, ...[...commands].flatMap((c) => [...helpFor(SUBCOMMANDS[c] ? `${c} ${SUBCOMMANDS[c]}` : c)])]);
+for (const file of files) {
+  readFileSync(join(docsDir, file), 'utf8').split('\n').forEach((text, i) => {
+    for (const m of text.matchAll(/`(--[a-z][a-z0-9-]*)[^`]*`/g)) {
+      if (!allFlags.has(m[1])) problems.push(`${file}:${i + 1}: ${m[1]} is not a flag of any envguard command`);
+    }
+  });
 }
 
 if (checked === 0) problems.push('no envguard invocations found in the docs – the check would be vacuous');

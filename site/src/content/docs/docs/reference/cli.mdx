@@ -51,7 +51,7 @@ envguard export --version 1.30.0 --publish   # also upload it to the registry
 | Flag | Meaning |
 | --- | --- |
 | `--version <version>` | The release version (semver). Default: `version` from `package.json` next to the schema. |
-| `--git-sha <sha>` | Commit recorded in the manifest. Default: `GITHUB_SHA`, `CI_COMMIT_SHA`, or `git rev-parse --short HEAD`. |
+| `--git-sha <sha>` | Commit recorded in the manifest. Default: `GITHUB_SHA`, `CI_COMMIT_SHA`, or the short hash of the current git commit. |
 | `--project <name>` | Project name. Default: `project` in `.envguardrc`, else the directory name. |
 | `--schema <file>` | Schema to compile. Default: `env.schema.yaml` next to the project `.envguardrc`. |
 | `--out <file>` | Where to write the manifest. Default: `manifest` in `.envguardrc`, else `env.manifest.json`. |

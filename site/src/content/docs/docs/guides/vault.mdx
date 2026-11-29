@@ -49,6 +49,8 @@ envguard check --profile prod --to 1.30.0   # PAYMENT_API_KEY is not in needsInp
 envguard sync --profile prod --to 1.30.0    # writes it from the vault
 ```
 
+Illustrative `sync` output line (the fingerprint differs per run):
+
 ```text
 ◇  PAYMENT_API_KEY  from vault payments/gateway · SET · 4be1c09a
 ```
@@ -70,6 +72,8 @@ If the root key is missing or wrong (for example on a new server), the vault is 
 ```bash
 docker compose run --rm -T server recover < recovery-key.txt
 ```
+
+The file holds the whole key: keep it on protected storage (for example an encrypted volume) only for the recovery and delete it afterwards, or pipe the key straight from your password manager's CLI instead of writing a file.
 
 `recover` checks the key against the database before writing it and never overwrites a different existing key. In **System → Recovery test** you can check from time to time that your key or shares still work, without changing anything.
 

@@ -77,7 +77,7 @@ How kinds are guessed:
 
 | When | Kind |
 | --- | --- |
-| The name contains `PASSWORD`, `PASSWD`, `SECRET`, `TOKEN`, `SALT`, `PRIVATE`, `CREDENTIAL`, or ends in `_KEY` or `_PASS` | `secret` |
+| The name contains `PASSWORD`, `PASSWD`, `SECRET`, `TOKEN`, `SALT`, `PRIVATE`, `CREDENTIAL`, is `KEY`, or ends in `_KEY` or `_PASS` | `secret` |
 | A URL with a password or a credential-like query parameter (`?token=…`) | `secret` |
 | A long random-looking string (24+ characters, letters and digits) | `secret` |
 | `true` or `false` | `boolean` |
