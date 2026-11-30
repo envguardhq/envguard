@@ -1047,5 +1047,14 @@
   "auditCustomerUnknown": "neznámy zákazník",
   "customerDeleteConfirm": "Zmazať zákazníka {name}? Prístupy pridelené na tohto zákazníka sa odoberú.",
   "customerSlugTaken": "Zákazník s týmto krátkym názvom už existuje: {name}. Vyber ho zo zoznamu alebo napíš iný názov.",
-  "customerShortName": "Krátky názov"
+  "customerShortName": "Krátky názov",
+  "projectCustomer": "Zákazník: {name}",
+  "moveProject": "Presunúť…",
+  "moveProjectTitle": "Presunúť projekt {slug}",
+  "moveTarget": "Nový zákazník",
+  "moveTargetPick": "Vyber zákazníka",
+  "moveImpact": "Prístup získajú: {gain} · stratia: {lose} · zrušené deploy tokeny: {tokens}",
+  "moveImpactLoading": "Počítam dopad presunu…",
+  "moveImpactText": "Presun mení, kto projekt vidí: prístupy pridelené na zákazníka sa riadia novým zákazníkom a deploy tokeny nad rámec nových prístupov sa zrušia.",
+  "moveConfirm": "Presunúť"
 }

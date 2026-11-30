@@ -1,6 +1,7 @@
 /**
  * Prehľad (docs/design/screenshots/Projects.png): projects (of the customer picked in the menu; all of them grouped by
- * customer), recent activity, expiring tokens, quick start; with project:create also the customers (rename, delete).
+ * customer), recent activity, expiring tokens, quick start; with project:create also the customers (rename, delete) and
+ * Move… on a project card (another client only after a confirmation that shows the impact, and 2FA).
  */
 import { useEffect, useId, useState } from 'react';
 import { Badge, card, Message, PageHeader, Loader } from '../ui.js';
@@ -19,6 +20,12 @@ interface Project {
   versions: number;
   latestVersion: string | null;
   lastPublishedAt: string | null;
+}
+/** GET /projects/:p/move-preview */
+interface MoveImpact {
+  gain: number;
+  lose: number;
+  tokens: number;
 }
 interface TokenRow {
   id: string;
@@ -61,6 +68,8 @@ export function Overview({ s }: { s: Screen }) {
   const [expiring, setExpiring] = useState<TokenRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  /** the project whose Move panel is open (one at a time) */
+  const [moving, setMoving] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const [customer] = useCustomer();
   const { customers } = useCustomers();
@@ -112,7 +121,18 @@ export function Overview({ s }: { s: Screen }) {
         </div>
         <Badge tone={p.latestVersion ? 'added' : 'neutral'}>{t('versionsCount', { n: p.versions })}</Badge>
       </div>
-      {manage && <ProjectCustomer s={s} project={p} customers={customers} onChanged={changed} />}
+      {/* no clients at all (as the menu picker): no line; otherwise one, and Move… when there is a target – another client, or none */}
+      {(p.customer || customers.length > 0) && (
+        <div className="flex items-center justify-between gap-2 text-[13px] text-ink-2">
+          <span className="min-w-0 truncate">{p.customer ? t('projectCustomer', { name: p.customer.name }) : t('noCustomer')}</span>
+          {manage && moving !== p.slug && (
+            <button type="button" className={`${btn.secondary} shrink-0 min-h-9 px-3 text-[13px]`} onClick={() => setMoving(p.slug)}>
+              {t('moveProject')}
+            </button>
+          )}
+        </div>
+      )}
+      {moving === p.slug && <MoveProject s={s} project={p} customers={customers} onCancel={() => setMoving(null)} onDone={() => { setMoving(null); changed(); }} />}
       <p className="m-0 text-[13px] text-ink-2 border-t border-line-2 pt-3">
         {p.lastPublishedAt ? t('lastPublish', { when: ago(p.lastPublishedAt, lang) }) : t('publishHint')}
       </p>
@@ -138,10 +158,10 @@ export function Overview({ s }: { s: Screen }) {
       {groups.map((g) => (
         <section key={g.customer?.slug ?? NO_CUSTOMER} className="flex flex-col gap-3" aria-label={groups.length > 1 ? (g.customer?.name ?? t('noCustomer')) : undefined}>
           {groups.length > 1 && <h2 className="m-0 text-xs font-semibold tracking-[0.08em] uppercase text-ink-2">{g.customer?.name ?? t('noCustomer')}</h2>}
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4">{g.projects.map(card_)}</div>
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))] gap-4">{g.projects.map(card_)}</div>
         </section>
       ))}
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(320px,1fr))] gap-4 items-start">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(320px,100%),1fr))] gap-4 items-start">
         {can(me, 'audit:read') && (
           <Panel title={t('recentActivity')} actions={<button type="button" className={btn.link} onClick={() => go('/audit')}>{t('fullAudit')}</button>}>
             {!events.length && <p className="m-0 px-5 pb-5 text-sm text-ink-2">{t('noActivity')}</p>}
@@ -219,27 +239,46 @@ function NewProject({ s, customers, initial, onDone }: { s: Screen; customers: C
   );
 }
 
-/** The customer of a project on its card (project:create): pick another, none, or type a new one. */
-function ProjectCustomer({ s, project, customers, onChanged }: { s: Screen; project: Project; customers: Customer[]; onChanged: () => void }) {
+/**
+ * Moving a project to another client (project:create): pick the target (an existing client or none – clients are made
+ * in the new-project form), read what changes (server preview, counts only), then confirm – the server asks for 2FA.
+ */
+function MoveProject({ s, project, customers, onCancel, onDone }: { s: Screen; project: Project; customers: Customer[]; onCancel: () => void; onDone: () => void }) {
   const { t } = s;
+  /** '' = nothing picked yet; NO_CUSTOMER = out of its client */
+  const [to, setTo] = useState('');
+  const [impact, setImpact] = useState<MoveImpact | null>(null);
   const [error, setError] = useState<Error | null>(null);
+  const target = to === NO_CUSTOMER ? '' : to;
+  const options = [
+    ...(project.customer ? [{ value: NO_CUSTOMER, label: t('noCustomer') }] : []),
+    ...customerOptions(t, customers).filter((o) => o.value && o.value !== project.customer?.slug),
+  ];
+  const path = `/api/v1/projects/${encodeURIComponent(project.slug)}`;
+  useEffect(() => {
+    setImpact(null);
+    setError(null);
+    if (!to) return;
+    let live = true; // the answer for a previous pick must not show for this one
+    api.get<MoveImpact>(`${path}/move-preview?customer=${encodeURIComponent(target)}`).then((r) => live && setImpact(r), (e: Error) => live && setError(e));
+    return () => {
+      live = false;
+    };
+  }, [to, path, target]);
+  const confirm = () => {
+    setError(null);
+    s.run(() => api.patch(path, { customer: target || null })).then(onDone, (e: Error) => setError(e));
+  };
   return (
-    <div className="flex flex-col gap-1">
-      <div className="flex items-center gap-2 text-[13px] text-ink-2">
-        <span aria-hidden="true">{t('customer')}</span>
-        <Select
-          label={t('customer')}
-          creatable
-          value={project.customer?.slug ?? ''}
-          options={customerOptions(t, customers)}
-          onChange={(v) => {
-            setError(null);
-            ensureCustomer(s, v, customers)
-              .then((c) => s.run(() => api.patch(`/api/v1/projects/${encodeURIComponent(project.slug)}`, { customer: c })))
-              .then(onChanged, (err: Error) => setError(err));
-          }}
-          className="flex-1 min-w-0 min-h-9 px-3 rounded-lg border border-[#D0D5DD] bg-white text-sm text-ink"
-        />
+    <div role="group" aria-label={t('moveProjectTitle', { slug: project.slug })} className="flex flex-col gap-2.5 bg-changed-bg border border-[#FEDF89] rounded-[10px] p-3 text-sm text-ink">
+      <strong className="font-semibold">{t('moveProjectTitle', { slug: project.slug })}</strong>
+      <Select label={t('moveTarget')} value={to} onChange={setTo} options={options} placeholder={t('moveTargetPick')} className="min-h-10 px-3 rounded-lg border border-[#D0D5DD] bg-white text-sm text-ink" />
+      {to && <span aria-live="polite" className="font-semibold text-changed">{impact ? t('moveImpact', { ...impact }) : t('moveImpactLoading')}</span>}
+      <span className="text-[13px] text-ink-2">{t('moveImpactText')}</span>
+      <div className="flex justify-end gap-2">
+        {/* focus lands on the safe choice */}
+        <button type="button" className={btn.secondary} autoFocus onClick={onCancel}>{t('cancel')}</button>
+        <button type="button" className={btn.dangerFill} disabled={!impact} onClick={confirm}>{t('moveConfirm')}</button>
       </div>
       <ErrorText error={error} />
     </div>

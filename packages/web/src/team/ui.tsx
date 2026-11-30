@@ -45,6 +45,8 @@ export const btn = {
   secondary: 'inline-flex items-center justify-center gap-2 min-h-10 px-4 rounded-[10px] border border-[#D0D5DD] bg-white text-ink text-sm font-semibold cursor-pointer hover:bg-[#F9FAFB] disabled:opacity-60',
   link: 'border-0 bg-transparent p-0 text-accent text-sm font-semibold cursor-pointer hover:underline',
   danger: 'border-0 bg-transparent p-0 text-removed text-sm font-semibold cursor-pointer hover:underline',
+  /** the confirming button of an action that changes who may see what (Move) */
+  dangerFill: 'inline-flex items-center justify-center gap-2 min-h-10 px-4 rounded-[10px] border-0 bg-removed text-white text-sm font-semibold cursor-pointer hover:bg-[#912018] disabled:opacity-60 disabled:cursor-not-allowed',
 };
 export const input = 'min-h-11 px-3.5 rounded-[10px] border border-[#D0D5DD] bg-white text-[15px] text-ink w-full box-border focus:outline-2 focus:outline-accent';
 

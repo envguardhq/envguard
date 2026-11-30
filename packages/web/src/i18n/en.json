@@ -1030,5 +1030,14 @@
   "auditCustomerUnknown": "unknown client",
   "customerDeleteConfirm": "Delete the client {name}? Access granted for this client is removed too.",
   "customerSlugTaken": "A client with this short name already exists: {name}. Pick it from the list or type another name.",
-  "customerShortName": "Short name"
+  "customerShortName": "Short name",
+  "projectCustomer": "Client: {name}",
+  "moveProject": "Move…",
+  "moveProjectTitle": "Move project {slug}",
+  "moveTarget": "New client",
+  "moveTargetPick": "Pick a client",
+  "moveImpact": "Gain access: {gain} · lose access: {lose} · deploy tokens revoked: {tokens}",
+  "moveImpactLoading": "Working out the impact…",
+  "moveImpactText": "Moving changes who can see the project: access granted for a client follows the new client, and deploy tokens beyond the new access are revoked.",
+  "moveConfirm": "Move"
 }

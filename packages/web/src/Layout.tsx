@@ -11,7 +11,7 @@ export interface NavItem {
 
 function Logo() {
   return (
-    <svg width="30" height="30" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <svg width="30" height="30" viewBox="0 0 24 24" fill="none" aria-hidden="true" className="shrink-0">
       <path d="M12 2.5l8 3v6c0 5-3.4 8.6-8 10-4.6-1.4-8-5-8-10v-6l8-3z" fill="#6366F1" />
       <circle cx="12" cy="10.5" r="2.2" fill="#fff" />
       <path d="M12 12.5v3.5" stroke="#fff" strokeWidth="2" strokeLinecap="round" />
@@ -99,11 +99,12 @@ export function Layout(props: {
       <aside className="flex-[1_1_248px] max-[839px]:basis-full max-w-full bg-navy text-side px-4 py-6 max-[839px]:py-3 box-border flex flex-col gap-6 min-[840px]:sticky min-[840px]:top-0 min-[840px]:h-screen min-[840px]:overflow-y-auto">
         <div className="flex items-center gap-2.5 px-2">
           <Logo />
-          <span className="font-display text-xl font-bold text-white tracking-[-0.01em]">EnvGuard</span>
+          <span className="shrink-0 font-display text-xl font-bold text-white tracking-[-0.01em]">EnvGuard</span>
+          {/* below 360 px the badge would squeeze the menu button under 44 px: it is only a hint, so it gives way */}
           {props.edition && (
             <span
               title={`${t('edition')}: ${EDITION[props.edition]}`}
-              className="shrink-0 rounded-full border border-navy-line bg-navy-2 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.06em] text-side-dim"
+              className="max-[359px]:hidden shrink-0 rounded-full border border-navy-line bg-navy-2 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.06em] text-side-dim"
             >
               <span className="sr-only">{t('edition')}: </span>
               {EDITION[props.edition]}
@@ -116,7 +117,7 @@ export function Layout(props: {
             aria-controls={menuId}
             aria-label={t('navMenu')}
             onClick={() => setOpen((o) => !o)}
-            className="min-[840px]:hidden ml-auto inline-flex items-center justify-center w-11 h-11 rounded-lg border border-navy-line bg-navy-2 text-white cursor-pointer hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-2"
+            className="min-[840px]:hidden ml-auto shrink-0 inline-flex items-center justify-center w-11 h-11 rounded-lg border border-navy-line bg-navy-2 text-white cursor-pointer hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-2"
           >
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
               {open ? <path d="M6 6l12 12M18 6 6 18" /> : <path d="M4 7h16M4 12h16M4 17h16" />}
