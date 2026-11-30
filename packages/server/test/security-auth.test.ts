@@ -53,6 +53,23 @@ describe('SEC-01 personal tokens follow the creating user', () => {
   });
 });
 
+describe('a project-bound deploy token cannot probe project names', () => {
+  it('another project of the organization and a missing one answer alike (403 token_wrong_project) on every project route', async () => {
+    const t = await setup();
+    const org = await t.org('A');
+    const shop = await t.createProject('shop', org);
+    await t.createProject('beta-app', org);
+    const tok = await t.token({ organizationId: org, projectId: shop.id, env: 'prod', scopes: ['manifest:read', 'env:read', 'env:report', 'vault:read'] });
+    for (const route of ['manifests', 'envs', 'envs/prod/snapshots/latest', 'fingerprint-key?env=prod', 'vault/exists?env=prod&path=a/b']) {
+      const other = await t.call('GET', `/api/v1/projects/beta-app/${route}`, tok.token);
+      const missing = await t.call('GET', `/api/v1/projects/ghost/${route}`, tok.token);
+      expect([other.status, other.json], route).toEqual([403, { error: 'Token is not valid for this project', code: 'token_wrong_project' }]);
+      expect([missing.status, missing.json], route).toEqual([other.status, other.json]);
+    }
+    expect((await t.call('GET', '/api/v1/projects/shop/manifests', tok.token)).status).toBe(200);
+  });
+});
+
 describe('SEC-02 failed step-up attempts lock the account', () => {
   it('reauth, password and totp/reset failures share the login counter; the lock ends all sessions', async () => {
     const t = await setup();

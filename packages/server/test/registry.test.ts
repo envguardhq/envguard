@@ -40,8 +40,10 @@ describe('auth and isolation', () => {
     expect(list.json.versions).toEqual([]); // B's own empty project, not A's
     expect((await t.call('GET', `${base}/manifests/1.2.0`, tokB)).status).toBe(404);
     expect((await t.call('GET', `${base}/audit`, tokB)).json.events).toEqual([]);
-    // and A cannot reach a project that exists only in B
-    expect((await t.call('GET', '/api/v1/projects/only-in-b/manifests', t.tok)).status).toBe(404);
+    // and A's project-bound token cannot reach a project that exists only in B – it answers as for a project that exists nowhere
+    const foreign = await t.call('GET', '/api/v1/projects/only-in-b/manifests', t.tok);
+    expect([foreign.status, foreign.json.code]).toEqual([403, 'token_wrong_project']);
+    expect(foreign.json).toEqual((await t.call('GET', '/api/v1/projects/nowhere/manifests', t.tok)).json);
     expect(pB.id).not.toBe(t.project.id);
   });
 

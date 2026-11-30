@@ -126,8 +126,10 @@ export function createApp(opts: AppOptions) {
       const grantsApply = principal.kind === 'user' && ctx.edition().edition === 'enterprise';
       if (!global && !grantsApply) throw refuse();
       const p = await findProject(db, principal.organizationId, c.req.param('p') ?? '');
-      if (!p) throw global ? fail(404, 'Project not found', { code: 'project_not_found' }) : refuse(); // no project names to probe without access
-      if (principal.projectId && principal.projectId !== p.id) throw fail(403, 'Token is not valid for this project', { code: 'token_wrong_project' });
+      // no project names to probe without access: a project-bound token meets the same 403 for another project and for a missing one
+      const wrongProject = () => fail(403, 'Token is not valid for this project', { code: 'token_wrong_project' });
+      if (!p) throw principal.projectId ? wrongProject() : global ? fail(404, 'Project not found', { code: 'project_not_found' }) : refuse();
+      if (principal.projectId && principal.projectId !== p.id) throw wrongProject();
       const grants: Grant[] = grantsApply ? await loadGrants(db, principal.organizationId, principal.id, p.id) : [];
       if (!global && !wanted.some((x) => grantAllows(grants, x, p.id, env))) throw refuse();
       const can = (perm: string, at?: EnvScope) => principal.permissions.has(perm) || grantAllows(grants, perm, p.id, at);
