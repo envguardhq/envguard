@@ -1,6 +1,6 @@
 {
   "name": "@envguardhq/ee-server",
-  "version": "1.0.6",
+  "version": "1.1.0",
   "license": "SEE LICENSE IN ../LICENSE",
   "private": true,
   "description": "EnvGuard Enterprise server: the core server plus Enterprise features unlocked by a signed licence key.",
