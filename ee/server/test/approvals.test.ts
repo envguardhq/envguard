@@ -1,7 +1,7 @@
 import sodium from 'libsodium-wrappers';
 import { eq } from 'drizzle-orm';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { approvalRequests, auditEvents, users, vaultValues } from '../../../packages/server/src/db/schema.js';
+import { approvalRequests, auditEvents, customers, projects, roleGrants, users, vaultValues } from '../../../packages/server/src/db/schema.js';
 import type { ServerExtension } from '../../../packages/server/src/edition.js';
 import { manifestJson, setup } from '../../../packages/server/test/helpers.js';
 import { admin, browser, code } from '../../../packages/server/test/session.js';
@@ -307,5 +307,53 @@ describe('four-eyes: releases and settings', () => {
     w.lic.state = 'none';
     await w.reauth('m');
     expect((await w.b.m.req('PUT', '/api/v1/projects/shop/vault/value', { env: 'prod', path: 'k', value: 'some-value' })).status).toBe(200);
+  });
+});
+
+describe('four-eyes: customers', () => {
+  /** shop (ACME) and beta-app (Beta s.r.o.), a pending release request on each, a user with role none and a maintainer grant on ACME. */
+  async function clients() {
+    const ext: ServerExtension = { edition: () => ({ edition: 'enterprise', license: { state: 'valid' } }), routes: (app, ctx) => approvalRoutes(app, ctx) };
+    const t = await setup(undefined, undefined, { extension: ext });
+    const org = await t.org('A');
+    const shop = await t.createProject('shop', org);
+    const betaApp = await t.createProject('beta-app', org);
+    const cs = await t.db.insert(customers).values([{ organizationId: org, slug: 'acme', name: 'ACME' }, { organizationId: org, slug: 'beta', name: 'Beta s.r.o.' }]).returning({ id: customers.id });
+    const [acme, beta] = cs.map((c) => c.id) as [string, string];
+    await t.db.update(projects).set({ customerId: acme }).where(eq(projects.id, shop.id));
+    await t.db.update(projects).set({ customerId: beta }).where(eq(projects.id, betaApp.id));
+    const login = async (p: Awaited<ReturnType<typeof admin>>) => {
+      const br = browser(t);
+      await br.login(p.email, p.password, code(p.secret, t.clock.now));
+      return br;
+    };
+    const a = await admin(t, org);
+    const n = await admin(t, org, { role: 'none', email: 'n@example.com' });
+    const [nu] = await t.db.select({ id: users.id }).from(users).where(eq(users.email, n.email));
+    const [au] = await t.db.select({ id: users.id }).from(users).where(eq(users.email, a.email));
+    await t.db.insert(roleGrants).values({ organizationId: org, userId: (nu as { id: string }).id, customerId: acme, role: 'maintainer' });
+    const expiresAt = new Date(t.clock.now.getTime() + 3_600_000);
+    for (const p of [shop, betaApp]) {
+      await t.db.insert(approvalRequests).values({ organizationId: org, kind: 'release', projectId: p.id, env: 'prod', target: '1.0.0', requestedByUserId: (au as { id: string }).id, expiresAt });
+    }
+    return { b: { a: await login(a), n: await login(n) } };
+  }
+  const projectsOf = (r: { json: { approvals: { project: string }[] } }) => r.json.approvals.map((x) => x.project);
+
+  it('role none lists only granted projects and customers (approvals)', async () => {
+    const w = await clients();
+    const r = await w.b.n.req('GET', '/api/v1/approvals');
+    expect(projectsOf(r)).toEqual(['shop']);
+    for (const s of ['beta-app', 'Beta s.r.o.']) expect(JSON.stringify(r.json)).not.toContain(s);
+    expect(projectsOf(await w.b.n.req('GET', '/api/v1/approvals?customer=beta'))).toEqual([]);
+  });
+
+  it('audit and approvals filter by customer (approvals)', async () => {
+    const w = await clients();
+    expect(projectsOf(await w.b.a.req('GET', '/api/v1/approvals')).sort()).toEqual(['beta-app', 'shop']);
+    expect(projectsOf(await w.b.a.req('GET', '/api/v1/approvals?customer=acme'))).toEqual(['shop']);
+    expect(projectsOf(await w.b.a.req('GET', '/api/v1/approvals?customer=beta'))).toEqual(['beta-app']);
+    // an unknown customer is an empty list, not a 404: no probing for customer names
+    expect(await w.b.a.req('GET', '/api/v1/approvals?customer=nope')).toMatchObject({ status: 200, json: { approvals: [] } });
   });
 });

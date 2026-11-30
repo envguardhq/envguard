@@ -2,7 +2,7 @@
 import { randomBytes } from 'node:crypto';
 import { and, asc, eq } from 'drizzle-orm';
 import type { Db } from './db/client.js';
-import { organizations, projects } from './db/schema.js';
+import { customers, organizations, projects } from './db/schema.js';
 
 /** The single organization of a self-hosted install (the data model already allows more). */
 export async function defaultOrganization(db: Db): Promise<string> {
@@ -12,11 +12,11 @@ export async function defaultOrganization(db: Db): Promise<string> {
   return (created as { id: string }).id;
 }
 
-export async function createProject(db: Db, input: { slug: string; name?: string; organizationId?: string }): Promise<{ id: string; organizationId: string }> {
+export async function createProject(db: Db, input: { slug: string; name?: string; organizationId?: string; customerId?: string }): Promise<{ id: string; organizationId: string }> {
   const organizationId = input.organizationId ?? (await defaultOrganization(db));
   const [row] = await db
     .insert(projects)
-    .values({ organizationId, slug: input.slug, name: input.name ?? input.slug, fingerprintKey: randomBytes(32).toString('hex') })
+    .values({ organizationId, slug: input.slug, name: input.name ?? input.slug, fingerprintKey: randomBytes(32).toString('hex'), customerId: input.customerId ?? null })
     .returning({ id: projects.id });
   return { id: (row as { id: string }).id, organizationId };
 }
@@ -26,6 +26,15 @@ export async function findProject(db: Db, organizationId: string, slug: string) 
     .select({ id: projects.id, slug: projects.slug })
     .from(projects)
     .where(and(eq(projects.organizationId, organizationId), eq(projects.slug, slug)))
+    .limit(1);
+  return row;
+}
+
+export async function findCustomer(db: Db, organizationId: string, slug: string) {
+  const [row] = await db
+    .select({ id: customers.id, slug: customers.slug, name: customers.name })
+    .from(customers)
+    .where(and(eq(customers.organizationId, organizationId), eq(customers.slug, slug)))
     .limit(1);
   return row;
 }

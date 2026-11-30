@@ -18,6 +18,7 @@ import type { SqlClient } from './db/migrate.js';
 import { auditEvents } from './db/schema.js';
 import { ApiError, STATUS_CODES, fail, type AppCtx, type Env } from './http.js';
 import { authRoutes } from './routes/auth.js';
+import { customerRoutes } from './routes/customers.js';
 import { manageRoutes } from './routes/manage.js';
 import { passkeyRoutes } from './routes/passkeys.js';
 import { registryRoutes } from './routes/registry.js';
@@ -149,6 +150,7 @@ export function createApp(opts: AppOptions) {
     },
     edition: () => opts.extension?.edition(now()) ?? COMMUNITY,
     publicUrl: opts.publicUrl ?? null,
+    projectAccessChanged: async (c, organizationId, projectId) => opts.extension?.projectAccessChanged?.(ctx, c, organizationId, projectId),
     intercept: async (action) => (opts.extension?.intercept ? opts.extension.intercept(ctx, action) : undefined),
     ip: (c) => clientIp(c, opts.trustProxy ?? false),
     actor(c) {
@@ -218,6 +220,7 @@ export function createApp(opts: AppOptions) {
   passkeyRoutes(app, ctx, opts.publicUrl);
   registryRoutes(app, ctx);
   manageRoutes(app, ctx);
+  customerRoutes(app, ctx);
   snapshotRoutes(app, ctx);
   vaultRoutes(app, ctx, vault);
   sendRoutes(app, ctx, opts.sendBlobs);

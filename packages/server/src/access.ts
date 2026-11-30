@@ -82,9 +82,10 @@ export async function grantRows(db: Db, organizationId: string, userId: string) 
     .orderBy(projects.slug, customers.slug, roleGrants.env);
 }
 
-/** Projects the user may see at all: 'all' with a global manifest:read, else those reached by a grant (none in Community). */
+/** Projects a user may see at all: 'all' with a global manifest:read, else those reached by a grant (none in Community, none for tokens). */
 export async function visibleProjectIds(db: Db, principal: Principal, enterprise: boolean): Promise<Set<string> | 'all'> {
+  if (principal.kind !== 'user') return new Set();
   if (principal.permissions.has('manifest:read')) return 'all';
-  if (!enterprise || principal.kind !== 'user') return new Set();
+  if (!enterprise) return new Set();
   return new Set((await loadGrants(db, principal.organizationId, principal.id)).map((g) => g.projectId));
 }

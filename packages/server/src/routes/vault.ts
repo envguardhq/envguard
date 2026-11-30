@@ -7,9 +7,9 @@
 import { and, desc, eq } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { compareVersions, parseManifest, resolveSpec, validateValue, validateValueCode, type VarSpec } from '@envguardhq/core';
-import { manifests, projects, snapshots, users, vaultValues } from '../db/schema.js';
+import { customers, manifests, projects, snapshots, users, vaultValues } from '../db/schema.js';
 import { fail, type AppCtx, type Ctx, type Env, type ProjectAccess } from '../http.js';
-import { ANY_ENV } from '../access.js';
+import { ANY_ENV, visibleProjectIds } from '../access.js';
 import { ROLE_PERMISSIONS } from '../auth.js';
 import { PATH, type Vault } from '../vault/vault.js';
 import type { SnapshotItem } from './snapshots.js';
@@ -70,7 +70,15 @@ export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
     if (!u.permissions.has('vault:read') && !u.permissions.has('system:manage') && !granted) throw fail(403, 'Your role does not allow vault:read', { code: 'forbidden_permission', permission: 'vault:read' });
     const s = await vault.state(u.organizationId);
     const admin = u.permissions.has('system:manage'); // round 6: the key file path and lock reason are server internals
-    const ps = await db.select({ slug: projects.slug, enabledAt: projects.vaultEnabledAt }).from(projects).where(eq(projects.organizationId, u.organizationId)).orderBy(projects.slug);
+    const visible = await visibleProjectIds(db, u, ctx.edition().edition === 'enterprise');
+    const ps = (
+      await db
+        .select({ id: projects.id, slug: projects.slug, enabledAt: projects.vaultEnabledAt, customer: customers.slug })
+        .from(projects)
+        .leftJoin(customers, and(eq(customers.organizationId, projects.organizationId), eq(customers.id, projects.customerId)))
+        .where(eq(projects.organizationId, u.organizationId))
+        .orderBy(projects.slug)
+    ).filter((p) => visible === 'all' || visible.has(p.id));
     return c.json({
       state: s.state,
       problem: admin ? (s.problem ?? null) : null,
@@ -79,7 +87,7 @@ export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
       confirmedAt: s.config?.confirmedAt ?? null,
       lastRecoveryTestAt: s.config?.lastRecoveryTestAt ?? null,
       encryption: 'XChaCha20-Poly1305 (libsodium)',
-      projects: ps.map((p) => ({ slug: p.slug, enabled: p.enabledAt !== null })),
+      projects: ps.map((p) => ({ slug: p.slug, enabled: p.enabledAt !== null, customer: p.customer })),
     });
   });
 

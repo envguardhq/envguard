@@ -1,27 +1,27 @@
 /** Team web API: audit log, projects, users, tokens, system. Values of secrets never pass through here. */
-import { and, count, desc, eq, gte, inArray, isNull, lt, sql, type SQL } from 'drizzle-orm';
+import { and, count, desc, eq, gte, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { ROLE_PERMISSIONS, hashPassword, removePasskeys, revokeSessions, ssoEnforced, temporaryPassword } from '../auth.js';
-import { createProject, findProject } from '../admin.js';
-import { AUDIT_ACTIONS, ROLES, SCOPES, auditEvents, manifests, passkeys, projects, sessions, snapshots, tokens, users, vaultValues, type Role, type Scope } from '../db/schema.js';
+import { createProject, findCustomer, findProject } from '../admin.js';
+import { AUDIT_ACTIONS, ROLES, SCOPES, auditEvents, customers, manifests, passkeys, projects, sessions, snapshots, tokens, users, vaultValues, type Role, type Scope } from '../db/schema.js';
 import { ENV, UUID, fail, isUniqueViolation, type AppCtx, type Ctx, type Env } from '../http.js';
 import { createToken, type TokenType } from '../tokens.js';
 import { compareVersions } from '@envguardhq/core';
 import { VERSION } from '../version.js';
 import { auditRetentionDays } from '../edition.js';
-import { ANY_ENV, effectivePermissions, grantAllows, type Grant } from '../access.js';
+import { ANY_ENV, effectivePermissions, grantAllows, visibleProjectIds, type Grant } from '../access.js';
 
-const SLUG = /^[a-z0-9][a-z0-9._-]{0,99}$/;
+export const SLUG = /^[a-z0-9][a-z0-9._-]{0,99}$/;
 /** 'none' is not assignable yet (Enterprise-only, added with the customers API). */
 const ASSIGNABLE_ROLES: readonly Role[] = ROLES.filter((r) => r !== 'none');
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-async function body(c: Ctx): Promise<Record<string, unknown>> {
+export async function body(c: Ctx): Promise<Record<string, unknown>> {
   const data = await c.req.json().catch(() => undefined);
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw fail(400, 'Body must be a JSON object', { code: 'body_invalid' });
   return data as Record<string, unknown>;
 }
-const str = (v: unknown, name: string, max = 200): string => {
+export const str = (v: unknown, name: string, max = 200): string => {
   if (typeof v !== 'string' || !v.trim() || v.length > max) throw fail(400, `${name} must be a non-empty string (max ${max})`, { code: 'field_invalid', field: name, max });
   return v.trim();
 };
@@ -29,9 +29,8 @@ const str = (v: unknown, name: string, max = 200): string => {
 export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
   const { db } = ctx;
 
-  async function listAudit(c: Ctx, organizationId: string, projectId?: string) {
-    const where: SQL[] = [eq(auditEvents.organizationId, organizationId)];
-    if (projectId) where.push(eq(auditEvents.projectId, projectId));
+  async function listAudit(c: Ctx, organizationId: string, ...filters: SQL[]) {
+    const where: SQL[] = [eq(auditEvents.organizationId, organizationId), ...filters];
     const action = c.req.query('action');
     if (action !== undefined && action !== '') {
       if (!(AUDIT_ACTIONS as readonly string[]).includes(action)) throw fail(400, `Unknown action (one of ${AUDIT_ACTIONS.join(', ')})`);
@@ -83,15 +82,27 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
 
   app.get('/api/v1/projects/:p/audit', async (c) => {
     const p = await ctx.project(c, 'audit:read');
-    return c.json({ project: p.slug, events: await listAudit(c, p.organizationId, p.id) });
+    return c.json({ project: p.slug, events: await listAudit(c, p.organizationId, eq(auditEvents.projectId, p.id)) });
   });
 
   app.get('/api/v1/audit', async (c) => {
     const u = ctx.user(c, 'audit:read');
+    const filters: SQL[] = [];
     const slug = c.req.query('project');
-    const p = slug ? await findProject(db, u.organizationId, slug) : undefined;
-    if (slug && !p) throw fail(404, 'Project not found', { code: 'project_not_found' });
-    return c.json({ events: await listAudit(c, u.organizationId, p?.id) });
+    if (slug) {
+      const p = await findProject(db, u.organizationId, slug);
+      if (!p) throw fail(404, 'Project not found', { code: 'project_not_found' });
+      filters.push(eq(auditEvents.projectId, p.id));
+    }
+    const customer = c.req.query('customer');
+    if (customer) {
+      const cu = await findCustomer(db, u.organizationId, customer);
+      if (!cu) throw fail(404, 'Customer not found', { code: 'customer_not_found' });
+      // events of its projects (as they are now) and those about the customer itself (customer.*, its grants, moves)
+      const its = db.select({ id: projects.id }).from(projects).where(and(eq(projects.organizationId, u.organizationId), eq(projects.customerId, cu.id)));
+      filters.push(or(inArray(auditEvents.projectId, its), eq(auditEvents.customerId, cu.id)) as SQL);
+    }
+    return c.json({ events: await listAudit(c, u.organizationId, ...filters) });
   });
 
   /** Who the caller is (used by `envguard login` to check a token). No secrets. */
@@ -108,19 +119,29 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
   });
 
   // --- projects --------------------------------------------------------------------------------------------------
-  app.get('/api/v1/projects', async (c) => {
-    const u = ctx.user(c, 'manifest:read');
-    const rows = await db
-      .select({ id: projects.id, slug: projects.slug, name: projects.name, createdAt: projects.createdAt })
+  /** Projects with their customer (one by slug, or all). */
+  const projectRows = (organizationId: string, slug?: string) =>
+    db
+      .select({ id: projects.id, slug: projects.slug, name: projects.name, createdAt: projects.createdAt, customerId: projects.customerId, customerSlug: customers.slug, customerName: customers.name })
       .from(projects)
-      .where(eq(projects.organizationId, u.organizationId))
+      .leftJoin(customers, and(eq(customers.organizationId, projects.organizationId), eq(customers.id, projects.customerId)))
+      .where(and(eq(projects.organizationId, organizationId), ...(slug === undefined ? [] : [eq(projects.slug, slug)])))
       .orderBy(projects.slug);
+  type ProjectRow = Awaited<ReturnType<typeof projectRows>>[number];
+  const projectView = ({ customerSlug, customerName, ...r }: ProjectRow) => ({ ...r, customer: customerSlug === null ? null : { slug: customerSlug, name: customerName } });
+
+  app.get('/api/v1/projects', async (c) => {
+    const enterprise = ctx.edition().edition === 'enterprise';
+    const u = ctx.user(c, enterprise ? undefined : 'manifest:read'); // Enterprise: role grants decide which projects are listed
+    const visible = await visibleProjectIds(db, u, enterprise);
+    const rows = (await projectRows(u.organizationId)).filter((r) => visible === 'all' || visible.has(r.id));
     const versions = await db
       .select({ projectId: manifests.projectId, version: manifests.version, publishedAt: manifests.publishedAt })
       .from(manifests)
       .where(eq(manifests.organizationId, u.organizationId));
     return c.json({
-      projects: rows.map(({ id, ...p }) => {
+      projects: rows.map((r) => {
+        const { id, customerId: _, ...p } = projectView(r);
         const vs = versions.filter((v) => v.projectId === id).sort((a, b) => compareVersions(a.version, b.version));
         return { ...p, versions: vs.length, latestVersion: vs.at(-1)?.version ?? null, lastPublishedAt: vs.at(-1)?.publishedAt ?? null };
       }),
@@ -149,10 +170,40 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     const slug = str(b.slug, 'slug', 100);
     if (!SLUG.test(slug)) throw fail(400, 'slug: lowercase letters, digits, . _ - (as project in env.schema.yaml)', { code: 'slug_invalid' });
     const name = b.name === undefined ? slug : str(b.name, 'name');
+    const customer = b.customer === undefined ? undefined : await customerOf(u.organizationId, b.customer);
     if (await findProject(db, u.organizationId, slug)) throw fail(409, `Project ${slug} already exists`, { code: 'project_exists' });
-    const p = await createProject(db, { slug, name, organizationId: u.organizationId });
-    await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'project.create', projectId: p.id });
-    return c.json({ slug, name }, 201);
+    const p = await createProject(db, { slug, name, organizationId: u.organizationId, ...(customer ? { customerId: customer.id } : {}) });
+    await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'project.create', projectId: p.id, customerId: customer?.id ?? null });
+    return c.json({ slug, name, customer: customer ? { slug: customer.slug, name: customer.name } : null }, 201);
+  });
+
+  /** A customer by slug from the body (404 when unknown); null = no customer. */
+  const customerOf = async (organizationId: string, v: unknown) => {
+    if (v === null) return null;
+    const cu = await findCustomer(db, organizationId, str(v, 'customer', 100));
+    if (!cu) throw fail(404, 'Customer not found', { code: 'customer_not_found' });
+    return cu;
+  };
+
+  /** Rename a project or move it to another customer (or none). */
+  app.patch('/api/v1/projects/:p', async (c) => {
+    const u = ctx.user(c, 'project:create');
+    const b = await body(c);
+    const [p] = await projectRows(u.organizationId, c.req.param('p'));
+    if (!p) throw fail(404, 'Project not found', { code: 'project_not_found' });
+    const name = b.name === undefined ? p.name : str(b.name, 'name');
+    const customerId = b.customer === undefined ? p.customerId : ((await customerOf(u.organizationId, b.customer))?.id ?? null);
+    await db.update(projects).set({ name, customerId }).where(and(eq(projects.organizationId, u.organizationId), eq(projects.id, p.id)));
+    const audit = { organizationId: u.organizationId, ...ctx.actor(c), action: 'project.update', projectId: p.id } as const;
+    if (name !== p.name) await ctx.audit({ ...audit, key: 'name', fromVersion: p.name, toVersion: name });
+    if (customerId !== p.customerId) {
+      // ids, not slugs: readers of this project's audit must not learn the name of a customer they cannot see
+      await ctx.audit({ ...audit, customerId, key: 'customer', fromVersion: p.customerId, toVersion: customerId });
+      await ctx.projectAccessChanged(c, u.organizationId, p.id);
+    }
+    const [r] = await projectRows(u.organizationId, p.slug);
+    const { slug, name: n, customer } = projectView(r as ProjectRow);
+    return c.json({ slug, name: n, customer });
   });
 
   // --- users -----------------------------------------------------------------------------------------------------

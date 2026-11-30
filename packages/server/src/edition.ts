@@ -43,6 +43,8 @@ export interface ServerExtension {
    * it for approval, or refused it) and that answer is sent instead. Called after the core's own checks passed.
    */
   intercept?(ctx: AppCtx, action: Intercepted): Promise<Response | undefined>;
+  /** A project's customer changed: grants through the old customer no longer reach it (Enterprise revokes deploy tokens beyond them). */
+  projectAccessChanged?(ctx: AppCtx, c: Ctx, organizationId: string, projectId: string): Promise<void>;
   /** Background jobs (audit export) – started by `serve` only, never in tests; returns a stop function. */
   background?(ctx: AppCtx): () => void;
 }

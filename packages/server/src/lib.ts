@@ -18,4 +18,4 @@ export { createToken } from './tokens.js';
 export { SCOPES, type Scope } from './db/schema.js';
 export { scimTokens } from './db/schema.js';
 export { revokeSessions } from './auth.js';
-export { manifests } from './db/schema.js';
+export { customers, manifests } from './db/schema.js';

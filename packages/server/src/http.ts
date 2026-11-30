@@ -73,6 +73,8 @@ export interface AppCtx {
   vault: Vault;
   /** Four-eyes hook (Enterprise): a Response = the action was taken over (stored for approval or refused); send it. */
   intercept(action: Intercepted): Promise<Response | undefined>;
+  /** Call after a project's customer changed (no-op without the Enterprise extension). */
+  projectAccessChanged(c: Ctx, organizationId: string, projectId: string): Promise<void>;
   /** ENVGUARD_PUBLIC_URL – the only trusted base for links that leave the server (SSO redirect URI); null when unset. */
   publicUrl: string | null;
   /** Community, or what the Enterprise extension says now (licence state). */

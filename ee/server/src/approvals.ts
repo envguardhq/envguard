@@ -9,7 +9,7 @@ import { and, desc, eq, gt, isNotNull, lte, or, sql } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { isVersion, parseManifest } from '@envguardhq/core';
 import {
-  ENV, ROLE_PERMISSIONS, UUID, approvalRequests, fail, grantAllows, loadGrants, manifests, organizations, projects, tokens, users, uuidv7,
+  ENV, ROLE_PERMISSIONS, UUID, approvalRequests, customers, fail, grantAllows, loadGrants, manifests, organizations, projects, tokens, users, uuidv7,
   type AppCtx, type Ctx, type Env, type Intercepted,
 } from '@envguardhq/server';
 import { requireEnterprise, requireWritable } from './guard.js';
@@ -280,13 +280,22 @@ export function approvalRoutes(app: Hono<Env>, ctx: AppCtx) {
     requireEnterprise(ctx);
     const now = ctx.now();
     await purgeExpired(ctx, u.organizationId);
+    const customer = c.req.query('customer');
     const rows = await db
       .select({ r: approvalRequests, project: projects.slug, requester: users.email, token: tokens.name })
       .from(approvalRequests)
       .leftJoin(projects, and(eq(projects.organizationId, approvalRequests.organizationId), eq(projects.id, approvalRequests.projectId)))
       .leftJoin(users, and(eq(users.organizationId, approvalRequests.organizationId), eq(users.id, approvalRequests.requestedByUserId)))
       .leftJoin(tokens, and(eq(tokens.organizationId, approvalRequests.organizationId), eq(tokens.id, approvalRequests.requestedByTokenId)))
-      .where(and(eq(approvalRequests.organizationId, u.organizationId), c.req.query('status') === 'pending' ? and(eq(approvalRequests.status, 'pending'), gt(approvalRequests.expiresAt, now)) : sql`true`))
+      .leftJoin(customers, and(eq(customers.organizationId, projects.organizationId), eq(customers.id, projects.customerId)))
+      .where(
+        and(
+          eq(approvalRequests.organizationId, u.organizationId),
+          c.req.query('status') === 'pending' ? and(eq(approvalRequests.status, 'pending'), gt(approvalRequests.expiresAt, now)) : sql`true`,
+          // an unknown customer is an empty list, not a 404 – nobody probes for customer names
+          customer ? eq(customers.slug, customer) : sql`true`,
+        ),
+      )
       .orderBy(desc(approvalRequests.createdAt))
       .limit(200);
     const out = [];
