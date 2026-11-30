@@ -3,7 +3,7 @@
  * customer), recent activity, expiring tokens, quick start; with project:create also the customers (rename, delete) and
  * Move… on a project card (another client only after a confirmation that shows the impact, and 2FA).
  */
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { Badge, card, Message, PageHeader, Loader } from '../ui.js';
 import { ALL_CUSTOMERS, NO_CUSTOMER, customerSlug, filterByCustomer, groupByCustomer } from '../model.js';
 import { Select } from '../Select.js';
@@ -67,7 +67,8 @@ export function Overview({ s }: { s: Screen }) {
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [expiring, setExpiring] = useState<TokenRow[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
+  /** the create form open under the header (Create ▾) */
+  const [creating, setCreating] = useState<'project' | 'customer' | null>(null);
   /** the project whose Move panel is open (one at a time) */
   const [moving, setMoving] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
@@ -146,13 +147,10 @@ export function Overview({ s }: { s: Screen }) {
   return (
     <>
       <PageHeader crumb={t('projectsCount', { n: shown.length })} title={t('navOverview')}>
-        {manage && (
-          <button type="button" className={btn.secondary} onClick={() => setCreating((x) => !x)}>
-            + {t('newProject')}
-          </button>
-        )}
+        {manage && <CreateMenu s={s} onPick={setCreating} />}
       </PageHeader>
-      {creating && <NewProject s={s} customers={customers} initial={one ?? ''} onDone={() => { setCreating(false); changed(); }} />}
+      {creating === 'project' && <NewProject s={s} customers={customers} initial={one ?? ''} onDone={() => { setCreating(null); changed(); }} />}
+      {creating === 'customer' && <NewCustomer s={s} customers={customers} onCancel={() => setCreating(null)} onDone={() => { setCreating(null); changed(); }} />}
       {!projects.length && <Message title={t('noProjects')} text={t('noProjectsText')} action={manage ? undefined : <AskAdmin s={s} who="maintainer" />} />}
       {projects.length > 0 && !shown.length && <NoProjects t={t} any />}
       {groups.map((g) => (
@@ -188,7 +186,7 @@ export function Overview({ s }: { s: Screen }) {
               </div>
             </Panel>
           )}
-          {/* also with no client yet: the only place to make one for existing projects (then Move…) */}
+          {/* also with no client yet: says how to make one (Create ▾ → Client), then Move… */}
           {manage && <Customers s={s} customers={customers} onChanged={changed} />}
           <div className="bg-navy rounded-2xl p-5 flex flex-col gap-3 text-white">
             <span className="text-xs font-semibold tracking-[0.08em] uppercase text-[#A5B4FC]">{t('quickStart')}</span>
@@ -201,10 +199,84 @@ export function Overview({ s }: { s: Screen }) {
   );
 }
 
+/** One Create ▾ button in the header: a project or a client – both forms open under the header. */
+function CreateMenu({ s, onPick }: { s: Screen; onPick: (what: 'project' | 'customer') => void }) {
+  const { t } = s;
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menuId = useId();
+  useEffect(() => {
+    if (!open) return;
+    box.current?.querySelector<HTMLElement>('[role=menuitem]')?.focus();
+    const outside = (e: PointerEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
+    document.addEventListener('pointerdown', outside);
+    return () => document.removeEventListener('pointerdown', outside);
+  }, [open]);
+  const pick = (what: 'project' | 'customer') => {
+    setOpen(false);
+    onPick(what);
+  };
+  const keys = (e: KeyboardEvent) => {
+    const items = [...(box.current?.querySelectorAll<HTMLElement>('[role=menuitem]') ?? [])];
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    if (e.key === 'Escape') {
+      setOpen(false);
+      trigger.current?.focus();
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      items[(at + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
+    }
+  };
+  return (
+    <div ref={box} className="relative" onKeyDown={open ? keys : undefined}>
+      <button ref={trigger} type="button" className={btn.secondary} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined} onClick={() => setOpen((x) => !x)}>
+        + {t('create')}
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+      </button>
+      {open && (
+        <div id={menuId} role="menu" aria-label={t('create')} className="absolute right-0 top-full mt-1.5 z-70 min-w-44 flex flex-col py-1 bg-white border border-line rounded-xl shadow-[0_12px_32px_rgba(11,18,32,0.14)]">
+          {(['project', 'customer'] as const).map((what) => (
+            <button key={what} type="button" role="menuitem" className="min-h-10 px-4 text-left border-0 bg-transparent text-sm font-medium text-ink cursor-pointer hover:bg-[#F9FAFB] focus-visible:bg-[#F2F4F7] focus-visible:outline-none" onClick={() => pick(what)}>
+              {t(what)}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function NewCustomer({ s, customers, onCancel, onDone }: { s: Screen; customers: Customer[]; onCancel: () => void; onDone: () => void }) {
+  const { t } = s;
+  const [name, setName] = useState('');
+  const [error, setError] = useState<Error | null>(null);
+  return (
+    <Panel title={t('newCustomer')}>
+      <form
+        className="px-5 pb-5 flex flex-wrap items-center gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setError(null);
+          // as in the new-project form: short name from the name, an existing client of the same name is reused
+          ensureCustomer(s, name, customers).then(onDone, (err: Error) => setError(err));
+        }}
+      >
+        <input className={`${input} flex-1 min-w-48`} aria-label={t('newCustomer')} placeholder="ACME s.r.o." autoFocus required maxLength={200} value={name} onChange={(e) => setName(e.target.value)} />
+        <button type="submit" className={btn.primary}>{t('create')}</button>
+        <button type="button" className={btn.secondary} onClick={onCancel}>{t('cancel')}</button>
+        <div className="basis-full"><ErrorText error={error} /></div>
+      </form>
+    </Panel>
+  );
+}
+
 function NewProject({ s, customers, initial, onDone }: { s: Screen; customers: Customer[]; initial: string; onDone: () => void }) {
   const { t } = s;
+  /** typed by hand; '' = follow the name */
   const [slug, setSlug] = useState('');
   const [name, setName] = useState('');
+  const shownSlug = slug || customerSlug(name);
   const [customer, setCustomer] = useState(initial);
   const [error, setError] = useState<Error | null>(null);
   const hintId = useId();
@@ -217,16 +289,16 @@ function NewProject({ s, customers, initial, onDone }: { s: Screen; customers: C
           setError(null);
           // a typed new customer is created first (then kept, even if the project fails – the retry uses it)
           ensureCustomer(s, customer, customers)
-            .then((c) => s.run(() => api.post('/api/v1/projects', { slug, ...(name ? { name } : {}), ...(c ? { customer: c } : {}) })))
+            .then((c) => s.run(() => api.post('/api/v1/projects', { slug: shownSlug, ...(name ? { name } : {}), ...(c ? { customer: c } : {}) })))
             .then(onDone, (err: Error) => setError(err));
         }}
       >
-        <Field label={t('projectSlug')}>
-          {/* = SLUG in packages/server/src/routes/manage.ts */}
-          <input className={`${input} font-mono`} required pattern="[a-z0-9][a-z0-9._\-]*" maxLength={100} title={t('projectSlugHint')} aria-describedby={hintId} value={slug} onChange={(e) => setSlug(e.target.value)} placeholder="shop-backend" />
-        </Field>
         <Field label={t('projectName')}>
-          <input className={input} value={name} onChange={(e) => setName(e.target.value)} />
+          <input className={input} autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Shop backend" />
+        </Field>
+        <Field label={t('projectSlug')}>
+          {/* = SLUG in packages/server/src/routes/manage.ts; made from the name until typed by hand */}
+          <input className={`${input} font-mono`} required pattern="[a-z0-9][a-z0-9._\-]*" maxLength={100} title={t('projectSlugHint')} aria-describedby={hintId} value={shownSlug} onChange={(e) => setSlug(e.target.value)} placeholder="shop-backend" />
         </Field>
         <Field label={t('customer')}>
           <Select label={t('customer')} className={input} creatable value={customer} onChange={setCustomer} options={customerOptions(t, customers)} placeholder={t('noCustomer')} />
@@ -286,19 +358,16 @@ function MoveProject({ s, project, customers, onCancel, onDone }: { s: Screen; p
   );
 }
 
-/** Customers on the Overview (project:create): add, rename, delete an empty one – no screen of their own. */
+/** Customers on the Overview (project:create): rename, delete an empty one – no screen of their own; added via Create ▾. */
 function Customers({ s, customers, onChanged }: { s: Screen; customers: Customer[]; onChanged: () => void }) {
   const { t } = s;
   const [edit, setEdit] = useState<{ slug: string; name: string } | null>(null);
   /** the client whose deletion waits for a confirmation (the server also removes the access granted for it) */
   const [removing, setRemoving] = useState<Customer | null>(null);
-  /** the name typed for a new client; null = form closed */
-  const [adding, setAdding] = useState<string | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const done = () => {
     setEdit(null);
     setRemoving(null);
-    setAdding(null);
     onChanged();
   };
   const remove = (c: Customer) => {
@@ -309,31 +378,9 @@ function Customers({ s, customers, onChanged }: { s: Screen; customers: Customer
   };
   const confirmRemove = (c: Customer) => s.run(() => api.del(`/api/v1/customers/${encodeURIComponent(c.slug)}`)).then(done, (err: Error) => setError(err));
   return (
-    <Panel
-      title={t('customersTitle')}
-      actions={adding === null && (
-        <button type="button" className={btn.link} onClick={() => { setError(null); setEdit(null); setRemoving(null); setAdding(''); }}>
-          + {t('newCustomer')}
-        </button>
-      )}
-    >
+    <Panel title={t('customersTitle')}>
       <div className="px-5 pb-5 flex flex-col gap-3">
-        {adding !== null && (
-          <form
-            className="flex flex-wrap items-center gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              setError(null);
-              // as in the new-project form: short name from the name, an existing client of the same name is reused
-              ensureCustomer(s, adding, customers).then(done, (err: Error) => setError(err));
-            }}
-          >
-            <input className={`${input} flex-1 min-w-40`} aria-label={t('newCustomer')} placeholder="ACME s.r.o." autoFocus required maxLength={200} value={adding} onChange={(e) => setAdding(e.target.value)} />
-            <button type="submit" className={btn.link}>{t('create')}</button>
-            <button type="button" className={btn.link} onClick={() => setAdding(null)}>{t('cancel')}</button>
-          </form>
-        )}
-        {!customers.length && adding === null && <p className="m-0 text-sm text-ink-2">{t('noCustomersYet')}</p>}
+        {!customers.length && <p className="m-0 text-sm text-ink-2">{t('noCustomersYet')}</p>}
         {[...customers].sort((a, b) => a.name.localeCompare(b.name)).map((c) =>
           edit?.slug === c.slug ? (
             <form

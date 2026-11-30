@@ -279,6 +279,25 @@ try {
   await page.getByRole('link', { name: 'Systém' }).click(); // the language check below runs on System
   step('passkey added (virtual authenticator), signed out, signed in with the passkey only');
 
+  // a client from the one Create ▾ menu in the Overview header
+  await page.getByRole('link', { name: 'Prehľad' }).click();
+  await page.getByRole('button', { name: /Vytvoriť/ }).click();
+  await shot('create-menu');
+  await page.getByRole('menuitem', { name: 'Zákazník' }).click();
+  await page.getByLabel('Nový zákazník').fill('ACME s.r.o.');
+  await page.getByRole('button', { name: 'Vytvoriť', exact: true }).click();
+  await page.getByText('· 0 projektov').waitFor(); // the Clients panel: short name · projects
+  await shot('overview-client');
+  // a project from the same menu: only the name typed, the slug made from it
+  await page.getByRole('button', { name: /Vytvoriť/ }).first().click();
+  await page.getByRole('menuitem', { name: 'Projekt' }).click();
+  await page.getByLabel('Názov', { exact: true }).fill('Billing API');
+  if ((await page.getByLabel('Projekt (slug)').inputValue()) !== 'billing-api') throw new Error('project slug not made from the name');
+  await page.getByRole('button', { name: 'Vytvoriť', exact: true }).click();
+  await page.getByTestId('project-billing-api').waitFor();
+  await page.getByRole('link', { name: 'Systém' }).click(); // the language check below runs on System
+  step('Create ▾: client listed under Clients; project with the slug made from its name');
+
   // English
   await page.getByRole('button', { name: 'EN' }).click();
   await page.getByRole('heading', { name: 'System and server settings' }).waitFor();

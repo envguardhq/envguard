@@ -1041,5 +1041,5 @@
   "moveImpactText": "Moving changes who can see the project: access granted for a client follows the new client, and deploy tokens beyond the new access are revoked.",
   "moveConfirm": "Move",
   "newCustomer": "New client",
-  "noCustomersYet": "No client yet. Add one here and move projects to it with Move…"
+  "noCustomersYet": "No client yet. Add one with Create → Client and move projects to it with Move…"
 }
