@@ -36,6 +36,8 @@ A full `deploy.sh` is in [Deploy integration](/docs/guides/deploy/).
 
 Every command returns `2` for invalid flags or configuration and `1` for an unexpected error.
 
+A deploy token is bound to one project. Used with any other project slug – another project, or a mistyped one that does not exist – the server answers every case with the same refusal, so the CLI exits with `8`, not `7`. With a deploy token, `7` therefore means the project is the right one but the manifest version is not published.
+
 ## Where the code also appears
 
 `envguard check --json` repeats the code in the `exitCode` field and sets `"ok": true` only for `0`. The human-readable output ends with a line such as `exit 3 (sync required)`.

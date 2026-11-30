@@ -73,6 +73,8 @@ export ENVGUARD_TOKEN="$DEPLOY_TOKEN"     # egd_…, bound to the project (and e
 envguard check --profile prod --to "$VERSION" --quiet
 ```
 
+A deploy token works only for its own project. With another or a mistyped project slug the server refuses with the same answer in every case, and the CLI exits with `8` (not `7`), so a typo in the slug looks like a token problem – check the slug first.
+
 `ENVGUARD_REGISTRY` or `registry` in `.envguardrc` sets the server URL. Without a server, ship `env.manifest.json` with your build instead; `check` and `sync` read it from the path in `manifest`.
 
 After a successful `sync`, the CLI sends the registry a snapshot of the environment: key names, states and HMAC fingerprints, never values. `--no-report` turns this off.
