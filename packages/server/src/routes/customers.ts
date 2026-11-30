@@ -6,7 +6,7 @@
 import { and, eq, isNotNull } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { grantRows, visibleProjectIds } from '../access.js';
-import { findCustomer } from '../admin.js';
+import { findCustomer, lockClientsSso } from '../admin.js';
 import { customers, projects, roleGrants, ssoProviders } from '../db/schema.js';
 import { fail, isUniqueViolation, type AppCtx, type Env } from '../http.js';
 import { SLUG, body, str } from './manage.js';
@@ -72,6 +72,7 @@ export function customerRoutes(app: Hono<Env>, ctx: AppCtx) {
     const at = ctx.now();
     await ctx.prepareAudit(at);
     await db.transaction(async (tx) => {
+      await lockClientsSso(tx, u.organizationId);
       const [p] = await tx.select({ id: projects.id }).from(projects).where(and(eq(projects.organizationId, u.organizationId), eq(projects.customerId, cu.id))).limit(1);
       if (p) throw fail(409, 'The customer still has projects – move them first', { code: 'customer_not_empty' });
       // the providers first: an SSO sign-in locks its provider before its grants (same order, no deadlock)

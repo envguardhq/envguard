@@ -10,7 +10,7 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import * as oidc from 'openid-client';
 import sodium from 'libsodium-wrappers';
 import {
-  GRANT_ROLES, MAX_MS, SESSION_COOKIE, UUID, createSession, customers, fail, hashPassword, identities, open, organizations, roleGrants, seal,
+  GRANT_ROLES, MAX_MS, SESSION_COOKIE, UUID, createSession, customers, fail, hashPassword, identities, lockClientsSso, open, organizations, roleGrants, seal,
   sessionPrincipal, sessions, ssoProviders, users, uuidv7, type AppCtx, type Ctx, type Env, type GrantRole, type Role,
 } from '@envguardhq/server';
 import { revokeBeyond, revokeBeyondCustomer } from './grants.js';
@@ -548,15 +548,22 @@ export function ssoRoutes(app: Hono<Env>, ctx: AppCtx, opts: SsoOptions = {}) {
     if (!ctx.publicUrl) throw fail(409, 'Set ENVGUARD_PUBLIC_URL first – the IdP redirects back to it', { code: 'sso_public_url_missing' });
     const { out, secret } = await fields(u.organizationId, await json(c), false);
     const id = uuidv7(); // known before the insert: the sealed secret is bound to it
+    const at = ctx.now();
+    await ctx.prepareAudit(at);
     let row: Provider;
     try {
       const sealed = JSON.stringify(seal(ctx.serverKey, secret as string, aad({ organizationId: u.organizationId, id })));
-      const [inserted] = await db.insert(ssoProviders).values({ ...(out as typeof ssoProviders.$inferInsert), id, organizationId: u.organizationId, clientSecretSealed: sealed }).returning();
-      row = inserted as Provider;
+      row = await db.transaction(async (tx) => {
+        // the organization lock first (as a client delete takes it): a client deleted since the validation above is seen here
+        await lockClientsSso(tx, u.organizationId);
+        if (out.roleMap) await customersExist(tx, u.organizationId, out.roleMap as RoleRule[]);
+        const [inserted] = await tx.insert(ssoProviders).values({ ...(out as typeof ssoProviders.$inferInsert), id, organizationId: u.organizationId, clientSecretSealed: sealed }).returning();
+        await ctx.audit({ organizationId: u.organizationId, occurredAt: at, ...ctx.actor(c), action: 'sso.provider.set', targetId: id, key: (inserted as Provider).slug }, tx);
+        return inserted as Provider;
+      });
     } catch (e) {
       throw conflict(e);
     }
-    await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'sso.provider.set', targetId: row.id, key: row.slug });
     return c.json({ provider: view(row) }, 201);
   });
 
@@ -586,6 +593,7 @@ export function ssoRoutes(app: Hono<Env>, ctx: AppCtx, opts: SsoOptions = {}) {
     let gone: Awaited<ReturnType<typeof dropSsoGrants>> = [];
     try {
       row = await db.transaction(async (tx) => {
+        await lockClientsSso(tx, u.organizationId);
         // the provider row first (as a client delete does): a client deleted since the validation above is seen here, and
         // a delete that comes later waits for this commit and then strips the rule it finds
         await tx.select({ id: ssoProviders.id }).from(ssoProviders).where(where).for('update');

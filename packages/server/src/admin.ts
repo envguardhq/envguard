@@ -1,8 +1,16 @@
 /** Setup operations used by `envguard-server create-project` / `create-token` (before users and the admin UI exist). */
 import { randomBytes } from 'node:crypto';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import type { Db } from './db/client.js';
 import { customers, organizations, projects } from './db/schema.js';
+
+/**
+ * Taken first in every transaction that writes SSO role rules or deletes a client (client DELETE, provider POST / PATCH):
+ * one organization at a time, so a rule can never be stored for a client that is deleted in between.
+ */
+export async function lockClientsSso(tx: Pick<Db, 'execute'>, organizationId: string): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`envguard:clients-sso:${organizationId}`}))`);
+}
 
 /** The single organization of a self-hosted install (the data model already allows more). */
 export async function defaultOrganization(db: Db): Promise<string> {
