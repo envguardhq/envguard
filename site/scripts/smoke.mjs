@@ -100,7 +100,7 @@ try {
     const { page } = await open(desktop, '/envguard/');
     await anim(page, 'auto');
     const box = await page.locator('#hero').boundingBox();
-    await page.mouse.move(box.x + box.width - 20, box.y + box.height / 2);
+    await page.mouse.move(box.x + 20, box.y + box.height / 2); // left of the copy
     await anim(page, 'pointer');
     const h1 = await page.locator('#hero-title').boundingBox();
     await page.mouse.move(h1.x + h1.width / 2, h1.y + h1.height / 2);

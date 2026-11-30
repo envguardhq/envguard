@@ -173,6 +173,7 @@ export function mountEnvGrid(
     let [l, t, r, b] = [Infinity, Infinity, -Infinity, -Infinity];
     for (const el of opts.copy?.children ?? []) {
       const k = el.getBoundingClientRect();
+      if (!k.width) continue; // a <script> among them sits at 0,0 and would stretch the box to the corner
       [l, t, r, b] = [Math.min(l, k.left), Math.min(t, k.top), Math.max(r, k.right), Math.max(b, k.bottom)];
     }
     return x >= l && x <= r && y >= t && y <= b;
