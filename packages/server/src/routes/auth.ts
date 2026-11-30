@@ -5,7 +5,7 @@ import { deleteCookie, setCookie } from 'hono/cookie';
 import QRCode from 'qrcode';
 import {
   IDLE_MS, MAX_MS, MIN_PASSWORD, SESSION_COOKIE, burnPasswordCheck, checkTotp, createSession, hashPassword, isLocked, lockedError,
-  ROLE_PERMISSIONS, newTotpSecret, ssoEnforced, openTotp, recordFailure, removePasskeys, revokeSessions, sealTotp, setupRequired, totpUri, verifyPassword,
+  ROLE_PERMISSIONS, newTotpSecret, ssoRequired, openTotp, recordFailure, removePasskeys, revokeSessions, sealTotp, setupRequired, totpUri, verifyPassword,
 } from '../auth.js';
 import { identities, sessions, ssoProviders, users, type GrantRole } from '../db/schema.js';
 import { UUID, fail, type AppCtx, type Ctx, type Env } from '../http.js';
@@ -71,7 +71,7 @@ export function authRoutes(app: Hono<Env>, ctx: AppCtx) {
       return wrong();
     };
     if (!passwordOk || u.disabledAt) throw await failed();
-    if (u.role !== 'admin' && (await ssoEnforced(db, u.organizationId, ctx.edition().edition === 'enterprise'))) throw fail(403, 'Sign in with your company SSO', { code: 'sso_required' });
+    if (u.role !== 'admin' && (await ssoRequired(db, u.organizationId, u.id, ctx.edition().edition === 'enterprise'))) throw fail(403, 'Sign in with your company SSO', { code: 'sso_required' });
     let step: number | null = null;
     if (u.totpEnabledAt) {
       if (!code) throw fail(401, 'Enter the code from your authenticator app', { code: 'totp_required', totpRequired: true });
@@ -266,7 +266,7 @@ export function authRoutes(app: Hono<Env>, ctx: AppCtx) {
     // possible, provider clean-up would miss the session) – reset from a password session instead
     if (u.session.method === 'sso') throw fail(409, 'Sign in with your password to reset two-factor authentication', { code: 'sso_session_reset' });
     // SEC-35: the reset also removes the SSO link – with "SSO only" a non-admin could never sign in again
-    if (row.role !== 'admin' && (await ssoEnforced(db, u.organizationId, ctx.edition().edition === 'enterprise'))) {
+    if (row.role !== 'admin' && (await ssoRequired(db, u.organizationId, u.id, ctx.edition().edition === 'enterprise'))) {
       throw fail(409, 'With SSO only, a reset would lock your account out – ask an admin', { code: 'sso_enforced_reset' });
     }
     ctx.requireReauth(c);

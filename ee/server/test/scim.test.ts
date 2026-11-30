@@ -44,14 +44,20 @@ describe('SCIM provisioning', () => {
     expect((await w.scim('GET', '/Users')).status).toBe(403);
   });
 
-  it('create (viewer, no usable password), find by userName/externalId, duplicates refused', async () => {
+  it('scim creates accounts with role none', async () => {
+    const w = await world();
+    expect((await w.scim('POST', '/Users', entraUser)).status).toBe(201);
+    const [u] = await w.db.select().from(users).where(eq(users.email, 'dev@corp.test'));
+    expect(u?.role).toBe('none'); // role and grants come from the SSO groups at the first sign-in
+  });
+
+  it('create (no usable password), find by userName/externalId, duplicates refused', async () => {
     const w = await world();
     const r = await w.scim('POST', '/Users', entraUser);
     expect(r.status).toBe(201);
     expect(r.type).toContain('application/scim+json');
     expect(r.json).toMatchObject({ userName: 'dev@corp.test', displayName: 'Dev Eloper', active: true, externalId: 'aad-123' });
     const [u] = await w.db.select().from(users).where(eq(users.email, 'dev@corp.test'));
-    expect(u?.role).toBe('viewer');
     expect((await w.scim('POST', '/Users', entraUser)).json).toMatchObject({ status: '409', scimType: 'uniqueness' });
     expect((await w.scim('GET', `/Users?filter=${encodeURIComponent('userName eq "DEV@corp.test"')}`)).json).toMatchObject({ totalResults: 1, Resources: [{ id: u?.id }] });
     expect((await w.scim('GET', `/Users?filter=${encodeURIComponent('externalId eq "aad-123"')}`)).json.totalResults).toBe(1);

@@ -1,7 +1,7 @@
 /** Team web API: audit log, projects, users, tokens, system. Values of secrets never pass through here. */
 import { and, count, desc, eq, gte, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
 import type { Hono } from 'hono';
-import { ROLE_PERMISSIONS, hashPassword, removePasskeys, revokeSessions, ssoEnforced, temporaryPassword } from '../auth.js';
+import { ROLE_PERMISSIONS, hashPassword, removePasskeys, revokeSessions, ssoEnforced, ssoRequired, temporaryPassword } from '../auth.js';
 import { createProject, findCustomer, findProject } from '../admin.js';
 import { AUDIT_ACTIONS, ROLES, SCOPES, auditEvents, customers, manifests, passkeys, projects, sessions, snapshots, tokens, users, vaultValues, type Role, type Scope } from '../db/schema.js';
 import { ENV, UUID, fail, isUniqueViolation, type AppCtx, type Ctx, type Env } from '../http.js';
@@ -272,12 +272,13 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     const id = c.req.param('id');
     const [target] = UUID.test(id) ? await db.select().from(users).where(and(eq(users.organizationId, u.organizationId), eq(users.id, id))) : [];
     if (!target) throw fail(404, 'User not found', { code: 'user_not_found' });
-    // SEC-35: with "SSO only" a reset removes the SSO link (SEC-25) while passwords are refused – the account could
-    // never sign in again. Disable the user, or switch "SSO only" off first.
+    // SEC-35: with "SSO only" (or an SSO grant) a reset removes the SSO link (SEC-25) while passwords are refused – the
+    // account could never sign in again. Disable the user, or switch "SSO only" off / remove the SSO grants first.
     const resultingRole = typeof b.role === 'string' ? b.role : target.role; // F3: what the account is after this change
-    const enforced = await ssoEnforced(db, u.organizationId, ctx.edition().edition === 'enterprise');
-    if ((b.resetPassword === true || b.resetTotp === true) && resultingRole !== 'admin' && enforced) {
-      throw fail(409, 'With SSO only, a reset would lock this account out – disable it instead, or switch SSO only off', { code: 'sso_enforced_reset' });
+    const enterprise = ctx.edition().edition === 'enterprise';
+    const enforced = await ssoEnforced(db, u.organizationId, enterprise);
+    if ((b.resetPassword === true || b.resetTotp === true) && resultingRole !== 'admin' && (enforced || (await ssoRequired(db, u.organizationId, target.id, enterprise)))) {
+      throw fail(409, 'This account signs in only through SSO – a reset would lock it out; disable it instead, or switch SSO only off and remove its SSO grants', { code: 'sso_enforced_reset' });
     }
     const set: Partial<typeof users.$inferInsert> = {};
     if (b.role !== undefined) {

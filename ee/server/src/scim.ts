@@ -150,12 +150,13 @@ export function scimRoutes(app: Hono<Env>, ctx: AppCtx) {
     const [taken] = await db.select({ id: users.id }).from(users).where(eq(users.email, email));
     if (taken) throw new ScimError(409, 'A user with this userName exists', 'uniqueness');
     const active = bool(b.active) ?? true;
-    // no usable password: they sign in through SSO (a SCIM account is linked at its first SSO sign-in by e-mail)
+    // no usable password: they sign in through SSO (a SCIM account is linked at its first SSO sign-in by e-mail);
+    // role none – role and customer grants come from the IdP groups then, not "viewer of everything" until then
     const insert = async () =>
       db
       .insert(users)
       .values({
-        organizationId: org, email, name: displayName(b) ?? email, role: 'viewer', passwordHash: await hashPassword(randomBytes(32).toString('base64url')),
+        organizationId: org, email, name: displayName(b) ?? email, role: 'none', passwordHash: await hashPassword(randomBytes(32).toString('base64url')),
         mustChangePassword: false, scimExternalId: typeof b.externalId === 'string' && b.externalId ? b.externalId.slice(0, 200) : `scim:${randomBytes(8).toString('hex')}`, ...(active ? {} : { disabledAt: ctx.now() }),
       })
       .returning();

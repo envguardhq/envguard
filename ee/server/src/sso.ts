@@ -4,15 +4,16 @@
  * nonce, expiry, auth_time) are done by openid-client – JWT verification is the one place outside libsodium, as with
  * passkeys (@simplewebauthn). An account is found by (provider, sub) only; linking by e-mail is an explicit setting.
  */
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import * as oidc from 'openid-client';
 import sodium from 'libsodium-wrappers';
 import {
-  GRANT_ROLES, MAX_MS, SESSION_COOKIE, UUID, createSession, fail, hashPassword, identities, open, organizations, seal, sessionPrincipal,
-  sessions, ssoProviders, users, uuidv7, type AppCtx, type Ctx, type Env, type GrantRole,
+  GRANT_ROLES, MAX_MS, SESSION_COOKIE, UUID, createSession, customers, fail, hashPassword, identities, open, organizations, roleGrants, seal,
+  sessionPrincipal, sessions, ssoProviders, users, uuidv7, type AppCtx, type Ctx, type Env, type GrantRole, type Role,
 } from '@envguardhq/server';
+import { revokeBeyond, revokeBeyondCustomer } from './grants.js';
 import { requireEnterprise, requireWritable } from './guard.js';
 
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}$/;
@@ -28,7 +29,8 @@ const GROUP_CLAIM = /^[A-Za-z0-9_.:/-]{1,100}$/;
 const RANK: Record<GrantRole, number> = { viewer: 1, operator: 2, maintainer: 3 };
 
 type Provider = typeof ssoProviders.$inferSelect;
-interface RoleRule { group: string; role: GrantRole }
+/** `customer` (a slug): the group gives this role on that customer's projects (an SSO grant), not a global role. */
+export interface RoleRule { group: string; role: GrantRole; customer?: string }
 /** reauth / link: the session id that started it (re-authenticate it, or link the IdP account to its user). */
 interface Flow { p: string; s: string; n: string; v: string; reauth: string | null; link?: string | null; ret: string; exp: number }
 
@@ -42,12 +44,26 @@ export const safeReturn = (v: unknown): string =>
   // no dot segments or escapes either: "/./api/…" or "/%2e/…" would turn into an API path in the browser
   typeof v === 'string' && /^\/(?![/\\])[^\s\\%]{0,500}$/.test(v) && !/(^|\/)\.\.?(\/|$|\?)/.test(v) && !v.startsWith('/api/') ? v : '/';
 
-/** The highest role any of the user's IdP groups maps to; null when none matches. */
-export function mappedRole(rules: readonly RoleRule[], groups: unknown): GrantRole | null {
+/**
+ * What the user's IdP groups give: the highest global role (null when no global rule matches) and per customer the
+ * highest role. A rule for a customer that no longer exists (`customers`: slug → id) counts for nothing.
+ */
+export function mapGroups(rules: readonly RoleRule[], groups: unknown, customers: ReadonlyMap<string, string>) {
   const have = new Set(Array.isArray(groups) ? groups.filter((g): g is string => typeof g === 'string') : typeof groups === 'string' ? [groups] : []);
-  let best: GrantRole | null = null;
-  for (const r of rules) if (have.has(r.group) && (!best || RANK[r.role] > RANK[best])) best = r.role;
-  return best;
+  const higher = (a: GrantRole, b: GrantRole | null | undefined) => !b || RANK[a] > RANK[b];
+  let role: GrantRole | null = null;
+  const per = new Map<string, GrantRole>();
+  for (const r of rules) {
+    if (!have.has(r.group)) continue;
+    if (!r.customer) {
+      if (higher(r.role, role)) role = r.role;
+      continue;
+    }
+    const id = customers.get(r.customer);
+    if (id && higher(r.role, per.get(id))) per.set(id, r.role);
+  }
+  const customerGrants = [...per].map(([customerId, r]) => ({ customerId, role: r }));
+  return { role, customerGrants, anyMatch: role !== null || customerGrants.length > 0 };
 }
 
 export function ssoRoutes(app: Hono<Env>, ctx: AppCtx, opts: SsoOptions = {}) {
@@ -94,6 +110,61 @@ export function ssoRoutes(app: Hono<Env>, ctx: AppCtx, opts: SsoOptions = {}) {
     }
   };
   const back = (c: Ctx, ret: string, code: string) => c.redirect(`${ret}${ret.includes('?') ? '&' : '?'}sso_error=${code}`, 302);
+
+  /**
+   * At every SSO sign-in of a non-admin, in one transaction: the global role follows the groups when one matches (only
+   * customer groups: none), and this provider's SSO grants become those the groups give now – grants of other providers
+   * and manual ones stay. With an expired licence nothing is added or raised, only removed or lowered. Afterwards
+   * deploy tokens beyond what is left are revoked. The signing-in user is the actor.
+   */
+  async function syncFromGroups(c: Ctx, p: Provider, user: { id: string; organizationId: string; role: string }, mapped: ReturnType<typeof mapGroups>) {
+    const org = user.organizationId;
+    const role = mapped.anyMatch ? (mapped.role ?? 'none') : user.role;
+    const expired = ctx.edition().license?.state === 'expired';
+    const want = new Map(mapped.customerGrants.map((g) => [g.customerId, g.role]));
+    const at = ctx.now();
+    const as = { organizationId: org, occurredAt: at, actorType: 'user', actorId: user.id, targetId: user.id } as const;
+    await ctx.prepareAudit(at);
+    const lost = await db.transaction(async (tx) => {
+      const me = and(eq(users.organizationId, org), eq(users.id, user.id));
+      await tx.select({ id: users.id }).from(users).where(me).for('update'); // parallel sign-ins of one user sync one after the other
+      if (role !== user.role) {
+        await tx.update(users).set({ role }).where(me);
+        await ctx.audit({ ...as, action: 'user.update', key: 'role', fromVersion: user.role, toVersion: role }, tx);
+      }
+      const mine = and(eq(roleGrants.organizationId, org), eq(roleGrants.userId, user.id), eq(roleGrants.source, 'sso'), eq(roleGrants.providerId, p.id));
+      const have = await tx.select({ id: roleGrants.id, projectId: roleGrants.projectId, customerId: roleGrants.customerId, env: roleGrants.env, role: roleGrants.role }).from(roleGrants).where(mine);
+      const lost: { projectId: string | null; customerId: string | null }[] = [];
+      for (const g of have) {
+        const was = g.role as GrantRole;
+        // SSO writes only whole-customer grants; anything else of this provider is not wanted any more
+        const now = g.customerId && g.env === null ? want.get(g.customerId) : undefined;
+        if (now) want.delete(g.customerId as string);
+        const grant = { ...as, key: `sso:${p.slug}`, projectId: g.projectId, customerId: g.customerId, env: g.env, fromVersion: was };
+        if (!now) {
+          await tx.delete(roleGrants).where(and(mine, eq(roleGrants.id, g.id)));
+          await ctx.audit({ ...grant, action: 'grant.remove' }, tx);
+          lost.push(g);
+        } else if (now !== was && !(expired && RANK[now] > RANK[was])) {
+          await tx.update(roleGrants).set({ role: now }).where(and(mine, eq(roleGrants.id, g.id)));
+          await ctx.audit({ ...grant, action: 'grant.set', toVersion: now }, tx);
+          if (RANK[now] < RANK[was]) lost.push(g);
+        }
+      }
+      if (!expired) {
+        for (const [customerId, r] of want) {
+          await tx.insert(roleGrants).values({ organizationId: org, userId: user.id, customerId, role: r, source: 'sso', providerId: p.id });
+          await ctx.audit({ ...as, action: 'grant.set', key: `sso:${p.slug}`, customerId, fromVersion: null, toVersion: r }, tx);
+        }
+      }
+      return lost;
+    });
+    const asUser: AppCtx = { ...ctx, actor: () => ({ actorType: 'user', actorId: user.id }) }; // no session yet on the callback
+    for (const g of lost) {
+      if (g.projectId) await revokeBeyond(asUser, c, org, { id: user.id, role }, g.projectId);
+      else await revokeBeyondCustomer(asUser, c, org, { id: user.id, role }, g.customerId as string);
+    }
+  }
 
   // --- sign-in -----------------------------------------------------------------------------------------------------
   app.get('/api/v1/auth/sso/providers', async (c) => {
@@ -190,7 +261,6 @@ export function ssoRoutes(app: Hono<Env>, ctx: AppCtx, opts: SsoOptions = {}) {
     const email = typeof claims.email === 'string' ? claims.email.trim().toLowerCase() : null;
     const verified = claims.email_verified === true;
     const groups = (claims as Record<string, unknown>)[p.groupClaim];
-    const mapped = mappedRole(p.roleMap as RoleRule[], groups);
 
     const [found] = await db
       .select({ identityId: identities.id, user: users })
@@ -233,6 +303,8 @@ export function ssoRoutes(app: Hono<Env>, ctx: AppCtx, opts: SsoOptions = {}) {
     // set by the admin – Entra ID sends no email_verified), only into a non-admin, non-disabled account and only at its
     // first SSO sign-in at this provider (an account already linked here is never linked to a second IdP account).
     const trusted = verified || p.trustEmail;
+    const slugs = await db.select({ slug: customers.slug, id: customers.id }).from(customers).where(eq(customers.organizationId, p.organizationId));
+    const mapped = mapGroups(p.roleMap as RoleRule[], groups, new Map(slugs.map((x) => [x.slug, x.id])));
     let user = found?.user ?? null;
     let identityId = found?.identityId ?? null;
     if (!user) {
@@ -260,7 +332,8 @@ export function ssoRoutes(app: Hono<Env>, ctx: AppCtx, opts: SsoOptions = {}) {
         if (!email) return back(c, '/', 'sso_email_missing');
         // a new account carries this e-mail from now on – only when the IdP vouches for it (no squatting a colleague's address)
         if (!trusted) return back(c, '/', 'sso_email_unverified');
-        const role = mapped ?? (p.defaultRole as GrantRole | null);
+        // only customer groups: an account that sees just those customers
+        const role: Role | null = mapped.role ?? (mapped.customerGrants.length ? 'none' : (p.defaultRole as GrantRole | null));
         if (!role) return back(c, '/', 'sso_no_access');
         const name = typeof claims.name === 'string' && claims.name.trim() ? claims.name.trim().slice(0, 200) : email;
         try {
@@ -281,10 +354,14 @@ export function ssoRoutes(app: Hono<Env>, ctx: AppCtx, opts: SsoOptions = {}) {
     }
     if (!user || !identityId) return back(c, '/', 'sso_failed');
     if (user.disabledAt) return back(c, '/', 'sso_user_disabled');
-    // groups decide the role at every sign-in when one matches; admins are never changed here (and never made by SSO)
-    if (mapped && user.role !== 'admin' && mapped !== user.role) {
-      await db.update(users).set({ role: mapped }).where(and(eq(users.organizationId, user.organizationId), eq(users.id, user.id)));
-      await ctx.audit({ organizationId: user.organizationId, actorType: 'user', actorId: user.id, action: 'user.update', targetId: user.id, key: 'role', fromVersion: user.role, toVersion: mapped });
+    // admins are never changed here (and never made by SSO, nor given SSO grants)
+    if (user.role !== 'admin') {
+      try {
+        await syncFromGroups(c, p, user, mapped);
+      } catch (e) {
+        ctx.log(`envguard-server: SSO group sync failed for ${p.slug}: ${(e as { code?: string }).code ?? (e as Error).name}`);
+        return back(c, '/', 'sso_failed'); // e.g. a customer deleted meanwhile – the next sign-in syncs again
+      }
     }
     await db.update(users).set({ lastLoginAt: now, failedLogins: 0, lockedUntil: null }).where(and(eq(users.organizationId, user.organizationId), eq(users.id, user.id)));
     await db.update(identities).set({ lastLoginAt: now, email }).where(and(eq(identities.organizationId, user.organizationId), eq(identities.id, identityId)));
@@ -348,7 +425,7 @@ export function ssoRoutes(app: Hono<Env>, ctx: AppCtx, opts: SsoOptions = {}) {
   });
 
   /** Validated provider fields from a body; `partial` for PATCH (the client secret may stay as it is). */
-  function fields(b: Record<string, unknown>, partial: boolean) {
+  async function fields(organizationId: string, b: Record<string, unknown>, partial: boolean) {
     const out: Partial<typeof ssoProviders.$inferInsert> = {};
     const bad = (field: string, why: string) => fail(400, `${field}: ${why}`, { code: 'sso_field_invalid', field });
     const has = (k: string) => b[k] !== undefined;
@@ -384,10 +461,15 @@ export function ssoRoutes(app: Hono<Env>, ctx: AppCtx, opts: SsoOptions = {}) {
     }
     if (has('roleMap')) {
       const m = b.roleMap;
-      if (!Array.isArray(m) || m.length > 100 || m.some((r) => !r || typeof r.group !== 'string' || !r.group || r.group.length > 200 || !(GRANT_ROLES as readonly string[]).includes(r.role))) {
-        throw bad('roleMap', `up to 100 rules { group, role: ${GRANT_ROLES.join(' | ')} }`);
+      const isCustomer = (v: unknown) => v === undefined || v === null || (typeof v === 'string' && v.length <= 100);
+      if (!Array.isArray(m) || m.length > 100 || m.some((r) => !r || typeof r.group !== 'string' || !r.group || r.group.length > 200 || !(GRANT_ROLES as readonly string[]).includes(r.role) || !isCustomer(r.customer))) {
+        throw bad('roleMap', `up to 100 rules { group, role: ${GRANT_ROLES.join(' | ')}, customer?: slug }`);
       }
-      out.roleMap = m.map((r: RoleRule) => ({ group: r.group, role: r.role }));
+      // the customer by slug, as stored: a rule for a customer deleted later is ignored at sign-in
+      const named = [...new Set(m.map((r: RoleRule) => r.customer).filter((x): x is string => !!x))];
+      const known = named.length ? await db.select({ slug: customers.slug }).from(customers).where(and(eq(customers.organizationId, organizationId), inArray(customers.slug, named))) : [];
+      if (known.length < named.length) throw fail(400, 'roleMap: a customer does not exist', { code: 'customer_not_found', field: 'roleMap' });
+      out.roleMap = m.map((r: RoleRule) => ({ group: r.group, role: r.role, ...(r.customer ? { customer: r.customer } : {}) }));
     }
     if (has('defaultRole')) {
       if (b.defaultRole !== null && !(GRANT_ROLES as readonly string[]).includes(b.defaultRole as string)) throw bad('defaultRole', `null or ${GRANT_ROLES.join(', ')}`);
@@ -425,7 +507,7 @@ export function ssoRoutes(app: Hono<Env>, ctx: AppCtx, opts: SsoOptions = {}) {
     requireWritable(ctx);
     ctx.requireReauth(c);
     if (!ctx.publicUrl) throw fail(409, 'Set ENVGUARD_PUBLIC_URL first – the IdP redirects back to it', { code: 'sso_public_url_missing' });
-    const { out, secret } = fields(await json(c), false);
+    const { out, secret } = await fields(u.organizationId, await json(c), false);
     const id = uuidv7(); // known before the insert: the sealed secret is bound to it
     let row: Provider;
     try {
@@ -450,7 +532,7 @@ export function ssoRoutes(app: Hono<Env>, ctx: AppCtx, opts: SsoOptions = {}) {
     // SEC-33: switching things off stays possible with an expired licence
     const reducing = Object.entries(raw).every(([k, v]) => ['enabled', 'linkByEmail', 'trustEmail'].includes(k) && v === false);
     requireWritable(ctx, reducing);
-    const { out, secret } = fields(raw, true);
+    const { out, secret } = await fields(u.organizationId, raw, true);
     // SEC-34: another IdP (or app) with the same provider id would sign in as the old accounts (colliding sub)
     if ((out.issuer !== undefined && out.issuer !== old.issuer) || (out.clientId !== undefined && out.clientId !== old.clientId)) {
       const [linked] = await db.select({ id: identities.id }).from(identities).where(and(eq(identities.organizationId, u.organizationId), eq(identities.providerId, old.id))).limit(1);
@@ -475,9 +557,29 @@ export function ssoRoutes(app: Hono<Env>, ctx: AppCtx, opts: SsoOptions = {}) {
     ctx.requireReauth(c);
     const id = c.req.param('id') ?? '';
     if (UUID.test(id)) await endSessions(u.organizationId, id);
-    const [row] = UUID.test(id) ? await db.delete(ssoProviders).where(and(eq(ssoProviders.organizationId, u.organizationId), eq(ssoProviders.id, id))).returning({ id: ssoProviders.id, slug: ssoProviders.slug }) : [];
-    if (!row) throw fail(404, 'Provider not found', { code: 'sso_provider_not_found' });
-    await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'sso.provider.remove', targetId: row.id, key: row.slug });
+    const at = ctx.now();
+    await ctx.prepareAudit(at);
+    // its SSO grants go with it (no later sign-in would sync them away)
+    const gone = await db.transaction(async (tx) => {
+      const [row] = UUID.test(id) ? await tx.delete(ssoProviders).where(and(eq(ssoProviders.organizationId, u.organizationId), eq(ssoProviders.id, id))).returning({ id: ssoProviders.id, slug: ssoProviders.slug }) : [];
+      if (!row) throw fail(404, 'Provider not found', { code: 'sso_provider_not_found' });
+      const gone = await tx
+        .delete(roleGrants)
+        .where(and(eq(roleGrants.organizationId, u.organizationId), eq(roleGrants.source, 'sso'), eq(roleGrants.providerId, row.id)))
+        .returning({ userId: roleGrants.userId, projectId: roleGrants.projectId, customerId: roleGrants.customerId, env: roleGrants.env, role: roleGrants.role });
+      for (const g of gone) {
+        await ctx.audit({ organizationId: u.organizationId, occurredAt: at, ...ctx.actor(c), action: 'grant.remove', targetId: g.userId, projectId: g.projectId, customerId: g.customerId, env: g.env, fromVersion: g.role, key: `sso:${row.slug}` }, tx);
+      }
+      await ctx.audit({ organizationId: u.organizationId, occurredAt: at, ...ctx.actor(c), action: 'sso.provider.remove', targetId: row.id, key: row.slug }, tx);
+      return gone;
+    });
+    const people = gone.length ? await db.select({ id: users.id, role: users.role }).from(users).where(and(eq(users.organizationId, u.organizationId), inArray(users.id, [...new Set(gone.map((g) => g.userId))]))) : [];
+    for (const g of gone) {
+      const who = people.find((x) => x.id === g.userId);
+      if (!who) continue;
+      if (g.projectId) await revokeBeyond(ctx, c, u.organizationId, who, g.projectId);
+      else await revokeBeyondCustomer(ctx, c, u.organizationId, who, g.customerId as string);
+    }
     return c.json({ removed: true });
   });
 

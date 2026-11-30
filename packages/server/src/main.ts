@@ -21,7 +21,7 @@ import { dropAuditPartitionsBefore, ensureAuditPartitions } from './db/audit-par
 import type { Db } from './db/client.js';
 import { MigrationError, migrate, type SqlClient } from './db/migrate.js';
 import { and, eq } from 'drizzle-orm';
-import { hashPassword, removePasskeys, revokeSessions, sealPlainTotpSecrets, ssoEnforced, temporaryPassword } from './auth.js';
+import { hashPassword, removePasskeys, revokeSessions, sealPlainTotpSecrets, ssoRequired, temporaryPassword } from './auth.js';
 import { auditEvents, manifests, projects, SCOPES, users, type Scope } from './db/schema.js';
 import { checkManifest } from './routes/registry.js';
 import { keyProviderFrom, serverKeyFrom } from './vault/keys.js';
@@ -150,8 +150,8 @@ export async function main(argv: string[], io: ServerIo, extension?: ServerExten
         await conn.db.update(users).set({ totpSecret: null, totpSecretSealed: null, totpEnabledAt: null, totpLastStep: null }).where(eq(users.id, u.id));
         await revokeSessions(conn.db, u.organizationId, u.id, io.now());
         // the operator's recovery tool stays possible, but says what it does under "SSO only" (SEC-35)
-        if (u.role !== 'admin' && (await ssoEnforced(conn.db, u.organizationId, (extension?.edition(io.now()) ?? COMMUNITY).edition === 'enterprise'))) {
-          io.stderr('warning: "SSO only" is on – this removes the SSO link and the user cannot sign in until "SSO only" is switched off or the account is linked again\n');
+        if (u.role !== 'admin' && (await ssoRequired(conn.db, u.organizationId, u.id, (extension?.edition(io.now()) ?? COMMUNITY).edition === 'enterprise'))) {
+          io.stderr('warning: this user signs in only through SSO ("SSO only" or an SSO grant) – this removes the SSO link and the user cannot sign in until the account is linked again (or "SSO only" is off and the SSO grants are removed)\n');
         }
         const removed = await removePasskeys(conn.db, u.organizationId, u.id);
         await ensureAuditPartitions(conn.sql, io.now());

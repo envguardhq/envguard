@@ -1,9 +1,10 @@
 /** QA round 4 · security test: server auth findings (SEC-01/02/03/04/07/08/09/11/25). */
+import { randomUUID } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { hashPassword } from '../src/auth.js';
 import type { BlobStore } from '../src/blobstore.js';
-import { auditEvents, passkeys, sessions, users } from '../src/db/schema.js';
+import { auditEvents, passkeys, roleGrants, sessions, users } from '../src/db/schema.js';
 import { authenticate } from '../src/tokens.js';
 import { setup } from './helpers.js';
 import { admin, browser, code } from './session.js';
@@ -244,6 +245,23 @@ describe('SEC-11 client IP only from a trusted proxy', () => {
       const ips = (await t.db.select({ ip: sessions.ip }).from(sessions)).map((s) => s.ip);
       expect(ips).toEqual([trustProxy ? '203.0.113.66' : null]); // no socket in app.request → unknown
     }
+  });
+});
+
+describe('SSO grants: SSO only for their holders', () => {
+  it('user with an sso grant cannot sign in with password or passkey', async () => {
+    const edition = { edition: 'enterprise' as 'enterprise' | 'community' };
+    const t = await setup(undefined, undefined, { extension: { edition: () => ({ ...edition, license: { state: 'valid' } }) } });
+    const org = await t.org('A');
+    const shop = await t.createProject('shop', org);
+    const v = await admin(t, org, { role: 'none', email: 'v@example.com' });
+    await t.db.insert(roleGrants).values({ organizationId: org, userId: await userId(t, v.email), projectId: shop.id, role: 'viewer', source: 'sso', providerId: randomUUID() });
+    const r = await browser(t).login(v.email, v.password, code(v.secret, t.clock.now));
+    expect([r.status, r.json.code]).toEqual([403, 'sso_required']); // the passkey side: passkeys.test.ts
+    // Community ignores grants – and with them this rule
+    edition.edition = 'community';
+    later(t, 60_000);
+    expect((await browser(t).login(v.email, v.password, code(v.secret, t.clock.now))).status).toBe(200);
   });
 });
 

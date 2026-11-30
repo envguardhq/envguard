@@ -8,7 +8,7 @@ import { hash as argonHash, verify as argonVerify } from '@node-rs/argon2';
 import { and, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { Secret, TOTP } from 'otpauth';
 import type { Db } from './db/client.js';
-import { identities, organizations, passkeys, sessions, users, type Role, type Scope, type SignInMethod } from './db/schema.js';
+import { identities, organizations, passkeys, roleGrants, sessions, users, type Role, type Scope, type SignInMethod } from './db/schema.js';
 import { fail } from './http.js';
 import { open, ready, seal } from './vault/crypto.js';
 
@@ -204,4 +204,15 @@ export async function ssoEnforced(db: Db, organizationId: string, enterprise: bo
   if (!enterprise) return false;
   const [o] = await db.select({ at: organizations.ssoEnforcedAt }).from(organizations).where(eq(organizations.id, organizationId));
   return Boolean(o?.at);
+}
+
+/**
+ * Must this user sign in through SSO? "SSO only" for the organization, or – Enterprise – an SSO grant: those are synced
+ * at every SSO sign-in, so a password or passkey would keep access the IdP groups no longer give. Callers exempt admins.
+ */
+export async function ssoRequired(db: Db, organizationId: string, userId: string, enterprise: boolean): Promise<boolean> {
+  if (await ssoEnforced(db, organizationId, enterprise)) return true;
+  if (!enterprise) return false;
+  const [g] = await db.select({ id: roleGrants.id }).from(roleGrants).where(and(eq(roleGrants.organizationId, organizationId), eq(roleGrants.userId, userId), eq(roleGrants.source, 'sso'))).limit(1);
+  return Boolean(g);
 }

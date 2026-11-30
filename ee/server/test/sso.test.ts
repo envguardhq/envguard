@@ -1,12 +1,13 @@
+import { randomUUID } from 'node:crypto';
 import sodium from 'libsodium-wrappers';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { auditEvents, identities, organizations, sessions, ssoProviders, users } from '../../../packages/server/src/db/schema.js';
+import { auditEvents, customers, identities, organizations, projects, roleGrants, sessions, ssoProviders, users } from '../../../packages/server/src/db/schema.js';
 import type { ServerExtension } from '../../../packages/server/src/edition.js';
 import { setup } from '../../../packages/server/test/helpers.js';
 import { admin, code } from '../../../packages/server/test/session.js';
 import { grantRoutes } from '../src/grants.js';
-import { SSO_PUBLIC, SSO_SIGN_IN, mappedRole, safeReturn, ssoRoutes } from '../src/sso.js';
+import { SSO_PUBLIC, SSO_SIGN_IN, mapGroups, safeReturn, ssoRoutes } from '../src/sso.js';
 import { fakeIdp, type Tweak, type Who } from './fake-idp.js';
 
 beforeAll(async () => {
@@ -320,9 +321,15 @@ describe('SSO sign-in', () => {
   it('only same-site return paths', () => {
     for (const bad of ['//evil.test', 'https://evil.test', '/\\evil.test', '/api/v1/tokens', 'javascript:alert(1)', '', undefined, '/./api/v1/tokens', '/x/../api/v1/tokens', '/%2e/api/v1/tokens', '/..']) expect(safeReturn(bad), String(bad)).toBe('/');
     expect(safeReturn('/vault?project=shop')).toBe('/vault?project=shop');
-    expect(mappedRole([{ group: 'a', role: 'viewer' }, { group: 'b', role: 'maintainer' }], ['a', 'b'])).toBe('maintainer');
-    expect(mappedRole([{ group: 'a', role: 'viewer' }], 'a')).toBe('viewer');
-    expect(mappedRole([{ group: 'a', role: 'viewer' }], null)).toBeNull();
+    const none = new Map<string, string>();
+    expect(mapGroups([{ group: 'a', role: 'viewer' }, { group: 'b', role: 'maintainer' }], ['a', 'b'], none).role).toBe('maintainer');
+    expect(mapGroups([{ group: 'a', role: 'viewer' }], 'a', none).role).toBe('viewer');
+    expect(mapGroups([{ group: 'a', role: 'viewer' }], null, none)).toEqual({ role: null, customerGrants: [], anyMatch: false });
+    // several rules on one customer: the highest role; a rule for an unknown customer counts for nothing
+    const cs = new Map([['acme', 'id-acme']]);
+    const rules = [{ group: 'a', role: 'viewer', customer: 'acme' }, { group: 'b', role: 'operator', customer: 'acme' }, { group: 'a', role: 'maintainer', customer: 'gone' }] as const;
+    expect(mapGroups(rules, ['a', 'b'], cs)).toEqual({ role: null, customerGrants: [{ customerId: 'id-acme', role: 'operator' }], anyMatch: true });
+    expect(mapGroups(rules.slice(2), ['a'], cs).anyMatch).toBe(false);
   });
 
   it('a password sign-in of the same account still needs the local 2FA setup; a reset drops the SSO link (SEC-25)', async () => {
@@ -479,5 +486,148 @@ describe('SSO configuration', () => {
     expect(everything).not.toContain(w.idp.clientSecret);
     for (const t of w.idp.issued) expect(everything).not.toContain(t.split('.')[2]);
     expect(everything).not.toContain(new URL((r as { callback: string }).callback, ORIGIN).searchParams.get('code'));
+  });
+});
+
+describe('SSO groups → customer grants', () => {
+  const GLOBAL = [{ group: 'eg-maint', role: 'maintainer' }, { group: 'eg-view', role: 'viewer' }];
+  /** Customer acme owns shop; group cust-acme gives operator on acme. */
+  async function acme(opts: Parameters<typeof world>[0] = {}) {
+    const w = await world(opts);
+    expect((await w.ab.req('POST', '/api/v1/customers', { slug: 'acme', name: 'ACME' })).status).toBe(201);
+    expect((await w.ab.req('PATCH', '/api/v1/projects/shop', { customer: 'acme' })).status).toBe(200);
+    await w.reauth();
+    expect((await w.ab.req('PATCH', `/api/v1/sso/providers/${w.providerId}`, { roleMap: [...GLOBAL, { group: 'cust-acme', role: 'operator', customer: 'acme' }] })).status).toBe(200);
+    const [cu] = await w.db.select({ id: customers.id }).from(customers);
+    const [shop] = await w.db.select({ id: projects.id }).from(projects);
+    const userOf = async () => (await w.db.select().from(users).where(eq(users.email, 'dev@corp.test')))[0]!;
+    const grantsOf = async () => {
+      const u = await userOf();
+      return w.db.select({ source: roleGrants.source, providerId: roleGrants.providerId, customerId: roleGrants.customerId, role: roleGrants.role }).from(roleGrants).where(eq(roleGrants.userId, u.id)).orderBy(roleGrants.source);
+    };
+    /** A deploy token the user minted in shop (prod). */
+    const deploy = async (userId: string) => w.token({ organizationId: w.org, type: 'deploy', projectId: shop!.id, env: 'prod', scopes: ['env:report'], createdByUserId: userId });
+    return { ...w, acmeId: cu!.id, userOf, grantsOf, deploy };
+  }
+  const inAcme: Who = { ...dev, groups: ['cust-acme'] };
+
+  it('only a customer group matches: account is none with an sso grant', async () => {
+    const w = await acme();
+    const b = agent(w.app);
+    expect((await w.signIn(b, inAcme)).location).toBe('/');
+    expect((await b.req('GET', '/api/v1/auth/me')).json.user.role).toBe('none');
+    expect(await w.grantsOf()).toEqual([{ source: 'sso', providerId: w.providerId, customerId: w.acmeId, role: 'operator' }]);
+    expect((await b.req('GET', '/api/v1/projects/shop/manifests')).status).toBe(200);
+    const u = await w.userOf();
+    const [set] = await w.db.select().from(auditEvents).where(eq(auditEvents.action, 'grant.set'));
+    expect(set).toMatchObject({ actorType: 'user', actorId: u.id, targetId: u.id, customerId: w.acmeId, projectId: null, key: 'sso:corp', fromVersion: null, toVersion: 'operator' });
+    // an existing viewer whose only match is now a customer group becomes none
+    await w.db.update(users).set({ role: 'viewer' }).where(eq(users.id, u.id));
+    await w.signIn(agent(w.app), inAcme);
+    expect((await w.userOf()).role).toBe('none');
+    expect(await w.grantsOf()).toHaveLength(1); // nothing duplicated
+    // a reset would drop the SSO link while the SSO grant refuses passwords (SEC-35)
+    await w.reauth();
+    expect((await w.ab.req('PATCH', `/api/v1/users/${u.id}`, { resetPassword: true })).json.code).toBe('sso_enforced_reset');
+  });
+
+  it('leaving the group removes the sso grant and revokes deploy tokens beyond it', async () => {
+    const w = await acme();
+    await w.signIn(agent(w.app), inAcme);
+    const u = await w.userOf();
+    const deploy = await w.deploy(u.id);
+    expect((await w.call('GET', '/api/v1/whoami', deploy.token)).status).toBe(200);
+    expect((await w.signIn(agent(w.app), { ...dev, groups: [] })).location).toBe('/');
+    expect(await w.grantsOf()).toEqual([]);
+    expect((await w.userOf()).role).toBe('none'); // no match: the role stays
+    expect((await w.call('GET', '/api/v1/whoami', deploy.token)).status).toBe(401);
+    const [removed] = await w.db.select().from(auditEvents).where(eq(auditEvents.action, 'grant.remove'));
+    expect(removed).toMatchObject({ actorId: u.id, targetId: u.id, customerId: w.acmeId, key: 'sso:corp', fromVersion: 'operator' });
+  });
+
+  it('a manual grant survives sso sign-in', async () => {
+    const w = await acme();
+    await w.signIn(agent(w.app), inAcme);
+    const u = await w.userOf();
+    expect((await w.grantsOf()).map((g) => g.source)).toEqual(['sso']);
+    await w.reauth();
+    expect((await w.ab.req('PUT', `/api/v1/users/${u.id}/grants`, { customer: 'acme', role: 'viewer' })).status).toBe(200);
+    await w.signIn(agent(w.app), { ...dev, groups: [] });
+    expect(await w.grantsOf()).toEqual([{ source: 'manual', providerId: null, customerId: w.acmeId, role: 'viewer' }]);
+  });
+
+  it('grants from provider A survive sign-in through provider B', async () => {
+    const w = await acme();
+    await w.signIn(agent(w.app), inAcme);
+    const u = await w.userOf();
+    expect(await w.grantsOf()).toHaveLength(1);
+    const other = randomUUID(); // another provider's grant on the same customer
+    await w.db.insert(roleGrants).values({ organizationId: w.org, userId: u.id, customerId: w.acmeId, role: 'maintainer', source: 'sso', providerId: other });
+    await w.signIn(agent(w.app), { ...dev, groups: [] });
+    expect(await w.grantsOf()).toEqual([{ source: 'sso', providerId: other, customerId: w.acmeId, role: 'maintainer' }]);
+  });
+
+  it('a global group still wins; admin is never changed', async () => {
+    const w = await acme();
+    const b = agent(w.app);
+    await w.signIn(b, { ...dev, groups: ['eg-view', 'cust-acme'] });
+    expect((await b.req('GET', '/api/v1/auth/me')).json.user.role).toBe('viewer');
+    expect((await w.grantsOf()).map((g) => g.role)).toEqual(['operator']);
+    await w.reauth();
+    await w.link(w.ab, { sub: 'admin-sub', email: 'admin@example.com', email_verified: true });
+    const as = agent(w.app);
+    expect((await w.signIn(as, { sub: 'admin-sub', groups: ['cust-acme'] })).location).toBe('/');
+    expect((await as.req('GET', '/api/v1/auth/me')).json.user.role).toBe('admin');
+    const [a] = await w.db.select().from(users).where(eq(users.email, 'admin@example.com'));
+    expect(await w.db.select().from(roleGrants).where(eq(roleGrants.userId, a!.id))).toEqual([]);
+  });
+
+  it('rule for a deleted customer is ignored', async () => {
+    const w = await acme();
+    expect((await w.ab.req('POST', '/api/v1/customers', { slug: 'gone', name: 'Gone' })).status).toBe(201);
+    await w.reauth();
+    expect((await w.ab.req('PATCH', `/api/v1/sso/providers/${w.providerId}`, { roleMap: [...GLOBAL, { group: 'cust-gone', role: 'maintainer', customer: 'gone' }] })).status).toBe(200);
+    expect((await w.ab.req('DELETE', '/api/v1/customers/gone')).status).toBe(200);
+    // the rule is still shown as stored
+    expect((await w.ab.req('GET', '/api/v1/sso')).json.providers[0].roleMap).toContainEqual({ group: 'cust-gone', role: 'maintainer', customer: 'gone' });
+    expect(errorOf((await w.signIn(agent(w.app), { ...dev, groups: ['cust-gone'] })).location)).toBe('sso_no_access');
+    const b = agent(w.app);
+    expect((await w.signIn(b, { ...dev, groups: ['cust-gone', 'eg-view'] })).location).toBe('/');
+    expect((await b.req('GET', '/api/v1/auth/me')).json.user.role).toBe('viewer');
+    expect(await w.grantsOf()).toEqual([]);
+  });
+
+  it('after licence expiry sync only removes', async () => {
+    const w = await acme();
+    await w.signIn(agent(w.app), inAcme);
+    expect(await w.grantsOf()).toHaveLength(1);
+    w.lic.state = 'expired';
+    await w.signIn(agent(w.app), { ...dev, groups: [] });
+    expect(await w.grantsOf()).toEqual([]);
+    expect((await w.signIn(agent(w.app), inAcme)).location).toBe('/');
+    expect(await w.grantsOf()).toEqual([]);
+  });
+
+  it('roleMap with an unknown customer is 400 customer_not_found', async () => {
+    const w = await acme();
+    await w.reauth();
+    const bad = await w.ab.req('PATCH', `/api/v1/sso/providers/${w.providerId}`, { roleMap: [{ group: 'x', role: 'viewer', customer: 'nope' }] });
+    expect([bad.status, bad.json.code]).toEqual([400, 'customer_not_found']);
+    const post = await w.ab.req('POST', '/api/v1/sso/providers', { slug: 'x2', name: 'X', issuer: 'https://x.test', clientId: 'c', clientSecret: 's', roleMap: [{ group: 'x', role: 'viewer', customer: 'nope' }] });
+    expect([post.status, post.json.code]).toEqual([400, 'customer_not_found']);
+    // null / '' = a global rule
+    expect((await w.ab.req('PATCH', `/api/v1/sso/providers/${w.providerId}`, { roleMap: [{ group: 'x', role: 'viewer', customer: null }] })).json.provider.roleMap).toEqual([{ group: 'x', role: 'viewer' }]);
+  });
+
+  it('deleting a provider removes its sso grants and revokes deploy tokens beyond them', async () => {
+    const w = await acme();
+    await w.signIn(agent(w.app), inAcme);
+    const u = await w.userOf();
+    const deploy = await w.deploy(u.id);
+    await w.reauth();
+    expect((await w.ab.req('DELETE', `/api/v1/sso/providers/${w.providerId}`)).status).toBe(200);
+    expect(await w.grantsOf()).toEqual([]);
+    expect((await w.call('GET', '/api/v1/whoami', deploy.token)).status).toBe(401);
+    expect(await w.db.select().from(auditEvents).where(and(eq(auditEvents.action, 'grant.remove'), eq(auditEvents.targetId, u.id)))).toHaveLength(1);
   });
 });
