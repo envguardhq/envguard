@@ -6,7 +6,7 @@ import { Select } from '../Select.js';
 import { api } from './api.js';
 import { auditDetail } from './auditDetail.js';
 import type { Screen, T } from './TeamApp.js';
-import { Panel, Table, input, td } from './ui.js';
+import { Panel, Table, input, td, useCustomerFilter } from './ui.js';
 
 export interface AuditEvent {
   id: string;
@@ -57,7 +57,8 @@ export function actionLabel(action: string, t: T): string {
 export function auditTitle(e: AuditEvent, t: T): ReactNode {
   const grant = e.action.startsWith('grant.'); // from/to are roles there, and the target is the user
   const target = [grant ? e.targetLabel : null, [e.project, e.env].filter(Boolean).join(' / ')].filter(Boolean).join(' · ');
-  const version = e.toVersion && !grant ? ` v${e.toVersion}` : '';
+  // project.update: from/to are a name or customer ids – not versions (the detail column explains them)
+  const version = e.toVersion && !grant && e.action !== 'project.update' ? ` v${e.toVersion}` : '';
   return (
     <>
       <strong className="font-semibold">{actionLabel(e.action, t)}</strong>
@@ -74,11 +75,17 @@ export function Audit({ s }: { s: Screen }) {
   const [group, setGroup] = useState('all');
   const [days, setDays] = useState(7);
   const [q, setQ] = useState('');
+  const [customer, customerChip] = useCustomerFilter(t);
 
   useEffect(() => {
     const since = new Date(Date.now() - days * 86_400_000).toISOString();
-    api.get<{ events: AuditEvent[] }>(`/api/v1/audit?limit=500&since=${encodeURIComponent(since)}`).then((r) => setEvents(r.events), (e: Error) => setError(e.message));
-  }, [days]);
+    let live = true; // an answer for the previous period or customer must not overwrite this one
+    setError(null);
+    api.get<{ events: AuditEvent[] }>(`/api/v1/audit?limit=500&since=${encodeURIComponent(since)}${customer ? `&customer=${encodeURIComponent(customer)}` : ''}`).then((r) => live && setEvents(r.events), (e: Error) => live && setError(e.message));
+    return () => {
+      live = false;
+    };
+  }, [days, customer]);
 
   const shown = useMemo(() => {
     const g = GROUPS.find((x) => x.id === group) ?? GROUPS[0];
@@ -95,6 +102,7 @@ export function Audit({ s }: { s: Screen }) {
       <PageHeader crumb={t('navAudit')} title={t('navAudit')} />
       <div className="flex flex-wrap items-center gap-2">
         <input className={`${input} max-w-85`} type="search" placeholder={t('auditSearch')} value={q} onChange={(e) => setQ(e.target.value)} aria-label={t('auditSearch')} />
+        {customerChip}
         {GROUPS.map((g) => (
           <button key={g.id} type="button" aria-pressed={group === g.id} onClick={() => setGroup(g.id)} className={`min-h-10 px-3.5 rounded-full text-sm font-medium cursor-pointer ${group === g.id ? 'border-2 border-accent bg-renamed-bg text-accent' : 'border border-line bg-white text-ink'}`}>
             {t(g.label)}

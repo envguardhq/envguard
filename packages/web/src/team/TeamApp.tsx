@@ -23,6 +23,10 @@ import { VaultSetup } from './VaultSetup.js';
 import { Tokens } from './Tokens.js';
 import { Users } from './Users.js';
 import { CodePrompt, NoticeBar, btn, type Notice } from './ui.js';
+import { Select } from '../Select.js';
+import { ALL_CUSTOMERS, NO_CUSTOMER } from '../model.js';
+import { loadCustomers, useCustomer, useCustomers } from './useCustomer.js';
+import { replaceQuery } from './useProject.js';
 
 export type T = (key: Key, params?: Record<string, string | number>) => string;
 export interface Screen {
@@ -98,6 +102,16 @@ function SignedIn() {
     );
   }, []);
   useEffect(loadMe, [loadMe]);
+  const userId = me && me !== 'anonymous' && !me.setupRequired.length ? me.user.id : null;
+  useEffect(() => {
+    if (userId) loadCustomers(userId);
+  }, [userId]);
+  const [customer, setCustomer, customersReady] = useCustomer();
+  const { customers, loose, shown: customerPicker } = useCustomers();
+  // go() pushes a bare href: the picked customer goes back into the URL of every page (only once checked)
+  useEffect(() => {
+    if (userId && customersReady) replaceQuery({ customer: customer === ALL_CUSTOMERS ? null : customer });
+  }, [path, customer, customersReady, userId]);
   useEffect(() => {
     api.get<{ edition: 'community' | 'enterprise' }>('/api/v1/edition').then((e) => setEdition(e.edition), () => {});
   }, []);
@@ -211,9 +225,28 @@ function SignedIn() {
     </div>
   );
   const top = (
-    <div className="flex flex-col gap-0.5 px-2">
-      <span className="text-[11px] text-side-dim uppercase tracking-[0.06em]">{t('organization')}</span>
-      <span className="text-white text-sm font-semibold">{t(edition === 'enterprise' ? 'enterpriseEdition' : 'communityEdition')}</span>
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-0.5 px-2">
+        <span className="text-[11px] text-side-dim uppercase tracking-[0.06em]">{t('organization')}</span>
+        <span className="text-white text-sm font-semibold">{t(edition === 'enterprise' ? 'enterpriseEdition' : 'communityEdition')}</span>
+      </div>
+      {/* a view filter of the project pages (not Users, Send, System); hidden while there is nothing to choose */}
+      {customerPicker && (
+        <div className="flex flex-col gap-1.5">
+          <span className="px-2 text-[11px] text-side-dim uppercase tracking-[0.06em]" aria-hidden="true">{t('customer')}</span>
+          <Select
+            label={t('customer')}
+            value={customer}
+            onChange={setCustomer}
+            options={[
+              { value: ALL_CUSTOMERS, label: t('allCustomers') },
+              ...[...customers].sort((a, b) => a.name.localeCompare(b.name)).map((c) => ({ value: c.slug, label: c.name })),
+              ...(loose ? [{ value: NO_CUSTOMER, label: t('noCustomer') }] : []),
+            ]}
+            className="w-full min-h-11 px-3 rounded-[10px] bg-navy-2 border border-navy-line text-white text-sm font-semibold hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-2"
+          />
+        </div>
+      )}
     </div>
   );
 

@@ -1010,5 +1010,12 @@
   "schemaCompare": "Compare with {version} in Release Diff →",
   "schemaErrors": "env.schema.yaml has errors",
   "schemaErrorsHint": "Fix them and reload the page. The exported versions are still in the version picker.",
-  "schemaDescriptionChanged": "description: changed"
+  "schemaDescriptionChanged": "description: changed",
+  "customer": "Client",
+  "allCustomers": "All clients",
+  "noCustomer": "No client",
+  "customersTitle": "Clients",
+  "customerNotEmpty": "The client still has projects – move them first.",
+  "noCustomerProjects": "No projects of this client",
+  "noCustomerProjectsText": "Pick another client in the menu, or “All clients”."
 }

@@ -4,6 +4,8 @@ import { Badge, Message, PageHeader, Loader } from '../ui.js';
 import { Select } from '../Select.js';
 import { ago, api, can, canAt, canIn } from './api.js';
 import { useProject } from './useProject.js';
+import { useCustomer } from './useCustomer.js';
+import { ALL_CUSTOMERS, filterByCustomer } from '../model.js';
 import type { Screen } from './TeamApp.js';
 import { EnvField, ErrorText, Field, Panel, Table, btn, input, td } from './ui.js';
 
@@ -22,6 +24,7 @@ interface TokenRow {
 interface Project {
   slug: string;
   latestVersion: string | null;
+  customer: { slug: string } | null;
 }
 const SCOPE_HINT: Record<string, string> = {
   'manifest:read': 'scopeManifestRead',
@@ -38,6 +41,10 @@ export function Tokens({ s }: { s: Screen }) {
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [reload, setReload] = useState(0);
+  // the menu's customer: tokens of its projects (and those for no single project)
+  const [customer] = useCustomer();
+  const ofCustomer = customer === ALL_CUSTOMERS ? null : new Set(filterByCustomer(projects ?? [], customer).map((p) => p.slug));
+  const mine = (r: TokenRow) => !ofCustomer || !r.project || ofCustomer.has(r.project);
 
   useEffect(() => {
     api.get<{ tokens: TokenRow[] }>('/api/v1/tokens').then((r) => setRows(r.tokens), (e: Error) => setError(e));
@@ -87,8 +94,8 @@ export function Tokens({ s }: { s: Screen }) {
       <div className="grid grid-cols-[minmax(0,1fr)_360px] max-[1100px]:grid-cols-1 gap-5 items-start">
         <div className="flex flex-col gap-5 min-w-0">
           <ErrorText error={rows && error} />
-          <Panel title={t('deployTokens')} subtitle={t('deployTokensText')}>{rows ? table(rows.filter((r) => r.type === 'deploy')) : <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} className="p-5" />}</Panel>
-          <Panel title={t('personalTokens')} subtitle={t('personalTokensText')}>{rows ? table(rows.filter((r) => r.type === 'pat')) : null}</Panel>
+          <Panel title={t('deployTokens')} subtitle={t('deployTokensText')}>{rows ? table(rows.filter((r) => r.type === 'deploy' && mine(r))) : <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} className="p-5" />}</Panel>
+          <Panel title={t('personalTokens')} subtitle={t('personalTokensText')}>{rows ? table(rows.filter((r) => r.type === 'pat' && mine(r))) : null}</Panel>
         </div>
         <div className="flex flex-col gap-4">
           <NewToken s={s} projects={projects} reload={reload} onCreated={(token) => { s.notify({ title: t('tokenCreated'), value: token, note: t('tokenOnce') }); setReload((x) => x + 1); }} allowed={me.permissions} />
@@ -106,7 +113,7 @@ function NewToken({ s, projects, reload, onCreated, allowed }: { s: Screen; proj
   const [type, setType] = useState<'deploy' | 'pat'>('deploy');
   const [name, setName] = useState('');
   // UX-16: the same remembered project as Diff, Vault and Inspector
-  const [project, setProject] = useProject(projects, (p) => p.latestVersion !== null);
+  const [project, setProject, visible] = useProject(projects, (p) => p.latestVersion !== null);
   const [env, setEnv] = useState('prod');
   const [scopes, setScopes] = useState<string[]>(['manifest:read', 'env:report']);
   const [days, setDays] = useState(90);
@@ -149,7 +156,7 @@ function NewToken({ s, projects, reload, onCreated, allowed }: { s: Screen; proj
         </Field>
         <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-3">
           <Field label={t('project')}>
-            <Select label={t('project')} className={input} mono value={proj} onChange={setProject} options={(projects ?? []).filter((p) => globalManager || canIn(s.me, 'tokens:manage', p.slug)).map((p) => p.slug)} />
+            <Select label={t('project')} className={input} mono value={proj} onChange={setProject} options={(visible ?? []).filter((p) => globalManager || canIn(s.me, 'tokens:manage', p.slug)).map((p) => p.slug)} />
           </Field>
           <EnvField label={t('environment')} newHint={t('environmentNew')} value={env} onChange={setEnv} known={knownEnvs} none={t('environmentNone')} />
         </div>

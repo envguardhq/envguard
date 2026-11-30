@@ -1,13 +1,37 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Select, type Option } from '../Select.js';
-import { card } from '../ui.js';
+import { Message, card } from '../ui.js';
 import { ApiFailure } from './api.js';
 import type { Key } from '../i18n.js';
 import type { Screen, T } from './TeamApp.js';
+import { ALL_CUSTOMERS, NO_CUSTOMER } from '../model.js';
+import { useCustomer, useCustomers } from './useCustomer.js';
 
 /** In place of an action the user may not take: who can, and the user's own role – not a silently missing button. */
 export function AskAdmin({ s, who, text = 'askRole' }: { s: Screen; who: 'admin' | 'maintainer'; text?: 'askRole' | 'vaultReadOnly' }) {
   return <p className="m-0 text-sm text-ink-2">{s.t(text, { who: s.t(`role_${who}` as Key), role: s.t(`role_${s.me.user.role}` as Key) })}</p>;
+}
+
+/** A project page without a project: none at all, or none of the customer picked in the menu. */
+export function NoProjects({ t, any }: { t: T; any: boolean }) {
+  return any ? <Message title={t('noCustomerProjects')} text={t('noCustomerProjectsText')} /> : <Message title={t('noProjects')} text={t('noProjectsText')} />;
+}
+
+/**
+ * Audit and Approvals: the customer picked in the menu filters by default; this chip shows it and turns it off on the
+ * page. Returns the customer slug to send as `?customer=` (null = no filter) and the chip (null without a customer).
+ */
+export function useCustomerFilter(t: T): [string | null, ReactNode] {
+  const [customer, , ready] = useCustomer();
+  const { customers } = useCustomers();
+  const [off, setOff] = useState(false);
+  const one = ready && customer !== ALL_CUSTOMERS && customer !== NO_CUSTOMER ? customers.find((c) => c.slug === customer) : undefined;
+  const chip = one ? (
+    <button type="button" aria-pressed={!off} onClick={() => setOff((x) => !x)} className={`min-h-10 px-3.5 rounded-full text-sm font-medium cursor-pointer ${off ? 'border border-line bg-white text-ink' : 'border-2 border-accent bg-renamed-bg text-accent'}`}>
+      {t('customer')}: {one.name}
+    </button>
+  ) : null;
+  return [one && !off ? one.slug : null, chip];
 }
 
 export const btn = {

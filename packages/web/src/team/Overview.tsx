@@ -1,14 +1,21 @@
-/** Prehľad (docs/design/screenshots/Projects.png): projects, recent activity, expiring tokens, quick start. */
+/**
+ * Prehľad (docs/design/screenshots/Projects.png): projects (of the customer picked in the menu; all of them grouped by
+ * customer), recent activity, expiring tokens, quick start; with project:create also the customers (rename, delete).
+ */
 import { useEffect, useId, useState } from 'react';
 import { Badge, card, Message, PageHeader, Loader } from '../ui.js';
-import { ago, api, can } from './api.js';
+import { ALL_CUSTOMERS, NO_CUSTOMER, customerSlug, filterByCustomer, groupByCustomer } from '../model.js';
+import { Select } from '../Select.js';
+import { ApiFailure, ago, api, can } from './api.js';
 import { auditTitle, type AuditEvent } from './Audit.js';
 import type { Screen } from './TeamApp.js';
-import { AskAdmin, ErrorText, Field, Panel, btn, input } from './ui.js';
+import { AskAdmin, ErrorText, Field, NoProjects, Panel, btn, input } from './ui.js';
+import { reloadCustomers, useCustomer, useCustomers, type Customer } from './useCustomer.js';
 
 interface Project {
   slug: string;
   name: string;
+  customer: { slug: string; name: string } | null;
   versions: number;
   latestVersion: string | null;
   lastPublishedAt: string | null;
@@ -16,9 +23,31 @@ interface Project {
 interface TokenRow {
   id: string;
   name: string;
+  project: string | null;
   expiresAt: string | null;
   revokedAt: string | null;
 }
+
+/** The customer slug for a picked or typed value (Select `creatable`): an existing one, or a new customer named as typed. */
+async function ensureCustomer(s: Screen, value: string, customers: Customer[]): Promise<string | null> {
+  if (!value) return null;
+  if (customers.some((c) => c.slug === value)) return value;
+  const slug = customerSlug(value);
+  if (customers.some((c) => c.slug === slug)) return slug;
+  try {
+    // an empty slug (nothing usable typed) gets the server's slug_invalid
+    await s.run(() => api.post('/api/v1/customers', { slug: slug || value, name: value.trim() }));
+  } catch (e) {
+    // created by a previous attempt whose project then failed (or by someone else meanwhile): use it
+    if (!(e instanceof ApiFailure && e.data.code === 'customer_exists')) throw e;
+  }
+  return slug;
+}
+
+const customerOptions = (t: Screen['t'], customers: Customer[]) => [
+  { value: '', label: t('noCustomer') },
+  ...[...customers].sort((a, b) => a.name.localeCompare(b.name)).map((c) => ({ value: c.slug, label: c.name })),
+];
 
 export function Overview({ s }: { s: Screen }) {
   const { t, me, lang, go } = s;
@@ -28,54 +57,78 @@ export function Overview({ s }: { s: Screen }) {
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [reload, setReload] = useState(0);
+  const [customer] = useCustomer();
+  const { customers } = useCustomers();
+  const manage = can(me, 'project:create');
+  /** after a change of customers or of a project's customer: the menu's list too */
+  const changed = () => {
+    setReload((x) => x + 1);
+    reloadCustomers();
+  };
+  const one = customer !== ALL_CUSTOMERS && customer !== NO_CUSTOMER ? customer : null;
 
   useEffect(() => {
     api.get<{ projects: Project[] }>('/api/v1/projects').then((r) => setProjects(r.projects), (e: Error) => setError(e.message));
-    if (can(me, 'audit:read')) api.get<{ events: AuditEvent[] }>('/api/v1/audit?limit=6').then((r) => setEvents(r.events), () => {});
+  }, [me, reload]);
+  useEffect(() => {
+    if (can(me, 'audit:read')) api.get<{ events: AuditEvent[] }>(`/api/v1/audit?limit=6${one ? `&customer=${encodeURIComponent(one)}` : ''}`).then((r) => setEvents(r.events), () => {});
     if (can(me, 'tokens:manage')) {
       api.get<{ tokens: TokenRow[] }>('/api/v1/tokens').then((r) => {
         const soon = Date.now() + 30 * 86_400_000;
         setExpiring(r.tokens.filter((x) => !x.revokedAt && x.expiresAt && new Date(x.expiresAt).getTime() < soon).sort((a, b) => (a.expiresAt ?? '').localeCompare(b.expiresAt ?? '')));
       }, () => {});
     }
-  }, [me, reload]);
+  }, [me, reload, one]);
 
   if (error) return <Message title={t('errorTitle')} text={error} />;
   if (!projects) return <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} />;
+  const shown = filterByCustomer(projects, customer);
+  const slugs = new Set(shown.map((p) => p.slug));
+  // all customers: grouped under the customer's name (from the projects themselves), without a customer last
+  const groups =
+    customer === ALL_CUSTOMERS && projects.some((p) => p.customer)
+      ? groupByCustomer(projects, [...new Map(projects.flatMap((p) => (p.customer ? [[p.customer.slug, p.customer] as const] : []))).values()])
+      : [{ customer: null, projects: shown }];
+  const card_ = (p: Project) => (
+    <article key={p.slug} className={`${card} p-5 flex flex-col gap-3`} data-testid={`project-${p.slug}`}>
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <h2 className="m-0 font-mono text-[17px] font-semibold">{p.slug}</h2>
+          <p className="m-0 mt-1 text-[13px] text-ink-2">
+            {p.latestVersion ? <>{t('latestManifest')} <strong className="font-mono text-ink">v{p.latestVersion}</strong></> : t('noManifestYet')}
+          </p>
+        </div>
+        <Badge tone={p.latestVersion ? 'added' : 'neutral'}>{t('versionsCount', { n: p.versions })}</Badge>
+      </div>
+      {manage && <ProjectCustomer s={s} project={p} customers={customers} onChanged={changed} />}
+      <p className="m-0 text-[13px] text-ink-2 border-t border-line-2 pt-3">
+        {p.lastPublishedAt ? t('lastPublish', { when: ago(p.lastPublishedAt, lang) }) : t('publishHint')}
+      </p>
+      {p.versions > 1 && (
+        <button type="button" className="min-h-10 rounded-[10px] border-0 bg-renamed-bg text-renamed text-sm font-semibold cursor-pointer" onClick={() => go(`/diff?project=${encodeURIComponent(p.slug)}`)}>
+          {t('openReleaseDiff')}
+        </button>
+      )}
+    </article>
+  );
   return (
     <>
-      <PageHeader crumb={t('projectsCount', { n: projects.length })} title={t('navOverview')}>
-        {can(me, 'project:create') && (
+      <PageHeader crumb={t('projectsCount', { n: shown.length })} title={t('navOverview')}>
+        {manage && (
           <button type="button" className={btn.secondary} onClick={() => setCreating((x) => !x)}>
             + {t('newProject')}
           </button>
         )}
       </PageHeader>
-      {creating && <NewProject s={s} onDone={() => { setCreating(false); setReload((x) => x + 1); }} />}
-      {!projects.length && <Message title={t('noProjects')} text={t('noProjectsText')} action={can(me, 'project:create') ? undefined : <AskAdmin s={s} who="maintainer" />} />}
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4">
-        {projects.map((p) => (
-          <article key={p.slug} className={`${card} p-5 flex flex-col gap-3`} data-testid={`project-${p.slug}`}>
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <h2 className="m-0 font-mono text-[17px] font-semibold">{p.slug}</h2>
-                <p className="m-0 mt-1 text-[13px] text-ink-2">
-                  {p.latestVersion ? <>{t('latestManifest')} <strong className="font-mono text-ink">v{p.latestVersion}</strong></> : t('noManifestYet')}
-                </p>
-              </div>
-              <Badge tone={p.latestVersion ? 'added' : 'neutral'}>{t('versionsCount', { n: p.versions })}</Badge>
-            </div>
-            <p className="m-0 text-[13px] text-ink-2 border-t border-line-2 pt-3">
-              {p.lastPublishedAt ? t('lastPublish', { when: ago(p.lastPublishedAt, lang) }) : t('publishHint')}
-            </p>
-            {p.versions > 1 && (
-              <button type="button" className="min-h-10 rounded-[10px] border-0 bg-renamed-bg text-renamed text-sm font-semibold cursor-pointer" onClick={() => go(`/diff?project=${encodeURIComponent(p.slug)}`)}>
-                {t('openReleaseDiff')}
-              </button>
-            )}
-          </article>
-        ))}
-      </div>
+      {creating && <NewProject s={s} customers={customers} initial={one ?? ''} onDone={() => { setCreating(false); changed(); }} />}
+      {!projects.length && <Message title={t('noProjects')} text={t('noProjectsText')} action={manage ? undefined : <AskAdmin s={s} who="maintainer" />} />}
+      {projects.length > 0 && !shown.length && <NoProjects t={t} any />}
+      {groups.map((g) => (
+        <section key={g.customer?.slug ?? NO_CUSTOMER} className="flex flex-col gap-3" aria-label={groups.length > 1 ? (g.customer?.name ?? t('noCustomer')) : undefined}>
+          {groups.length > 1 && <h2 className="m-0 text-xs font-semibold tracking-[0.08em] uppercase text-ink-2">{g.customer?.name ?? t('noCustomer')}</h2>}
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4">{g.projects.map(card_)}</div>
+        </section>
+      ))}
       <div className="grid grid-cols-[repeat(auto-fit,minmax(320px,1fr))] gap-4 items-start">
         {can(me, 'audit:read') && (
           <Panel title={t('recentActivity')} actions={<button type="button" className={btn.link} onClick={() => go('/audit')}>{t('fullAudit')}</button>}>
@@ -93,7 +146,7 @@ export function Overview({ s }: { s: Screen }) {
             <Panel title={t('expiringTokens')}>
               <div className="px-5 pb-5 flex flex-col gap-2">
                 {!expiring.length && <span className="text-sm text-ink-2">{t('noExpiring')}</span>}
-                {expiring.map((x) => (
+                {expiring.filter((x) => customer === ALL_CUSTOMERS || !x.project || slugs.has(x.project)).map((x) => (
                   <div key={x.id} className="flex justify-between text-sm">
                     <span className="font-mono">{x.name}</span>
                     <Badge tone="removed">{ago(x.expiresAt, lang)}</Badge>
@@ -103,6 +156,7 @@ export function Overview({ s }: { s: Screen }) {
               </div>
             </Panel>
           )}
+          {manage && customers.length > 0 && <Customers s={s} customers={customers} onChanged={changed} />}
           <div className="bg-navy rounded-2xl p-5 flex flex-col gap-3 text-white">
             <span className="text-xs font-semibold tracking-[0.08em] uppercase text-[#A5B4FC]">{t('quickStart')}</span>
             <span className="text-[15px]">{t('quickStartText')}</span>
@@ -114,20 +168,24 @@ export function Overview({ s }: { s: Screen }) {
   );
 }
 
-function NewProject({ s, onDone }: { s: Screen; onDone: () => void }) {
+function NewProject({ s, customers, initial, onDone }: { s: Screen; customers: Customer[]; initial: string; onDone: () => void }) {
   const { t } = s;
   const [slug, setSlug] = useState('');
   const [name, setName] = useState('');
+  const [customer, setCustomer] = useState(initial);
   const [error, setError] = useState<Error | null>(null);
   const hintId = useId();
   return (
     <Panel title={t('newProject')} subtitle={t('newProjectText')}>
       <form
-        className="px-5 pb-5 grid grid-cols-[1fr_1fr_auto] gap-3 items-end"
+        className="px-5 pb-5 grid grid-cols-[1fr_1fr_1fr_auto] max-[900px]:grid-cols-1 gap-3 items-end"
         onSubmit={(e) => {
           e.preventDefault();
           setError(null);
-          s.run(() => api.post('/api/v1/projects', { slug, ...(name ? { name } : {}) })).then(onDone, (err: Error) => setError(err));
+          // a typed new customer is created first (then kept, even if the project fails – the retry uses it)
+          ensureCustomer(s, customer, customers)
+            .then((c) => s.run(() => api.post('/api/v1/projects', { slug, ...(name ? { name } : {}), ...(c ? { customer: c } : {}) })))
+            .then(onDone, (err: Error) => setError(err));
         }}
       >
         <Field label={t('projectSlug')}>
@@ -137,11 +195,92 @@ function NewProject({ s, onDone }: { s: Screen; onDone: () => void }) {
         <Field label={t('projectName')}>
           <input className={input} value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
+        <Field label={t('customer')}>
+          <Select label={t('customer')} className={input} creatable value={customer} onChange={setCustomer} options={customerOptions(t, customers)} placeholder={t('noCustomer')} />
+        </Field>
         <button type="submit" className={btn.primary}>{t('create')}</button>
         {/* below the row, not as a Field hint: the inputs and the button stay aligned */}
-        <span id={hintId} className="col-span-3 -mt-1 text-xs text-ink-2">{t('projectSlugHint')}</span>
-        <div className="col-span-3"><ErrorText error={error} /></div>
+        <span id={hintId} className="col-span-full -mt-1 text-xs text-ink-2">{t('projectSlugHint')}</span>
+        <div className="col-span-full"><ErrorText error={error} /></div>
       </form>
+    </Panel>
+  );
+}
+
+/** The customer of a project on its card (project:create): pick another, none, or type a new one. */
+function ProjectCustomer({ s, project, customers, onChanged }: { s: Screen; project: Project; customers: Customer[]; onChanged: () => void }) {
+  const { t } = s;
+  const [error, setError] = useState<Error | null>(null);
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex items-center gap-2 text-[13px] text-ink-2">
+        <span aria-hidden="true">{t('customer')}</span>
+        <Select
+          label={t('customer')}
+          creatable
+          value={project.customer?.slug ?? ''}
+          options={customerOptions(t, customers)}
+          onChange={(v) => {
+            setError(null);
+            ensureCustomer(s, v, customers)
+              .then((c) => s.run(() => api.patch(`/api/v1/projects/${encodeURIComponent(project.slug)}`, { customer: c })))
+              .then(onChanged, (err: Error) => setError(err));
+          }}
+          className="flex-1 min-w-0 min-h-9 px-3 rounded-lg border border-[#D0D5DD] bg-white text-sm text-ink"
+        />
+      </div>
+      <ErrorText error={error} />
+    </div>
+  );
+}
+
+/** Customers on the Overview (project:create): rename, delete an empty one – no screen of their own. */
+function Customers({ s, customers, onChanged }: { s: Screen; customers: Customer[]; onChanged: () => void }) {
+  const { t } = s;
+  const [edit, setEdit] = useState<{ slug: string; name: string } | null>(null);
+  const [error, setError] = useState<Error | null>(null);
+  const done = () => {
+    setEdit(null);
+    onChanged();
+  };
+  const remove = (c: Customer) => {
+    setError(null);
+    if (c.projects > 0) return setError(new Error(t('customerNotEmpty')));
+    s.run(() => api.del(`/api/v1/customers/${encodeURIComponent(c.slug)}`)).then(done, (err: Error) => setError(err));
+  };
+  return (
+    <Panel title={t('customersTitle')}>
+      <div className="px-5 pb-5 flex flex-col gap-3">
+        {[...customers].sort((a, b) => a.name.localeCompare(b.name)).map((c) =>
+          edit?.slug === c.slug ? (
+            <form
+              key={c.slug}
+              className="flex flex-wrap items-center gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                setError(null);
+                s.run(() => api.patch(`/api/v1/customers/${encodeURIComponent(c.slug)}`, { name: edit.name.trim() })).then(done, (err: Error) => setError(err));
+              }}
+            >
+              <input className={`${input} flex-1 min-w-40`} aria-label={t('projectName')} autoFocus required value={edit.name} onChange={(e) => setEdit({ slug: c.slug, name: e.target.value })} />
+              <button type="submit" className={btn.link}>{t('save')}</button>
+              <button type="button" className={btn.link} onClick={() => setEdit(null)}>{t('cancel')}</button>
+            </form>
+          ) : (
+            <div key={c.slug} className="flex items-center justify-between gap-3 text-sm">
+              <span className="flex flex-col min-w-0">
+                <span className="font-semibold truncate">{c.name}</span>
+                <span className="text-xs text-ink-2"><span className="font-mono">{c.slug}</span> · {t('projectsCount', { n: c.projects })}</span>
+              </span>
+              <span className="flex gap-3 shrink-0">
+                <button type="button" className={btn.link} onClick={() => { setError(null); setEdit({ slug: c.slug, name: c.name }); }}>{t('edit')}</button>
+                <button type="button" className={btn.danger} onClick={() => remove(c)}>{t('remove')}</button>
+              </span>
+            </div>
+          ),
+        )}
+        <ErrorText error={error} />
+      </div>
     </Panel>
   );
 }

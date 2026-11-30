@@ -8,7 +8,7 @@ import type { Key } from '../i18n.js';
 import { Badge, Message, PageHeader, type Tone } from '../ui.js';
 import { ago, api, can } from './api.js';
 import type { Screen } from './TeamApp.js';
-import { ErrorText, Field, Panel, Table, btn, input, td } from './ui.js';
+import { ErrorText, Field, Panel, Table, btn, input, td, useCustomerFilter } from './ui.js';
 
 interface Approval {
   id: string;
@@ -38,9 +38,14 @@ export function Approvals({ s }: { s: Screen }) {
   const [error, setError] = useState<Error | null>(null);
   const [reload, setReload] = useState(0);
   const [glass, setGlass] = useState<{ id: string; reason: string } | null>(null);
+  const [customer, customerChip] = useCustomerFilter(t);
   useEffect(() => {
-    api.get<{ approvals: Approval[] }>('/api/v1/approvals').then((r) => setRows(r.approvals), (e: Error) => setError(e));
-  }, [reload]);
+    let live = true; // an answer for the previous customer must not overwrite this one
+    api.get<{ approvals: Approval[] }>(`/api/v1/approvals${customer ? `?customer=${encodeURIComponent(customer)}` : ''}`).then((r) => live && setRows(r.approvals), (e: Error) => live && setError(e));
+    return () => {
+      live = false;
+    };
+  }, [reload, customer]);
   const act = (id: string, how: 'approve' | 'reject' | 'cancel' | 'break-glass' | 'revoke', body?: unknown) => {
     setError(null);
     s.run(() => api.post(`/api/v1/approvals/${encodeURIComponent(id)}/${how}`, body)).then(() => {
@@ -58,7 +63,7 @@ export function Approvals({ s }: { s: Screen }) {
 
   return (
     <>
-      <PageHeader crumb={t('navApprovals')} title={t('approvalsTitle')} />
+      <PageHeader crumb={t('navApprovals')} title={t('approvalsTitle')}>{customerChip}</PageHeader>
       {can(me, 'system:manage') && <Settings s={s} onChanged={() => setReload((x) => x + 1)} />}
       <Panel title={t('approvalsOpen')} subtitle={t('approvalsOpenText')}>
         <ErrorText error={rows && error} />

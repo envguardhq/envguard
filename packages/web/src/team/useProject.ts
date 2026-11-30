@@ -1,9 +1,11 @@
 /**
  * The selected project of the team pages (Release Diff, Inspector, Vault, Tokens): remembered across pages and reloads
- * (localStorage) and shown in the URL (`?project=<slug>`, so a link opens the same project).
+ * (localStorage) and shown in the URL (`?project=<slug>`, so a link opens the same project). Only projects of the
+ * customer picked in the menu are offered (useCustomer).
  */
-import { useEffect, useState } from 'react';
-import { chooseProject, withQuery } from '../model.js';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ALL_CUSTOMERS, chooseProject, customerForProject, filterByCustomer, withQuery } from '../model.js';
+import { useCustomer } from './useCustomer.js';
 
 const KEY = 'envguard.project';
 
@@ -14,16 +16,39 @@ export function replaceQuery(patch: Record<string, string | null>): void {
 
 /**
  * `projects` is the page's own list (null while loading → project null); `hasData` says which projects are worth
- * landing on when neither the URL nor the remembered project exists any more.
+ * landing on when neither the URL nor the remembered project exists any more. `onSwitch` runs when the project changes
+ * to another one (the picker or the menu's customer) – the page drops what belonged to the previous project.
+ * Returns the project, its setter and the projects of the picked customer (null while loading).
  */
-export function useProject<P extends { slug: string }>(projects: P[] | null, hasData: (p: P) => boolean): [string | null, (slug: string) => void] {
+export function useProject<P extends { slug: string; customer: string | { slug: string } | null }>(
+  projects: P[] | null,
+  hasData: (p: P) => boolean,
+  onSwitch?: () => void,
+): [string | null, (slug: string) => void, P[] | null] {
+  const [customer, setCustomer, ready] = useCustomer();
   const [initial] = useState(() => [new URLSearchParams(location.search).get('project'), globalThis.localStorage?.getItem(KEY)]);
   const [picked, setPicked] = useState<string | null>(null);
-  const project = projects ? chooseProject(projects.map((p) => ({ slug: p.slug, hasData: hasData(p) })), [picked, ...initial]) : null;
+  // an old link: ?project= of another customer wins and switches the menu to its customer – once, when both lists are there
+  const [checked, setChecked] = useState(false);
+  const linked = !checked && ready && projects && initial[0] ? customerForProject(projects, initial[0]) : null;
+  const switchTo = linked !== null && customer !== ALL_CUSTOMERS && linked !== customer ? linked : null;
+  const shown = switchTo ?? customer;
+  useEffect(() => {
+    if (checked || !ready || !projects) return;
+    if (switchTo) setCustomer(switchTo);
+    setChecked(true);
+  }, [checked, ready, projects, switchTo, setCustomer]);
+  const visible = useMemo(() => (ready && projects ? filterByCustomer(projects, shown) : null), [ready, projects, shown]);
+  const project = visible ? chooseProject(visible.map((p) => ({ slug: p.slug, hasData: hasData(p) })), [picked, ...initial]) : null;
+  const prev = useRef<string | null>(null);
+  const switched = useRef(onSwitch);
+  switched.current = onSwitch;
   useEffect(() => {
     if (!project) return;
+    if (prev.current && prev.current !== project) switched.current?.();
+    prev.current = project;
     globalThis.localStorage?.setItem(KEY, project);
     replaceQuery({ project });
   }, [project]);
-  return [project, setPicked];
+  return [project, setPicked, visible];
 }

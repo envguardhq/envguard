@@ -12,7 +12,7 @@ import { Select } from '../Select.js';
 import { ago, api } from './api.js';
 import type { Screen } from './TeamApp.js';
 import { useProject } from './useProject.js';
-import { Panel, Table, input, td } from './ui.js';
+import { NoProjects, Panel, Table, input, td } from './ui.js';
 
 interface EnvRow {
   env: string;
@@ -30,10 +30,16 @@ interface Snapshot {
   items: SnapshotItem[];
 }
 
+interface ProjectRow {
+  slug: string;
+  latestVersion: string | null;
+  customer: { slug: string } | null;
+}
+
 export function TeamInspector({ s }: { s: Screen }) {
   const { t, lang } = s;
-  const [projects, setProjects] = useState<{ slug: string; latestVersion: string | null }[] | null>(null);
-  const [project, setProject] = useProject(projects, (p) => p.latestVersion !== null);
+  const [projects, setProjects] = useState<ProjectRow[] | null>(null);
+  const [project, setProject, visible] = useProject(projects, (p) => p.latestVersion !== null);
   const [envs, setEnvs] = useState<EnvRow[] | null>(null);
   const [left, setLeft] = useState('');
   const [right, setRight] = useState('');
@@ -43,24 +49,29 @@ export function TeamInspector({ s }: { s: Screen }) {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    api.get<{ projects: { slug: string; latestVersion: string | null }[] }>('/api/v1/projects').then((r) => setProjects(r.projects), (e: Error) => setError(e.message));
+    api.get<{ projects: ProjectRow[] }>('/api/v1/projects').then((r) => setProjects(r.projects), (e: Error) => setError(e.message));
   }, []);
   useEffect(() => {
     if (!project) return;
+    let live = true; // the answer for a project picked before (or by the menu's customer) must not overwrite the current one
     setEnvs(null);
     setManifest(null);
     api.get<{ envs: EnvRow[] }>(`/api/v1/projects/${encodeURIComponent(project)}/envs`).then((r) => {
+      if (!live) return;
       setEnvs(r.envs);
       const [l, rt] = pickEnvs(r.envs.map((e) => e.env));
       setLeft(l);
       setRight(rt);
-    }, (e: Error) => setError(e.message));
+    }, (e: Error) => live && setError(e.message));
     const latest = projects?.find((p) => p.slug === project)?.latestVersion;
     if (latest) {
       fetch(`/api/v1/projects/${encodeURIComponent(project)}/manifests/${encodeURIComponent(latest)}`, { credentials: 'same-origin' })
         .then((r) => r.text())
-        .then((x) => setManifest(parseManifest(x)), () => setManifest(null));
+        .then((x) => live && setManifest(parseManifest(x)), () => live && setManifest(null));
     }
+    return () => {
+      live = false;
+    };
   }, [project, projects]);
   useEffect(() => {
     if (!project || !left || !right) return;
@@ -76,8 +87,8 @@ export function TeamInspector({ s }: { s: Screen }) {
   );
 
   if (error) return <Message title={t('errorTitle')} text={error} />;
-  if (projects && !projects.length) return <Message title={t('noProjects')} text={t('noProjectsText')} />;
-  if (!envs) return <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} />;
+  if (visible && !visible.length) return <NoProjects t={t} any={!!projects?.length} />;
+  if (!envs || !visible) return <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} />;
   const cell = (x?: { state: string; fingerprint?: string }) =>
     !x || x.state === 'missing' ? <Badge tone="removed">{t('inspMissing')}</Badge> : x.state === 'empty' ? <Badge tone="changed">{t('inspEmpty')}</Badge> : <code className="font-mono text-[13px]">{x.fingerprint ? `SET · ${x.fingerprint}` : 'SET'}</code>; // fingerprints only for vault:reveal (SEC-06)
   // picking the other side's env swaps the sides, so both never show the same env
@@ -107,10 +118,10 @@ export function TeamInspector({ s }: { s: Screen }) {
     <>
       <PageHeader crumb={`${project ?? ''} / Environment Inspector`} title={t('inspTitle')}>
         <div className="flex flex-wrap items-end gap-3">
-          {projects && projects.length > 1 && (
+          {visible.length > 1 && (
             <label className="flex flex-col gap-1.5 text-xs font-semibold text-ink-2">
               {t('project')}
-              <Select label={t('project')} className={`${input} w-auto min-w-40 font-semibold`} mono value={project ?? ''} onChange={setProject} options={projects.map((p) => p.slug)} />
+              <Select label={t('project')} className={`${input} w-auto min-w-40 font-semibold`} mono value={project ?? ''} onChange={setProject} options={visible.map((p) => p.slug)} />
             </label>
           )}
           {envs.length > 1 && pick(left, right, setLeft, setRight, t('inspLeft'))}

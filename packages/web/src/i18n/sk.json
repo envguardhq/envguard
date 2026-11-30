@@ -1027,5 +1027,12 @@
   "schemaCompare": "Porovnať s {version} v Release Diff →",
   "schemaErrors": "env.schema.yaml obsahuje chyby",
   "schemaErrorsHint": "Oprav ich a obnov stránku. Exportované verzie sú naďalej vo výbere verzie.",
-  "schemaDescriptionChanged": "description: zmenený"
+  "schemaDescriptionChanged": "description: zmenený",
+  "customer": "Zákazník",
+  "allCustomers": "Všetci",
+  "noCustomer": "Bez zákazníka",
+  "customersTitle": "Zákazníci",
+  "customerNotEmpty": "Zákazník má projekty – najprv ich presuňte.",
+  "noCustomerProjects": "Žiadne projekty tohto zákazníka",
+  "noCustomerProjectsText": "V menu vyber iného zákazníka alebo „Všetci“."
 }

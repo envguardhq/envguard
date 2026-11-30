@@ -10,7 +10,7 @@ import { ApiFailure, ago, api, can, canAt, canIn } from './api.js';
 import { actionLabel, type AuditEvent } from './Audit.js';
 import type { Screen, T } from './TeamApp.js';
 import { reasonText, type Lang } from '../i18n.js';
-import { AskAdmin, EnvField, ErrorText, Field, Panel, btn, input } from './ui.js';
+import { AskAdmin, EnvField, ErrorText, Field, NoProjects, Panel, btn, input } from './ui.js';
 
 interface VaultStatus {
   state: 'disabled' | 'locked' | 'ready';
@@ -18,7 +18,7 @@ interface VaultStatus {
   /** null without system:manage (round 6) */
   provider: string | null;
   encryption: string;
-  projects: { slug: string; enabled: boolean }[];
+  projects: { slug: string; enabled: boolean; customer: string | null }[];
 }
 interface Item {
   env: string;
@@ -72,8 +72,6 @@ interface ProjectVault {
 export function Vault({ s }: { s: Screen }) {
   const { t, me, go, lang } = s;
   const [status, setStatus] = useState<VaultStatus | null>(null);
-  // an Enterprise grant may cover only some projects – the others would only answer 403
-  const [project, setProject] = useProject(status ? status.projects.filter((p) => canIn(me, 'vault:read', p.slug)) : null, (p) => p.enabled);
   const [data, setData] = useState<ProjectVault | null>(null);
   const [selected, setSelected] = useState<{ path: string; env: string } | null>(null);
   const [adding, setAdding] = useState<{ path: string; env: string } | null>(null);
@@ -84,6 +82,13 @@ export function Vault({ s }: { s: Screen }) {
   const [enableError, setEnableError] = useState<Error | null>(null);
   const [knownEnvs, setKnownEnvs] = useState<string[]>([]);
   const [reload, setReload] = useState(0);
+  // an Enterprise grant may cover only some projects – the others would only answer 403
+  const readable = useMemo(() => status?.projects.filter((p) => canIn(me, 'vault:read', p.slug)) ?? null, [status, me]);
+  const [project, setProject, visible] = useProject(readable, (p) => p.enabled, () => {
+    setSelected(null);
+    setData(null);
+    setEnableError(null);
+  });
 
   useEffect(() => {
     api.get<VaultStatus>('/api/v1/vault').then(setStatus, (e: Error) => setError(e.message));
@@ -121,16 +126,17 @@ export function Vault({ s }: { s: Screen }) {
     );
   }
   if (status.state === 'locked') return <>{header}<Message title={t('vaultLocked')} text={`${status.problem ?? ''} ${t('vaultLockedText')}`} /></>;
+  if (visible && !visible.length) return <>{header}<NoProjects t={t} any={!!readable?.length} /></>;
   const enabled = status.projects.find((p) => p.slug === project)?.enabled;
 
   return (
     <>
       <PageHeader crumb={`${project ?? ''} / Vault`} title={t('vaultTitle')}>
         <div className="flex flex-wrap items-end gap-3">
-          {status.projects.length > 1 && (
+          {visible && visible.length > 1 && (
             <label className="flex flex-col gap-1.5 text-xs font-semibold text-ink-2">
               {t('project')}
-              <Select label={t('project')} mono className="min-w-40 min-h-11 px-3.5 rounded-[10px] bg-white text-[15px] font-semibold text-ink border border-[#D0D5DD]" value={project ?? ''} onChange={(x) => { setProject(x); setSelected(null); setEnableError(null); }} options={status.projects.filter((p) => canIn(me, 'vault:read', p.slug)).map((p) => p.slug)} />
+              <Select label={t('project')} mono className="min-w-40 min-h-11 px-3.5 rounded-[10px] bg-white text-[15px] font-semibold text-ink border border-[#D0D5DD]" value={project ?? ''} onChange={(x) => { setProject(x); setSelected(null); setEnableError(null); }} options={visible.map((p) => p.slug)} />
             </label>
           )}
           {enabled && canIn(me, 'vault:write', project ?? '') && <button type="button" className={btn.primary} onClick={() => setAdding({ path: '', env: 'prod' })}>+ {t('vaultAdd')}</button>}

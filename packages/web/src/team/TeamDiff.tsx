@@ -7,18 +7,19 @@ import { Message, Loader } from '../ui.js';
 import { Select } from '../Select.js';
 import { api } from './api.js';
 import type { Screen } from './TeamApp.js';
+import { NoProjects } from './ui.js';
 import { replaceQuery, useProject } from './useProject.js';
 
 const PROFILES = [{ name: 'prod', env: 'prod', confirm: true }];
 
 interface ProjectList {
-  projects: { slug: string; name: string; latestVersion: string | null }[];
+  projects: { slug: string; name: string; latestVersion: string | null; customer: { slug: string } | null }[];
 }
 
 export function TeamDiff({ s }: { s: Screen }) {
   const { t } = s;
   const [projects, setProjects] = useState<ProjectList['projects'] | null>(null);
-  const [project, setProject] = useProject(projects, (p) => p.latestVersion !== null);
+  const [project, setProject, visible] = useProject(projects, (p) => p.latestVersion !== null, () => replaceQuery({ from: null, to: null }));
   const [info, setInfo] = useState<Info | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -55,14 +56,14 @@ export function TeamDiff({ s }: { s: Screen }) {
   const load = useCallback(async (from: string, to: string) => annotateDiff(await manifest(from), await manifest(to), 'prod') as ReleaseDiffResponse, [manifest]);
 
   if (error) return <Message title={t('errorTitle')} text={error} />;
-  if (projects && !projects.length) return <Message title={t('noProjects')} text={t('noProjectsText')} />;
-  if (!project) return <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} />;
+  if (visible && !visible.length) return <NoProjects t={t} any={!!projects?.length} />;
+  if (!project || !visible) return <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} />;
   // while the versions of a newly picked project load, ReleaseDiff shows its header (this project select keeps the
   // focus, UX-14) and a loader – never the versions of the previous project
   const fresh = info?.project === project;
   return (
     <ReleaseDiff info={fresh && info ? info : { cliVersion: '', project, versions: [], latest: null, profiles: PROFILES }} loading={!fresh} t={t} profile="prod" load={load}>
-      {projects && projects.length > 1 && (
+      {visible.length > 1 && (
         <label className="flex flex-col gap-1.5 text-xs font-semibold text-ink-2">
           {t('project')}
           <Select
@@ -72,7 +73,7 @@ export function TeamDiff({ s }: { s: Screen }) {
               replaceQuery({ from: null, to: null }); // versions of the previous project
               setProject(x);
             }}
-            options={projects.map((p) => p.slug)}
+            options={visible.map((p) => p.slug)}
             mono
             className="min-w-40 min-h-11 px-3.5 rounded-[10px] bg-white text-[15px] font-semibold text-ink border border-[#D0D5DD]"
           />

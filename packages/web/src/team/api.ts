@@ -54,8 +54,11 @@ export interface Me {
   permissions: string[];
   csrfToken: string;
   setupRequired: string[];
-  /** Enterprise: roles for one project (env null = all its environments) or one environment, on top of the global role. */
-  grants?: { project: string; env: string | null; role: string; permissions: string[] }[];
+  /**
+   * Enterprise: roles for one project (env null = all its environments) or one environment, on top of the global role.
+   * A grant for a customer comes per project of that customer (`customer` = its slug).
+   */
+  grants?: { project: string; customer?: string | null; env: string | null; role: string; permissions: string[] }[];
   /** Enterprise: SSO providers this user's account is linked to (re-authentication through the IdP). */
   sso?: { slug: string; name: string }[];
   signInMethod?: 'password' | 'passkey' | 'sso';

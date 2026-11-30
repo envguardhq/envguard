@@ -7,10 +7,11 @@ import { Select } from '../Select.js';
 import { Loader, Message, PageHeader } from '../ui.js';
 import { api } from './api.js';
 import type { Screen } from './TeamApp.js';
+import { NoProjects } from './ui.js';
 import { replaceQuery, useProject } from './useProject.js';
 
 interface ProjectList {
-  projects: { slug: string; name: string; latestVersion: string | null }[];
+  projects: { slug: string; name: string; latestVersion: string | null; customer: { slug: string } | null }[];
 }
 interface Loaded {
   project: string;
@@ -24,11 +25,18 @@ const sortedKeys = (m: Manifest) => Object.keys(m.vars).sort((a, b) => (a < b ? 
 export function TeamSchema({ s }: { s: Screen }) {
   const { t } = s;
   const [projects, setProjects] = useState<ProjectList['projects'] | null>(null);
-  const [project, setProject] = useProject(projects, () => true);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<Loaded | null>(null);
   const [version, setVersion] = useState<string | null>(() => new URLSearchParams(location.search).get('version'));
   const [selected, setSelected] = useState<string | null>(() => new URLSearchParams(location.search).get('var'));
+  // the version and variable of the previous project (also after the menu's customer changed the project)
+  const reset = () => {
+    replaceQuery({ version: null, var: null });
+    setVersion(null);
+    setSelected(null);
+    setData(null);
+  };
+  const [project, setProject, visible] = useProject(projects, () => true, reset);
   const cache = useState(() => new Map<string, Promise<Manifest>>())[0];
 
   useEffect(() => {
@@ -105,22 +113,19 @@ export function TeamSchema({ s }: { s: Screen }) {
   }, [fresh, version, selected]);
 
   if (error) return <Message title={t('errorTitle')} text={error} />;
-  if (projects && !projects.length) return <Message title={t('noProjects')} text={t('noProjectsText')} />;
-  if (!project) return <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} />;
+  if (visible && !visible.length) return <NoProjects t={t} any={!!projects?.length} />;
+  if (!project || !visible) return <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} />;
 
   // no visible caption: the Schema toolbar is one row without captions (version, search, filters); `label` names it
-  const picker = projects && projects.length > 1 && (
+  const picker = visible.length > 1 && (
     <Select
       label={t('project')}
       value={project}
       onChange={(x) => {
-        replaceQuery({ version: null, var: null }); // the version and variable of the previous project
-        setVersion(null);
-        setSelected(null);
-        setData(null);
+        reset();
         setProject(x);
       }}
-      options={projects.map((p) => p.slug)}
+      options={visible.map((p) => p.slug)}
       mono
       className="min-w-40 min-h-11 px-3.5 rounded-[10px] bg-white text-[15px] font-semibold text-ink border border-[#D0D5DD]"
     />

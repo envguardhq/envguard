@@ -182,3 +182,43 @@ export function snapshotRows(a: SnapshotItem[] | undefined, b: SnapshotItem[] | 
 
 /** Select: focus the search box when the list opens – not on a coarse (touch) pointer, where it pops up the keyboard. */
 export const searchFocusOnOpen = (searchable: boolean, coarsePointer: boolean) => searchable && !coarsePointer;
+
+/* ---------- Customers (clients): the menu filter of the project pages ---------- */
+
+export const ALL_CUSTOMERS = '*';
+export const NO_CUSTOMER = '-';
+type HasCustomer = { customer: string | { slug: string } | null };
+const customerOf = (p: HasCustomer) => (p.customer === null ? NO_CUSTOMER : typeof p.customer === 'string' ? p.customer : p.customer.slug);
+
+/** The projects of the picked customer (ALL_CUSTOMERS, NO_CUSTOMER or a slug); /projects has {slug, name}, /vault a slug. */
+export function filterByCustomer<P extends HasCustomer>(projects: P[], customer: string): P[] {
+  return customer === ALL_CUSTOMERS ? projects : projects.filter((p) => customerOf(p) === customer);
+}
+
+/** The customer of a project (NO_CUSTOMER without one), null for an unknown project – an old `?project=` link. */
+export function customerForProject(projects: (HasCustomer & { slug: string })[], project: string): string | null {
+  const p = projects.find((x) => x.slug === project);
+  return p ? customerOf(p) : null;
+}
+
+/** A customer slug from a typed name (= SLUG in packages/server/src/routes/manage.ts); '' when nothing is left. */
+export function customerSlug(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .trim()
+    .replace(/[\s,]+/g, '-')
+    .replace(/[^a-z0-9._-]/g, '')
+    .replace(/^[^a-z0-9]+/, '')
+    .slice(0, 100);
+}
+
+/** Overview with all customers: one group per customer (by name), projects without a customer last; empty groups left out. */
+export function groupByCustomer<P extends HasCustomer>(projects: P[], customers: { slug: string; name: string }[]): { customer: { slug: string; name: string } | null; projects: P[] }[] {
+  const sorted = [...customers].sort((a, b) => a.name.localeCompare(b.name));
+  return [...sorted.map((c) => ({ customer: c as { slug: string; name: string } | null, projects: filterByCustomer(projects, c.slug) })), { customer: null, projects: filterByCustomer(projects, NO_CUSTOMER) }].filter((g) => g.projects.length > 0);
+}
+
+/** The menu picker: some customer exists, and the user sees more than one or also projects without a customer. */
+export const showCustomerPicker = (customers: unknown[], loose: boolean) => customers.length > 0 && (customers.length > 1 || loose);
