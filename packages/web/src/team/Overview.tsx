@@ -188,7 +188,8 @@ export function Overview({ s }: { s: Screen }) {
               </div>
             </Panel>
           )}
-          {manage && customers.length > 0 && <Customers s={s} customers={customers} onChanged={changed} />}
+          {/* also with no client yet: the only place to make one for existing projects (then Move…) */}
+          {manage && <Customers s={s} customers={customers} onChanged={changed} />}
           <div className="bg-navy rounded-2xl p-5 flex flex-col gap-3 text-white">
             <span className="text-xs font-semibold tracking-[0.08em] uppercase text-[#A5B4FC]">{t('quickStart')}</span>
             <span className="text-[15px]">{t('quickStartText')}</span>
@@ -285,16 +286,19 @@ function MoveProject({ s, project, customers, onCancel, onDone }: { s: Screen; p
   );
 }
 
-/** Customers on the Overview (project:create): rename, delete an empty one – no screen of their own. */
+/** Customers on the Overview (project:create): add, rename, delete an empty one – no screen of their own. */
 function Customers({ s, customers, onChanged }: { s: Screen; customers: Customer[]; onChanged: () => void }) {
   const { t } = s;
   const [edit, setEdit] = useState<{ slug: string; name: string } | null>(null);
   /** the client whose deletion waits for a confirmation (the server also removes the access granted for it) */
   const [removing, setRemoving] = useState<Customer | null>(null);
+  /** the name typed for a new client; null = form closed */
+  const [adding, setAdding] = useState<string | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const done = () => {
     setEdit(null);
     setRemoving(null);
+    setAdding(null);
     onChanged();
   };
   const remove = (c: Customer) => {
@@ -305,8 +309,31 @@ function Customers({ s, customers, onChanged }: { s: Screen; customers: Customer
   };
   const confirmRemove = (c: Customer) => s.run(() => api.del(`/api/v1/customers/${encodeURIComponent(c.slug)}`)).then(done, (err: Error) => setError(err));
   return (
-    <Panel title={t('customersTitle')}>
+    <Panel
+      title={t('customersTitle')}
+      actions={adding === null && (
+        <button type="button" className={btn.link} onClick={() => { setError(null); setEdit(null); setRemoving(null); setAdding(''); }}>
+          + {t('newCustomer')}
+        </button>
+      )}
+    >
       <div className="px-5 pb-5 flex flex-col gap-3">
+        {adding !== null && (
+          <form
+            className="flex flex-wrap items-center gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setError(null);
+              // as in the new-project form: short name from the name, an existing client of the same name is reused
+              ensureCustomer(s, adding, customers).then(done, (err: Error) => setError(err));
+            }}
+          >
+            <input className={`${input} flex-1 min-w-40`} aria-label={t('newCustomer')} placeholder="ACME s.r.o." autoFocus required maxLength={200} value={adding} onChange={(e) => setAdding(e.target.value)} />
+            <button type="submit" className={btn.link}>{t('create')}</button>
+            <button type="button" className={btn.link} onClick={() => setAdding(null)}>{t('cancel')}</button>
+          </form>
+        )}
+        {!customers.length && adding === null && <p className="m-0 text-sm text-ink-2">{t('noCustomersYet')}</p>}
         {[...customers].sort((a, b) => a.name.localeCompare(b.name)).map((c) =>
           edit?.slug === c.slug ? (
             <form

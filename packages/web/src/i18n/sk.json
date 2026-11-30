@@ -1056,5 +1056,7 @@
   "moveImpact": "Prístup získajú: {gain} · stratia: {lose} · zrušené deploy tokeny: {tokens}",
   "moveImpactLoading": "Počítam dopad presunu…",
   "moveImpactText": "Presun mení, kto projekt vidí: prístupy pridelené na zákazníka sa riadia novým zákazníkom a deploy tokeny nad rámec nových prístupov sa zrušia.",
-  "moveConfirm": "Presunúť"
+  "moveConfirm": "Presunúť",
+  "newCustomer": "Nový zákazník",
+  "noCustomersYet": "Zatiaľ žiadny zákazník. Založ ho tu a projekty k nemu presuň cez Presunúť…"
 }
