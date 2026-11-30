@@ -5,6 +5,8 @@ description: Sign in to the EnvGuard web UI through your company identity provid
 
 This page shows how to let users sign in to the EnvGuard web UI through your identity provider (IdP) with OpenID Connect. Enterprise edition.
 
+Step-by-step for Keycloak: [SSO with Keycloak](/docs/guides/keycloak-sso/).
+
 Supported: any OIDC provider with discovery, for example Keycloak, Microsoft Entra ID, Google, Okta and authentik. Tested end to end with Keycloak and authentik; Entra ID and Okta have not been verified against a real tenant yet.
 
 ## Before you start
@@ -20,7 +22,7 @@ In the web UI, as admin: **Users → SSO → Add provider**.
 | Provider, Short name | Display name and the short name used in the sign-in address (lower-case letters and dashes). |
 | Issuer URL | Exactly as the IdP publishes it. Some (authentik, Auth0) end with `/`; it is compared byte for byte. |
 | Client ID, client secret | From the IdP. The secret is stored encrypted and never shown again. |
-| Groups claim | The ID token claim with the user's groups. |
+| Groups claim | A top-level claim of the ID token with the user's groups or roles (not a nested path such as `resource_access.<client>.roles`, not userinfo only). |
 | Groups → roles | Rules mapping an IdP group to Maintainer, Operator or Viewer. The highest matching role wins. |
 | Role without a matching group | Role for new accounts that match no rule, or no access. |
 | Trust the IdP's e-mail | Treat the e-mail as verified even without `email_verified` (Entra ID does not send it; authentik sends `false`). |
@@ -34,9 +36,9 @@ Register the URIs shown in the panel in your IdP:
 ## Accounts and roles
 
 - The first SSO sign-in creates the account (just in time) with the role from the group mapping, or the default role. Without a match and without a default role there is no access. Without a trusted e-mail no account is created.
-- At every SSO sign-in the role follows the matching group. SSO never creates or changes an **admin**: admins are local accounts or accounts linked by the admin.
+- At every SSO sign-in the role follows the matching group. SSO never creates or changes an **admin**: admins are local accounts or accounts linked by the admin. An admin whose e-mail matches the IdP links the account with **Link my account**; the sign-in button answers so even with linking by e-mail off.
 - Accounts are identified by provider and subject (`sub`), never by e-mail alone. Linking an existing account by e-mail is off by default and never links into an admin or a disabled account.
-- A signed-in user can link their own account to the IdP (**Link my account** next to the provider). It asks for a fresh second factor and then a sign-in at the IdP, which proves both sides.
+- An admin links their own account to the IdP under **Users → SSO → Link my account** next to the provider. It asks for a fresh second factor and then a sign-in at the IdP, which proves both sides. Other users have no such button in the web UI: an existing local account is linked at its first SSO sign-in when **Link existing accounts by verified e-mail** is on.
 - MFA for SSO sessions is done by the IdP. Signing in to the same account with a password always requires EnvGuard's 2FA.
 - Sensitive actions (showing a vault value, creating tokens) ask the IdP to authenticate again and accept only a fresh sign-in of the same identity.
 - Signing out also signs out of the IdP when it supports it (RP-initiated logout). Google has no such endpoint; then only the EnvGuard session ends.

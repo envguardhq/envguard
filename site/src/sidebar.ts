@@ -16,6 +16,7 @@ export const SIDEBAR = [
       'docs/guides/ssh',
       'docs/guides/local-ui',
       'docs/guides/self-hosting',
+      'docs/guides/keycloak-sso',
       'docs/guides/vault',
       'docs/guides/send',
       'docs/guides/typescript',

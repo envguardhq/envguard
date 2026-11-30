@@ -1,0 +1,107 @@
+---
+title: SSO with Keycloak
+description: Step by step – a Keycloak client for EnvGuard, roles or groups in the ID token, the provider in EnvGuard, linking the first admin, and what each error means. Enterprise.
+sidebar:
+  label: SSO with Keycloak
+---
+
+This guide connects the EnvGuard web UI to Keycloak through OpenID Connect. It was tested with Keycloak 26. For what each setting means, see the [SSO reference](/docs/enterprise/sso/).
+
+The examples use EnvGuard at `https://envguard.example.com`, Keycloak at `https://auth.example.com`, realm `corp` and the provider short name `keycloak`. Replace them with yours.
+
+## Before you start
+
+- An active **Enterprise licence** (System → Licence). Without it SSO is off.
+- `ENVGUARD_PUBLIC_URL=https://envguard.example.com` on the server. The redirect URI is built only from it.
+- The EnvGuard server can reach Keycloak over HTTPS. If Keycloak's certificate comes from an internal CA, set `NODE_EXTRA_CA_CERTS=/path/to/ca.pem` on the EnvGuard server.
+- You can sign in to EnvGuard as a local admin (password + 2FA).
+
+## 1. Create the client in Keycloak
+
+In the admin console, realm `corp`: **Clients → Create client**.
+
+| Setting | Value |
+| --- | --- |
+| Client type | OpenID Connect |
+| Client ID | `envguard` |
+| Client authentication | On |
+| Authentication flow | Standard flow only (Direct access grants off) |
+| Valid redirect URIs | `https://envguard.example.com/api/v1/auth/sso/keycloak/callback` |
+| Valid post logout redirect URIs | `https://envguard.example.com/` |
+| Web origins | `https://envguard.example.com` |
+| Advanced → Proof Key for Code Exchange Code Challenge Method | `S256` |
+
+The last part of the redirect URI is the short name you will give the provider in EnvGuard. Copy the **Client secret** from the **Credentials** tab.
+
+## 2. Put roles in the ID token
+
+EnvGuard reads the user's groups from **one top-level claim of the ID token**. A nested claim such as `resource_access.envguard.roles`, or a claim only in userinfo, is not read. Pick one of these:
+
+**Client roles (recommended when other apps in the realm use them).**
+
+1. In the `envguard` client, open **Roles** and create `maintainer`, `operator` and `viewer`.
+2. Open **Client scopes → `envguard-dedicated` → Add mapper → By configuration → User Client Role**.
+3. Set *Client ID* to `envguard`, *Token Claim Name* to `envguard_roles` (no dot – a dot makes Keycloak nest the claim), *Multivalued* on and *Add to ID token* on.
+4. Assign the roles to users: **Users → user → Role mapping → Assign role → Filter by clients**.
+
+**Groups.**
+
+1. Create realm groups, for example `envguard-maintainers`, and add the users.
+2. Open **Client scopes → `envguard-dedicated` → Add mapper → By configuration → Group Membership**.
+3. Set *Token Claim Name* to `groups`, *Full group path* off (otherwise the value is `/envguard-maintainers`) and *Add to ID token* on.
+
+## 3. Check the users
+
+Every user who signs in needs an e-mail with **Email verified** on. Keycloak sends `email_verified`, and EnvGuard creates no account from an unverified e-mail.
+
+You do not need a role for yourself if you are the EnvGuard admin. An admin keeps the role from their EnvGuard account (see step 5).
+
+## 4. Add the provider in EnvGuard
+
+As admin: **Users → SSO → Add provider**.
+
+| Field | Value |
+| --- | --- |
+| Provider | `Corp SSO` – the text on the sign-in button |
+| Short name | `keycloak` – must match the end of the redirect URI |
+| Issuer URL | `https://auth.example.com/realms/corp` – no trailing slash |
+| Client ID, client secret | `envguard` and the secret from step 1 |
+| Groups claim | `envguard_roles` (client roles) or `groups` (groups) |
+| Groups → roles | `maintainer` → Maintainer, `operator` → Operator, `viewer` → Viewer (or the group names) |
+| Role without a matching group | empty – no access without a role |
+| Trust the IdP's e-mail | off – Keycloak sends `email_verified` |
+| Link existing accounts by verified e-mail | off |
+
+The panel then shows the redirect URI and the URI after sign-out. Compare them with the client from step 1.
+
+## 5. Link your admin account
+
+SSO never creates an admin and never links one by e-mail. If your admin account has the same e-mail as your Keycloak user, do **not** use the sign-in button first – it answers that an admin account is linked under Users.
+
+1. Sign in to EnvGuard with your password and 2FA.
+2. **Users → SSO → Link my account** next to the provider.
+3. Confirm with your 2FA code, then sign in at Keycloak.
+
+From then on you can sign in through Keycloak too, still as admin. Your password and 2FA stay as emergency access.
+
+## 6. Test, then switch SSO only on
+
+1. In a private window, sign in through the button as a user with a role. The account is created with the mapped role.
+2. Sign out – Keycloak signs you out too, and the next SSO sign-in asks for the password again.
+3. When both the admin and a user work, you can switch **SSO only** on (from an SSO session). Admins keep local sign-in.
+
+## When something fails
+
+| What you see | Cause |
+| --- | --- |
+| Keycloak: *Invalid parameter: redirect_uri* | The short name in EnvGuard and the end of the redirect URI in Keycloak differ. |
+| EnvGuard: no access (`sso_no_access`) | The ID token has no matching role or group: the claim name differs, the mapper is not added to the ID token, *Full group path* is on, or the user has no role. |
+| EnvGuard: e-mail not verified (`sso_email_unverified`) | *Email verified* is off for the user in Keycloak. |
+| EnvGuard: account with this e-mail exists (`sso_email_taken`) | A local account has the user's e-mail. Turn on *Link existing accounts by verified e-mail* for the provider; the next SSO sign-in links it. |
+| EnvGuard: admin account is linked under Users (`sso_link_admin`) | Your admin e-mail matches – see step 5. |
+| Adding the provider fails: provider cannot be reached | The EnvGuard server cannot load `…/realms/corp/.well-known/openid-configuration`: DNS, firewall or an untrusted certificate (`NODE_EXTRA_CA_CERTS`). |
+
+## Related
+
+- [SSO reference](/docs/enterprise/sso/): all settings, accounts and roles, SSO only.
+- [Device login](/docs/enterprise/device-login/): CLI sign-in through SSO.
