@@ -25,7 +25,7 @@ const VIEWER = ['manifest:read', 'env:read'];
 const OPERATOR = [...VIEWER, 'env:report', 'vault:read', 'send'];
 const MAINTAINER = [...OPERATOR, 'manifest:publish', 'audit:read', 'vault:write', 'vault:reveal', 'tokens:manage', 'project:create'];
 const ADMIN = [...MAINTAINER, 'users:manage', 'system:manage'];
-export const ROLE_PERMISSIONS: Record<Role, readonly string[]> = { viewer: VIEWER, operator: OPERATOR, maintainer: MAINTAINER, admin: ADMIN };
+export const ROLE_PERMISSIONS: Record<Role, readonly string[]> = { viewer: VIEWER, operator: OPERATOR, maintainer: MAINTAINER, admin: ADMIN, none: [] };
 
 export type Permission = Scope | 'send' | 'vault:write' | 'vault:reveal' | 'tokens:manage' | 'project:create' | 'users:manage' | 'system:manage';
 

@@ -10,9 +10,12 @@ import { uuidv7 } from '../ids.js';
 
 export const TOKEN_TYPES = ['pat', 'deploy'] as const;
 export const SCOPES = ['manifest:publish', 'manifest:read', 'env:report', 'env:read', 'audit:read', 'vault:read'] as const;
-export const ROLES = ['admin', 'maintainer', 'operator', 'viewer'] as const;
+/** `none` = no global access; the user sees only what grants give (Enterprise). */
+export const ROLES = ['admin', 'maintainer', 'operator', 'viewer', 'none'] as const;
 /** Roles a per-project / per-environment grant can give (Enterprise). Admin stays a global role. */
 export const GRANT_ROLES = ['maintainer', 'operator', 'viewer'] as const;
+/** A grant is set by hand ('manual') or synced from the SSO groups of one provider ('sso'). */
+export const GRANT_SOURCES = ['manual', 'sso'] as const;
 /** How a session was signed in. An SSO session skips the local 2FA setup (the IdP does MFA); a password one never does. */
 export const SIGN_IN_METHODS = ['password', 'passkey', 'sso'] as const;
 export type SignInMethod = (typeof SIGN_IN_METHODS)[number];
@@ -30,6 +33,7 @@ export const AUDIT_ACTIONS = [
   'audit_export.set', 'audit_export.remove',
   'scim.token.create', 'scim.token.revoke', 'scim.user.create', 'scim.user.update', 'scim.user.disable',
   'license.set',
+  'customer.create', 'customer.update', 'customer.delete', 'project.update',
 ] as const;
 export type Role = (typeof ROLES)[number];
 export type GrantRole = (typeof GRANT_ROLES)[number];
@@ -50,6 +54,23 @@ export const organizations = pgTable('organizations', {
   approvalEnvs: text('approval_envs').array(),
 });
 
+/** A customer (client) groups projects inside one organization; its name is never a tenant boundary. */
+export const customers = pgTable(
+  'customers',
+  {
+    organizationId: uuid('organization_id').notNull().references(() => organizations.id),
+    id: id(),
+    slug: text('slug').notNull(),
+    name: text('name').notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.organizationId, t.id] }),
+    uniqueIndex('customers_org_slug').on(t.organizationId, t.slug),
+    check('customers_slug', sql`${t.slug} ~ '^[a-z0-9][a-z0-9._-]{0,99}$'`),
+  ],
+);
+
 export const projects = pgTable(
   'projects',
   {
@@ -61,11 +82,15 @@ export const projects = pgTable(
     fingerprintKey: text('fingerprint_key').notNull(),
     /** The vault is switched on per project (docs/ANALYSIS.md → Vault: „zapínať vault per projekt“). */
     vaultEnabledAt: timestamp('vault_enabled_at', { withTimezone: true }),
+    /** Optional grouping under a customer; null = no customer. */
+    customerId: uuid('customer_id'),
     createdAt: createdAt(),
   },
   (t) => [
     primaryKey({ columns: [t.organizationId, t.id] }),
+    foreignKey({ columns: [t.organizationId, t.customerId], foreignColumns: [customers.organizationId, customers.id] }),
     uniqueIndex('projects_org_slug').on(t.organizationId, t.slug),
+    index('projects_org_customer').on(t.organizationId, t.customerId),
     check('projects_slug', sql`${t.slug} ~ '^[a-z0-9][a-z0-9._-]{0,99}$'`),
     check('projects_fingerprint_key', sql`${t.fingerprintKey} ~ '^[0-9a-f]{64}$'`),
   ],
@@ -135,6 +160,7 @@ export const auditEvents = pgTable(
     /** What the action was about when it is not a project/version, e.g. the token for token.create. */
     targetId: uuid('target_id'),
     projectId: uuid('project_id'),
+    customerId: uuid('customer_id'),
     env: text('env'),
     key: text('key'),
     fromVersion: text('from_version'),
@@ -196,9 +222,14 @@ export const roleGrants = pgTable(
     organizationId: uuid('organization_id').notNull(),
     id: id(),
     userId: uuid('user_id').notNull(),
-    projectId: uuid('project_id').notNull(),
+    /** Exactly one of project_id / customer_id is set (role_grants_target); a customer grant covers all its projects. */
+    projectId: uuid('project_id'),
+    customerId: uuid('customer_id'),
     env: text('env'),
     role: text('role').notNull(),
+    source: text('source').notNull().default('manual'),
+    /** The SSO provider that synced this grant (source = 'sso'); null for manual grants. */
+    providerId: uuid('provider_id'),
     createdByUserId: uuid('created_by_user_id'),
     createdAt: createdAt(),
   },
@@ -206,8 +237,13 @@ export const roleGrants = pgTable(
     primaryKey({ columns: [t.organizationId, t.id] }),
     foreignKey({ columns: [t.organizationId, t.userId], foreignColumns: [users.organizationId, users.id] }),
     foreignKey({ columns: [t.organizationId, t.projectId], foreignColumns: [projects.organizationId, projects.id] }),
-    // one grant per user and scope; '' stands for "every environment" (a NULL would not be unique)
-    uniqueIndex('role_grants_scope').on(t.organizationId, t.userId, t.projectId, sql`coalesce(${t.env}, '')`),
+    foreignKey({ columns: [t.organizationId, t.customerId], foreignColumns: [customers.organizationId, customers.id] }),
+    // one grant per user, source, project-or-customer and scope; '' / the nil uuid stand for "none" (a NULL would not be unique)
+    uniqueIndex('role_grants_scope').on(
+      t.organizationId, t.userId, t.source, sql`coalesce(${t.providerId}, '00000000-0000-0000-0000-000000000000')`, sql`coalesce(${t.projectId}, ${t.customerId})`, sql`coalesce(${t.env}, '')`,
+    ),
+    check('role_grants_target', sql`(${t.projectId} is null) <> (${t.customerId} is null)`),
+    check('role_grants_source', sql`${t.source} in (${list(GRANT_SOURCES)}) and (${t.source} = 'sso') = (${t.providerId} is not null)`),
     check('role_grants_role', sql`${t.role} in (${list(GRANT_ROLES)})`),
     check('role_grants_env', sql`${t.env} ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'`),
   ],

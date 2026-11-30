@@ -12,6 +12,8 @@ import { auditRetentionDays } from '../edition.js';
 import { ANY_ENV, effectivePermissions, grantAllows, type Grant } from '../access.js';
 
 const SLUG = /^[a-z0-9][a-z0-9._-]{0,99}$/;
+/** 'none' is not assignable yet (Enterprise-only, added with the customers API). */
+const ASSIGNABLE_ROLES: readonly Role[] = ROLES.filter((r) => r !== 'none');
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 async function body(c: Ctx): Promise<Record<string, unknown>> {
@@ -172,7 +174,7 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     // SEC-25: how many passkeys each user has (a reset of password or 2FA removes them)
     const keys = await db.select({ userId: passkeys.userId, n: count() }).from(passkeys).where(eq(passkeys.organizationId, u.organizationId)).groupBy(passkeys.userId);
     const keysOf = new Map(keys.map((k) => [k.userId, k.n]));
-    return c.json({ users: rows.map((r) => ({ ...userView(r), passkeys: keysOf.get(r.id) ?? 0 })), roles: ROLES.map((r) => ({ role: r, permissions: ROLE_PERMISSIONS[r] })) });
+    return c.json({ users: rows.map((r) => ({ ...userView(r), passkeys: keysOf.get(r.id) ?? 0 })), roles: ASSIGNABLE_ROLES.map((r) => ({ role: r, permissions: ROLE_PERMISSIONS[r] })) });
   });
 
   app.post('/api/v1/users', async (c) => {
@@ -182,7 +184,7 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     const email = str(b.email, 'email').toLowerCase();
     if (!EMAIL.test(email)) throw fail(400, 'email is not an e-mail address', { code: 'email_invalid' });
     const role = b.role as Role;
-    if (!ROLES.includes(role)) throw fail(400, `role must be one of ${ROLES.join(', ')}`, { code: 'role_invalid' });
+    if (!ASSIGNABLE_ROLES.includes(role)) throw fail(400, `role must be one of ${ASSIGNABLE_ROLES.join(', ')}`, { code: 'role_invalid' });
     const password = temporaryPassword();
     let row;
     try {
@@ -216,7 +218,7 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     }
     const set: Partial<typeof users.$inferInsert> = {};
     if (b.role !== undefined) {
-      if (!ROLES.includes(b.role as Role)) throw fail(400, `role must be one of ${ROLES.join(', ')}`, { code: 'role_invalid' });
+      if (!ASSIGNABLE_ROLES.includes(b.role as Role)) throw fail(400, `role must be one of ${ASSIGNABLE_ROLES.join(', ')}`, { code: 'role_invalid' });
       if (id === u.id && b.role !== 'admin') throw fail(400, 'You cannot take the admin role from yourself', { code: 'self_demote' });
       set.role = b.role as Role;
     }

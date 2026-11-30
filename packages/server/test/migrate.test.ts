@@ -111,6 +111,36 @@ describe('migrate', () => {
     expect((await migrate(pg, { dir })).applied).toEqual([names.at(-1)]);
   });
 
+  it('0018 keeps existing grants manual and valid; enforces one target', async () => {
+    const pg = await freshPg();
+    const dir = tmp();
+    const names = readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith('.sql')).sort();
+    const i = names.findIndex((n) => n.startsWith('0018_'));
+    expect(i).toBeGreaterThan(0);
+    for (const name of names.slice(0, i)) cpSync(join(MIGRATIONS_DIR, name), join(dir, name));
+    await migrate(pg, { dir });
+    const [org, user, project, grant, customer] = [1, 2, 3, 4, 5].map((n) => `00000000-0000-7000-8000-00000000000${n}`);
+    await pg.query(`insert into organizations (id, name) values ($1, 'O')`, [org]);
+    await pg.query(`insert into users (organization_id, id, email, name, role, password_hash) values ($1, $2, 'a@b.c', 'A', 'viewer', 'x')`, [org, user]);
+    await pg.query(`insert into projects (organization_id, id, slug, name, fingerprint_key) values ($1, $2, 'p', 'P', $3)`, [org, project, 'a'.repeat(64)]);
+    await pg.query(`insert into role_grants (organization_id, id, user_id, project_id, role) values ($1, $2, $3, $4, 'viewer')`, [org, grant, user, project]);
+    for (const name of names.slice(i)) cpSync(join(MIGRATIONS_DIR, name), join(dir, name));
+    await migrate(pg, { dir });
+    const g = await pg.query<{ source: string; provider_id: string | null; customer_id: string | null }>(`select source, provider_id, customer_id from role_grants`);
+    expect(g.rows).toEqual([{ source: 'manual', provider_id: null, customer_id: null }]);
+    await pg.query(`insert into customers (organization_id, id, slug, name) values ($1, $2, 'c', 'C')`, [org, customer]);
+    await expect(
+      pg.query(`insert into role_grants (organization_id, id, user_id, project_id, customer_id, role) values ($1, $2, $3, $4, $5, 'viewer')`, [org, '00000000-0000-7000-8000-000000000006', user, project, customer]),
+    ).rejects.toThrow(/role_grants_target/);
+    await expect(
+      pg.query(`insert into role_grants (organization_id, id, user_id, role) values ($1, $2, $3, 'viewer')`, [org, '00000000-0000-7000-8000-000000000007', user]),
+    ).rejects.toThrow(/role_grants_target/);
+    await pg.query(`insert into role_grants (organization_id, id, user_id, customer_id, role) values ($1, $2, $3, $4, 'viewer')`, [org, '00000000-0000-7000-8000-000000000008', user, customer]);
+    await pg.query(`update users set role = 'none' where id = $1`, [user]);
+    await ensureAuditPartitions(pg, new Date('2026-11-15T00:00:00Z'));
+    await pg.query(`insert into audit_events (organization_id, id, occurred_at, actor_type, action, customer_id) values ($1, $2, '2026-11-15T00:00:00Z', 'system', 'customer.create', $3)`, [org, '00000000-0000-7000-8000-000000000009', customer]);
+  });
+
   it('schema.ts matches the committed migrations (drizzle-kit finds no changes)', () => {
     const out = copyMigrations();
     const pkg = fileURLToPath(new URL('..', import.meta.url));

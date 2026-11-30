@@ -3,7 +3,7 @@
  * Community: one global role per user (users.role). Enterprise adds role grants for one project or one environment
  * (role_grants); a grant only ever adds to the global role. Some permissions exist only globally.
  */
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNotNull } from 'drizzle-orm';
 import { ROLE_PERMISSIONS } from './auth.js';
 import type { Db } from './db/client.js';
 import { projects, roleGrants, type GrantRole } from './db/schema.js';
@@ -47,7 +47,7 @@ export async function loadGrants(db: Db, organizationId: string, userId: string,
   const rows = await db
     .select({ id: roleGrants.id, projectId: roleGrants.projectId, env: roleGrants.env, role: roleGrants.role })
     .from(roleGrants)
-    .where(and(eq(roleGrants.organizationId, organizationId), eq(roleGrants.userId, userId), ...(projectId ? [eq(roleGrants.projectId, projectId)] : [])));
+    .where(and(eq(roleGrants.organizationId, organizationId), eq(roleGrants.userId, userId), isNotNull(roleGrants.projectId), ...(projectId ? [eq(roleGrants.projectId, projectId)] : [])));
   return rows as Grant[];
 }
 

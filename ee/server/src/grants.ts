@@ -2,7 +2,7 @@
  * Per-project / per-environment roles (docs/ANALYSIS.md → Enterprise funkcie). A grant only adds to the user's global
  * role; the core applies grants in ctx.project (packages/server/src/access.ts). Managing them: users:manage + reauth.
  */
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import {
   ENV, GRANT_ROLES, ROLE_PERMISSIONS, UUID, effectivePermissions, fail, findProject, grantsWithSlugs, loadGrants, roleGrants, tokens, users,
@@ -93,10 +93,10 @@ export function grantRoutes(app: Hono<Env>, ctx: AppCtx) {
     const [row] = UUID.test(grant)
       ? await db
           .delete(roleGrants)
-          .where(and(eq(roleGrants.organizationId, u.organizationId), eq(roleGrants.userId, target.id), eq(roleGrants.id, grant)))
+          .where(and(eq(roleGrants.organizationId, u.organizationId), eq(roleGrants.userId, target.id), eq(roleGrants.id, grant), isNotNull(roleGrants.projectId)))
           .returning({ projectId: roleGrants.projectId, env: roleGrants.env, role: roleGrants.role })
       : [];
-    if (!row) throw fail(404, 'Grant not found', { code: 'grant_not_found' });
+    if (!row?.projectId) throw fail(404, 'Grant not found', { code: 'grant_not_found' });
     await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'grant.remove', targetId: target.id, projectId: row.projectId, env: row.env, fromVersion: row.role });
     return c.json({ removed: true, revokedTokens: await revokeBeyond(c, u.organizationId, target, row.projectId) });
   });
