@@ -3,7 +3,8 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { initialLang, saveLang, translate, type Key, type Lang } from '../i18n.js';
 import { ICONS, Layout, type NavItem } from '../Layout.js';
 import { Message, Loader } from '../ui.js';
-import { ApiFailure, api, can, canIn, grantTargets, setCsrf, ssoStart, type Me } from './api.js';
+import { ApiFailure, api, grantTargets, setCsrf, ssoStart, type Me } from './api.js';
+import { ROUTES, allowed as allowedFor, navRoutes } from './navRoutes.js';
 import { codeText } from '../i18n.js';
 import { startAuthentication } from '@simplewebauthn/browser';
 import { Account } from './Account.js';
@@ -51,20 +52,6 @@ async function passkeyReauth() {
   await api.post('/api/v1/auth/reauth/passkey/verify', { challengeId, response });
 }
 
-/** grantable: an Enterprise grant for a single project / environment is enough to open the page (the server filters). */
-const ROUTES: { id: string; href: string; label: Key; permission?: string; grantable?: boolean; enterprise?: boolean }[] = [
-  { id: 'overview', href: '/', label: 'navOverview' },
-  { id: 'schema', href: '/schema', label: 'navSchema', permission: 'manifest:read' },
-  { id: 'diff', href: '/diff', label: 'navReleaseDiff' },
-  { id: 'inspector', href: '/inspector', label: 'navInspector', permission: 'env:read', grantable: true },
-  { id: 'vault', href: '/vault', label: 'navVault', permission: 'vault:read', grantable: true },
-  { id: 'approvals', href: '/approvals', label: 'navApprovals', enterprise: true },
-  { id: 'audit', href: '/audit', label: 'navAudit', permission: 'audit:read' },
-  { id: 'tokens', href: '/tokens', label: 'navTokens', permission: 'tokens:manage', grantable: true },
-  { id: 'users', href: '/users', label: 'navUsers', permission: 'users:manage' },
-  { id: 'send', href: '/send', label: 'sendNav', permission: 'send' },
-  { id: 'system', href: '/system', label: 'navSystem', permission: 'system:manage' },
-];
 /** Pages the client picked in the menu filters (not Users, Send, System, the account …): only there the picker shows and goes into the URL. */
 const BY_CUSTOMER = new Set(['overview', 'schema', 'diff', 'inspector', 'vault', 'approvals', 'audit', 'tokens']);
 const under = (path: string, href: string) => path === href || path.startsWith(`${href}/`);
@@ -170,11 +157,11 @@ function SignedIn() {
   if (me.setupRequired.length) return <Setup t={t} me={me} onDone={loadMe} lang={lang} setLang={setLang} edition={edition} />;
 
   const screen: Screen = { me, t, lang, go, run, edition, setEdition, notify: setNotice };
-  const allowed = (permission: string) => (ROUTES.find((r) => r.permission === permission)?.grantable ? canIn(me, permission) : can(me, permission));
+  const allowed = (permission: string) => allowedFor(me, permission);
   const pathname = path.split('?')[0] ?? '/';
   const route = routeOf(pathname);
   const needs = permissionOf(pathname);
-  const nav: NavItem[] = ROUTES.filter((r) => (!r.permission || allowed(r.permission)) && (!r.enterprise || edition === 'enterprise')).map((r) => ({ id: r.id, href: r.href, label: t(r.label), icon: ICONS[r.id] }));
+  const nav: NavItem[] = navRoutes(me, edition).map((r) => ({ id: r.id, href: r.href, label: t(r.label), icon: ICONS[r.id] }));
   let content: ReactNode;
   const back = <button type="button" className={btn.secondary} onClick={() => go('/')}>{t('backToOverview')}</button>;
   if (route === 'notfound') content = <Message title={t('notFoundTitle')} text={t('notFoundText')} action={back} />;
