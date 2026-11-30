@@ -283,10 +283,16 @@ describe('customer grants and role none', () => {
     const blog = await w.vb.req('POST', '/api/v1/tokens', { type: 'deploy', project: 'blog', env: 'prod', scopes: ['env:report'] });
     // a foreign project and an unknown one answer alike (no probing of names)
     await w.createProject('beta', w.org);
-    const foreign = await w.vb.req('POST', '/api/v1/tokens', { type: 'deploy', project: 'beta', env: 'prod', scopes: ['env:report'] });
-    const unknown = await w.vb.req('POST', '/api/v1/tokens', { type: 'deploy', project: 'nope', env: 'prod', scopes: ['env:report'] });
-    expect([unknown.status, unknown.json.code]).toEqual([foreign.status, foreign.json.code]);
-    expect(foreign.status).toBe(403);
+    for (const body of [
+      { env: 'prod', scopes: ['env:report'] },
+      { scopes: ['vault:read'] }, // vault:read without an environment
+      { env: 'prod; rm', scopes: ['env:report'] }, // an invalid environment
+    ]) {
+      const foreign = await w.vb.req('POST', '/api/v1/tokens', { type: 'deploy', project: 'beta', ...body });
+      const unknown = await w.vb.req('POST', '/api/v1/tokens', { type: 'deploy', project: 'nope', ...body });
+      expect([unknown.status, unknown.json], JSON.stringify(body)).toEqual([foreign.status, foreign.json]);
+    }
+    expect((await w.vb.req('POST', '/api/v1/tokens', { type: 'deploy', project: 'beta', env: 'prod', scopes: ['env:report'] })).status).toBe(403);
     // the admin's own token in shop stays: the admin's access never came from the customer
     const own = await w.ab.req('POST', '/api/v1/tokens', { type: 'deploy', project: 'shop', env: 'prod', scopes: ['env:report'] });
     expect((await w.ab.req('PATCH', '/api/v1/projects/blog', { customer: 'acme' })).status).toBe(200); // gaining access revokes nothing

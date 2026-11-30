@@ -379,14 +379,15 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     }
     const days = Number(b.expiresDays ?? 90);
     if (!Number.isInteger(days) || days < 1 || days > 3650) throw fail(400, 'expiresDays must be 1–3650', { code: 'expires_invalid' });
-    const slug = b.project === undefined || b.project === null || b.project === '' ? undefined : str(b.project, 'project');
-    const p = slug ? await findProject(db, u.organizationId, slug) : undefined;
-    // through a grant, an unknown project looks like a foreign one (role none must not probe project names)
-    if (slug && !p) throw global ? fail(404, 'Project not found', { code: 'project_not_found' }) : fail(403, 'Your role does not allow tokens:manage here', { code: 'forbidden_permission', permission: 'tokens:manage' });
-    if (type === 'deploy' && !p) throw fail(400, 'A deploy token needs a project', { code: 'deploy_token_needs_project' });
+    // everything that does not depend on the project first: through a grant, a foreign project and an unknown one
+    // must give the same answer (role none must not probe project names)
     const env = b.env === undefined || b.env === null || b.env === '' ? undefined : str(b.env, 'env', 64);
     if (env !== undefined && !ENV.test(env)) throw fail(400, 'Environment name: letters, digits, . _ -', { code: 'invalid_env' });
     if ((scopes as string[]).includes('vault:read') && !env) throw fail(400, 'A token with vault:read must be bound to one environment', { code: 'vault_read_needs_env' });
+    const slug = b.project === undefined || b.project === null || b.project === '' ? undefined : str(b.project, 'project');
+    if (type === 'deploy' && !slug) throw fail(400, 'A deploy token needs a project', { code: 'deploy_token_needs_project' });
+    const p = slug ? await findProject(db, u.organizationId, slug) : undefined;
+    if (slug && !p && global) throw fail(404, 'Project not found', { code: 'project_not_found' });
     // a grant manages deploy tokens of its own project / environment; personal tokens follow the global role (SEC-01 cuts them to it)
     if (!global && (type !== 'deploy' || !p || !manages(p.id, env ?? null))) throw fail(403, 'Your role does not allow tokens:manage here', { code: 'forbidden_permission', permission: 'tokens:manage' });
     // a user cannot hand out more than they may do themselves (there). Only these scopes are checked against the token's
