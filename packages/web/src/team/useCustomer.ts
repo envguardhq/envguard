@@ -10,6 +10,7 @@ import { api } from './api.js';
 const KEY = 'envguard.customer';
 
 export interface Customer {
+  id: string;
   slug: string;
   name: string;
   projects: number;
@@ -21,6 +22,8 @@ interface State {
   customers: Customer[] | null;
   /** some visible project has no customer */
   loose: boolean;
+  /** the slugs of those projects ("no customer" filters the audit, approvals and activity by them in the browser) */
+  looseSlugs: string[];
   user: string | null;
 }
 
@@ -31,7 +34,7 @@ const stored = () => {
     return null;
   }
 };
-let state: State = { raw: new URLSearchParams(globalThis.location?.search ?? '').get('customer') ?? stored() ?? ALL_CUSTOMERS, customers: null, loose: false, user: null };
+let state: State = { raw: new URLSearchParams(globalThis.location?.search ?? '').get('customer') ?? stored() ?? ALL_CUSTOMERS, customers: null, loose: false, looseSlugs: [], user: null };
 const listeners = new Set<() => void>();
 const emit = (patch: Partial<State>) => {
   state = { ...state, ...patch };
@@ -60,11 +63,11 @@ export function setCustomer(v: string) {
 
 /** (Re)loads the visible customers – at sign-in and after the Overview changed customers or moved a project. */
 export function loadCustomers(user: string) {
-  if (user !== state.user) emit({ user, customers: null, loose: false }); // another user: nothing of the previous one applies
+  if (user !== state.user) emit({ user, customers: null, loose: false, looseSlugs: [] }); // another user: nothing of the previous one applies
   void Promise.all([
     api.get<{ customers: Customer[] }>('/api/v1/customers').then((r) => r.customers, () => []),
-    api.get<{ projects: { customer: unknown }[] }>('/api/v1/projects').then((r) => r.projects.some((p) => p.customer === null), () => false),
-  ]).then(([customers, loose]) => state.user === user && emit({ customers, loose }));
+    api.get<{ projects: { slug: string; customer: unknown }[] }>('/api/v1/projects').then((r) => r.projects.filter((p) => p.customer === null).map((p) => p.slug), () => []),
+  ]).then(([customers, looseSlugs]) => state.user === user && emit({ customers, loose: looseSlugs.length > 0, looseSlugs }));
 }
 export function reloadCustomers() {
   if (state.user) loadCustomers(state.user);
@@ -79,5 +82,5 @@ export function useCustomer(): [string, (v: string) => void, boolean] {
 /** The menu: visible customers, whether some projects have none, and whether the picker shows at all. */
 export function useCustomers() {
   const s = useSyncExternalStore(subscribe, () => state);
-  return { customers: s.customers ?? [], loose: s.loose, shown: !!s.customers && showCustomerPicker(s.customers, s.loose) };
+  return { customers: s.customers ?? [], loose: s.loose, looseSlugs: s.looseSlugs, shown: !!s.customers && showCustomerPicker(s.customers, s.loose) };
 }

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { initialLang, saveLang, translate, type Key, type Lang } from '../i18n.js';
 import { ICONS, Layout, type NavItem } from '../Layout.js';
 import { Message, Loader } from '../ui.js';
-import { ApiFailure, api, can, canIn, setCsrf, ssoStart, type Me } from './api.js';
+import { ApiFailure, api, can, canIn, grantTargets, setCsrf, ssoStart, type Me } from './api.js';
 import { codeText } from '../i18n.js';
 import { startAuthentication } from '@simplewebauthn/browser';
 import { Account } from './Account.js';
@@ -65,6 +65,8 @@ const ROUTES: { id: string; href: string; label: Key; permission?: string; grant
   { id: 'send', href: '/send', label: 'sendNav', permission: 'send' },
   { id: 'system', href: '/system', label: 'navSystem', permission: 'system:manage' },
 ];
+/** Pages the client picked in the menu filters (not Users, Send, System, the account …): only there the picker shows and goes into the URL. */
+const BY_CUSTOMER = new Set(['overview', 'schema', 'diff', 'inspector', 'vault', 'approvals', 'audit', 'tokens']);
 const under = (path: string, href: string) => path === href || path.startsWith(`${href}/`);
 const routeOf = (path: string) => (path === '/' ? 'overview' : under(path, '/account') ? 'account' : under(path, '/device') ? 'device' : (ROUTES.find((r) => r.href !== '/' && under(path, r.href))?.id ?? 'notfound'));
 /** The permission a path needs (the vault setup is an admin task, like System). */
@@ -108,9 +110,9 @@ function SignedIn() {
   }, [userId]);
   const [customer, setCustomer, customersReady] = useCustomer();
   const { customers, loose, shown: customerPicker } = useCustomers();
-  // go() pushes a bare href: the picked customer goes back into the URL of every page (only once checked)
+  // go() pushes a bare href: the picked customer goes back into the URL of every page it filters (only once checked)
   useEffect(() => {
-    if (userId && customersReady) replaceQuery({ customer: customer === ALL_CUSTOMERS ? null : customer });
+    if (userId && customersReady && BY_CUSTOMER.has(routeOf(path.split('?')[0] ?? '/'))) replaceQuery({ customer: customer === ALL_CUSTOMERS ? null : customer });
   }, [path, customer, customersReady, userId]);
   useEffect(() => {
     api.get<{ edition: 'community' | 'enterprise' }>('/api/v1/edition').then((e) => setEdition(e.edition), () => {});
@@ -193,6 +195,9 @@ function SignedIn() {
   else if (route === 'send') content = <Send s={screen} />;
   else content = <Overview s={screen} />;
 
+  // a client grant comes per project from /auth/me – count and list the grants themselves
+  const grants = grantTargets(me.grants ?? []);
+  const grantLabel = (g: (typeof grants)[number]) => `${g.customer ? `${t('customer')}: ${customers.find((c) => c.slug === g.customer)?.name ?? g.customer}` : g.project}${g.env ? `/${g.env}` : ''}: ${t(`role_${g.role}` as Key)}`;
   const footer = (
     <div className="flex items-center gap-2.5 px-2 py-3 border-t border-navy-active">
       <span className="w-8 h-8 rounded-full bg-accent-2 text-white flex items-center justify-center text-sm font-semibold" aria-hidden="true">
@@ -201,8 +206,8 @@ function SignedIn() {
       <span className="flex flex-col min-w-0 flex-1">
         <a href="/account" onClick={(e) => { e.preventDefault(); go('/account'); }} className="text-white text-sm font-medium truncate no-underline hover:underline">{me.user.name}</a>
         {/* QA-22: Enterprise grants add to the global role – show that they exist (details: tooltip) */}
-        <span className="text-xs text-side-dim" title={(me.grants ?? []).map((g) => `${g.project}${g.env ? `/${g.env}` : ''}: ${t(`role_${g.role}` as Key)}`).join('\n') || undefined}>
-          {t(`role_${me.user.role}` as Key)}{me.grants?.length ? ` · ${t('grantsCount', { n: me.grants.length })}` : ''}
+        <span className="text-xs text-side-dim" title={grants.map(grantLabel).join('\n') || undefined}>
+          {t(`role_${me.user.role}` as Key)}{grants.length ? ` · ${t('grantsCount', { n: grants.length })}` : ''}
         </span>
       </span>
       <button
@@ -230,8 +235,8 @@ function SignedIn() {
         <span className="text-[11px] text-side-dim uppercase tracking-[0.06em]">{t('organization')}</span>
         <span className="text-white text-sm font-semibold">{t(edition === 'enterprise' ? 'enterpriseEdition' : 'communityEdition')}</span>
       </div>
-      {/* a view filter of the project pages (not Users, Send, System); hidden while there is nothing to choose */}
-      {customerPicker && (
+      {/* a view filter of the project pages (not Users, Send, System); hidden there and while there is nothing to choose */}
+      {customerPicker && BY_CUSTOMER.has(route) && (
         <div className="flex flex-col gap-1.5">
           <span className="px-2 text-[11px] text-side-dim uppercase tracking-[0.06em]" aria-hidden="true">{t('customer')}</span>
           <Select

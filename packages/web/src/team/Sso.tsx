@@ -9,6 +9,7 @@ import { Select } from '../Select.js';
 import { ago, api } from './api.js';
 import type { Screen } from './TeamApp.js';
 import { ErrorText, Field, Panel, Table, btn, input, td } from './ui.js';
+import { useCustomer, useCustomers } from './useCustomer.js';
 
 interface Provider {
   id: string;
@@ -17,7 +18,8 @@ interface Provider {
   issuer: string;
   clientId: string;
   groupClaim: string;
-  roleMap: { group: string; role: string }[];
+  /** customer (a slug): the group gives the role on that client's projects (an SSO grant); none = a global role */
+  roleMap: { group: string; role: string; customer?: string | undefined }[];
   defaultRole: string | null;
   linkByEmail: boolean;
   trustEmail: boolean;
@@ -33,6 +35,13 @@ interface SsoInfo {
 }
 const ROLES = ['maintainer', 'operator', 'viewer'];
 const NONE = '-';
+
+/** Client slugs of the rules that no longer exist (deleted since: the rule is ignored at sign-in); [] until the clients are loaded. */
+function useGoneCustomers() {
+  const [, , ready] = useCustomer();
+  const { customers } = useCustomers();
+  return (rules: Provider['roleMap']) => (ready ? [...new Set(rules.flatMap((r) => (r.customer && !customers.some((c) => c.slug === r.customer) ? [r.customer] : [])))] : []);
+}
 
 export function SsoPanel({ s }: { s: Screen }) {
   const { t, me } = s;
@@ -56,6 +65,7 @@ export function SsoPanel({ s }: { s: Screen }) {
     s.run(() => api.del(`/api/v1/sso/providers/${encodeURIComponent(p.id)}`)).then(done, (e: Error) => setError(e));
   };
   const linked = new Set((me.sso ?? []).map((p) => p.slug));
+  const gone = useGoneCustomers();
   /** A new way into the account: 2FA first (s.run), then a full-page round trip to the IdP and back here. */
   const linkMine = (p: Provider) => {
     setError(null);
@@ -78,6 +88,7 @@ export function SsoPanel({ s }: { s: Screen }) {
               <td className={td}>
                 <div className="font-semibold">{p.name}</div>
                 <div className="text-xs text-ink-2 font-mono">{p.slug}</div>
+                {gone(p.roleMap).map((slug) => <div key={slug} className="text-xs text-removed">⚠ {t('ssoCustomerGoneShort', { slug })}</div>)}
               </td>
               <td className={`${td} font-mono text-[13px] break-all`}>{p.issuer}</td>
               <td className={`${td} font-mono text-[13px] break-all`}>
@@ -128,12 +139,19 @@ function ProviderForm({ s, provider, onDone, onCancel }: { s: Screen; provider: 
     enabled: provider?.enabled ?? true,
   });
   const [error, setError] = useState<Error | null>(null);
+  const { customers } = useCustomers();
+  const gone = useGoneCustomers()(f.roleMap);
+  const customerOptions = [
+    { value: '', label: t('ssoGlobalRole') },
+    ...[...customers].sort((a, b) => a.name.localeCompare(b.name)).map((c) => ({ value: c.slug, label: c.name })),
+    ...gone.map((slug) => ({ value: slug, label: t('ssoCustomerGoneShort', { slug }) })),
+  ];
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
   const save = () => {
     setError(null);
     const body = {
       ...f,
-      roleMap: f.roleMap.filter((r) => r.group.trim()).map((r) => ({ group: r.group.trim(), role: r.role })),
+      roleMap: f.roleMap.filter((r) => r.group.trim()).map((r) => ({ group: r.group.trim(), role: r.role, ...(r.customer ? { customer: r.customer } : {}) })),
       defaultRole: f.defaultRole === NONE ? null : f.defaultRole,
       ...(provider && !f.clientSecret ? { clientSecret: undefined } : {}), // empty when editing = keep the stored one
     };
@@ -158,14 +176,22 @@ function ProviderForm({ s, provider, onDone, onCancel }: { s: Screen; provider: 
       </div>
       <div className="flex flex-col gap-2">
         <span className="text-sm font-semibold">{t('ssoRoleMap')}</span>
-        <span className="text-xs text-ink-2">{t('ssoRoleMapHint')}</span>
-        {f.roleMap.map((r, i) => (
-          <div key={i} className="grid grid-cols-[2fr_1fr_auto] gap-3 items-center">
-            <input className={`${input} font-mono`} aria-label={t('ssoGroup')} placeholder={t('ssoGroup')} value={r.group} onChange={(e) => set('roleMap', f.roleMap.map((x, j) => (j === i ? { ...x, group: e.target.value } : x)))} />
-            <Select label={t('colRole')} className={input} value={r.role} onChange={(v) => set('roleMap', f.roleMap.map((x, j) => (j === i ? { ...x, role: v } : x)))} options={ROLES.map((x) => ({ value: x, label: t(`role_${x}` as Key) }))} />
-            <button type="button" className={btn.link} onClick={() => set('roleMap', f.roleMap.filter((_, j) => j !== i))}>{t('grantsRemove')}</button>
-          </div>
-        ))}
+        <span className="text-xs text-ink-2">{t('ssoRoleMapHint')} {t('ssoCustomerHint')}</span>
+        {f.roleMap.map((r, i) => {
+          const edit = (patch: Partial<Provider['roleMap'][number]>) => set('roleMap', f.roleMap.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+          return (
+            <div key={i} className="flex flex-col gap-1">
+              <div className="grid grid-cols-[2fr_1.5fr_1fr_auto] max-[900px]:grid-cols-1 gap-3 items-center">
+                <input className={`${input} font-mono`} aria-label={t('ssoGroup')} placeholder={t('ssoGroup')} value={r.group} onChange={(e) => edit({ group: e.target.value })} />
+                {/* empty = a global role; a client = an SSO grant on its projects */}
+                <Select label={t('customer')} className={`${input} ${r.customer && gone.includes(r.customer) ? 'border-removed text-removed' : ''}`} value={r.customer ?? ''} onChange={(v) => edit({ customer: v || undefined })} options={customerOptions} />
+                <Select label={t('colRole')} className={input} value={r.role} onChange={(v) => edit({ role: v })} options={ROLES.map((x) => ({ value: x, label: t(`role_${x}` as Key) }))} />
+                <button type="button" className={btn.link} onClick={() => set('roleMap', f.roleMap.filter((_, j) => j !== i))}>{t('grantsRemove')}</button>
+              </div>
+              {r.customer && gone.includes(r.customer) && <span className="text-xs text-removed">{t('ssoCustomerGone', { slug: r.customer })}</span>}
+            </div>
+          );
+        })}
         <button type="button" className={`${btn.link} self-start`} onClick={() => set('roleMap', [...f.roleMap, { group: '', role: 'viewer' }])}>+ {t('ssoAddRule')}</button>
       </div>
       <label className="flex gap-2 items-start text-sm"><input type="checkbox" checked={f.linkByEmail} onChange={(e) => set('linkByEmail', e.target.checked)} /> <span>{t('ssoLinkByEmail')}<br /><span className="text-xs text-ink-2">{t('ssoLinkByEmailHint')}</span></span></label>

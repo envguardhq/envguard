@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Select, type Option } from '../Select.js';
 import { Message, card } from '../ui.js';
 import { ApiFailure } from './api.js';
@@ -18,20 +18,26 @@ export function NoProjects({ t, any }: { t: T; any: boolean }) {
 }
 
 /**
- * Audit and Approvals: the customer picked in the menu filters by default; this chip shows it and turns it off on the
- * page. Returns the customer slug to send as `?customer=` (null = no filter) and the chip (null without a customer).
+ * Audit and Approvals: the client picked in the menu filters by default; this chip shows it and turns it off on the page.
+ * Returns [client slug to send as `?customer=` (null = none), a filter by project for "no client" (in the browser – the
+ * server has no such query; null = none), the chip (null without a client)].
  */
-export function useCustomerFilter(t: T): [string | null, ReactNode] {
+export function useCustomerFilter(t: T): [string | null, ((project: string | null) => boolean) | null, ReactNode] {
   const [customer, , ready] = useCustomer();
-  const { customers } = useCustomers();
+  const { customers, looseSlugs } = useCustomers();
   const [off, setOff] = useState(false);
   const one = ready && customer !== ALL_CUSTOMERS && customer !== NO_CUSTOMER ? customers.find((c) => c.slug === customer) : undefined;
-  const chip = one ? (
+  const loose = ready && customer === NO_CUSTOMER;
+  const keep = useMemo(() => {
+    const slugs = new Set(looseSlugs);
+    return (project: string | null) => project !== null && slugs.has(project);
+  }, [looseSlugs]);
+  const chip = one || loose ? (
     <button type="button" aria-pressed={!off} onClick={() => setOff((x) => !x)} className={`min-h-10 px-3.5 rounded-full text-sm font-medium cursor-pointer ${off ? 'border border-line bg-white text-ink' : 'border-2 border-accent bg-renamed-bg text-accent'}`}>
-      {t('customer')}: {one.name}
+      {t('customer')}: {one ? one.name : t('noCustomer')}
     </button>
   ) : null;
-  return [one && !off ? one.slug : null, chip];
+  return [one && !off ? one.slug : null, loose && !off ? keep : null, chip];
 }
 
 export const btn = {

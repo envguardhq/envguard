@@ -33,7 +33,12 @@ async function ensureCustomer(s: Screen, value: string, customers: Customer[]): 
   if (!value) return null;
   if (customers.some((c) => c.slug === value)) return value;
   const slug = customerSlug(value);
-  if (customers.some((c) => c.slug === slug)) return slug;
+  const same = customers.find((c) => c.slug === slug);
+  if (same) {
+    // the same client typed again: use it; another one that happens to get this short name: say so
+    if (same.name.trim().toLocaleLowerCase() === value.trim().toLocaleLowerCase()) return slug;
+    throw new Error(s.t('customerSlugTaken', { name: same.name }));
+  }
   try {
     // an empty slug (nothing usable typed) gets the server's slug_invalid
     await s.run(() => api.post('/api/v1/customers', { slug: slug || value, name: value.trim() }));
@@ -66,19 +71,26 @@ export function Overview({ s }: { s: Screen }) {
     reloadCustomers();
   };
   const one = customer !== ALL_CUSTOMERS && customer !== NO_CUSTOMER ? customer : null;
+  const { looseSlugs } = useCustomers();
 
   useEffect(() => {
     api.get<{ projects: Project[] }>('/api/v1/projects').then((r) => setProjects(r.projects), (e: Error) => setError(e.message));
   }, [me, reload]);
   useEffect(() => {
-    if (can(me, 'audit:read')) api.get<{ events: AuditEvent[] }>(`/api/v1/audit?limit=6${one ? `&customer=${encodeURIComponent(one)}` : ''}`).then((r) => setEvents(r.events), () => {});
+    // "no client": the server has no such filter – a longer page, filtered here by the projects without a client
+    const loose = customer === NO_CUSTOMER ? new Set(looseSlugs) : null;
+    let live = true; // an answer for the previous client must not overwrite this one
+    if (can(me, 'audit:read')) api.get<{ events: AuditEvent[] }>(`/api/v1/audit?limit=${loose ? 200 : 6}${one ? `&customer=${encodeURIComponent(one)}` : ''}`).then((r) => live && setEvents(r.events.filter((e) => !loose || (e.project !== null && loose.has(e.project))).slice(0, 6)), () => {});
     if (can(me, 'tokens:manage')) {
       api.get<{ tokens: TokenRow[] }>('/api/v1/tokens').then((r) => {
         const soon = Date.now() + 30 * 86_400_000;
         setExpiring(r.tokens.filter((x) => !x.revokedAt && x.expiresAt && new Date(x.expiresAt).getTime() < soon).sort((a, b) => (a.expiresAt ?? '').localeCompare(b.expiresAt ?? '')));
       }, () => {});
     }
-  }, [me, reload, one]);
+    return () => {
+      live = false;
+    };
+  }, [me, reload, one, customer, looseSlugs]);
 
   if (error) return <Message title={t('errorTitle')} text={error} />;
   if (!projects) return <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} />;
@@ -135,7 +147,7 @@ export function Overview({ s }: { s: Screen }) {
             {!events.length && <p className="m-0 px-5 pb-5 text-sm text-ink-2">{t('noActivity')}</p>}
             {events.map((e) => (
               <div key={e.id} className="flex justify-between gap-3 px-5 py-3.5 border-t border-line-2 text-sm">
-                <span>{auditTitle(e, t)}</span>
+                <span>{auditTitle(e, t, customers)}</span>
                 <span className="text-xs text-ink-2 whitespace-nowrap">{ago(e.occurredAt, lang)} · {e.actorLabel ?? t(`actor_${e.actorType}` as never)}</span>
               </div>
             ))}
@@ -238,16 +250,21 @@ function ProjectCustomer({ s, project, customers, onChanged }: { s: Screen; proj
 function Customers({ s, customers, onChanged }: { s: Screen; customers: Customer[]; onChanged: () => void }) {
   const { t } = s;
   const [edit, setEdit] = useState<{ slug: string; name: string } | null>(null);
+  /** the client whose deletion waits for a confirmation (the server also removes the access granted for it) */
+  const [removing, setRemoving] = useState<Customer | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const done = () => {
     setEdit(null);
+    setRemoving(null);
     onChanged();
   };
   const remove = (c: Customer) => {
     setError(null);
     if (c.projects > 0) return setError(new Error(t('customerNotEmpty')));
-    s.run(() => api.del(`/api/v1/customers/${encodeURIComponent(c.slug)}`)).then(done, (err: Error) => setError(err));
+    setEdit(null);
+    setRemoving(c);
   };
+  const confirmRemove = (c: Customer) => s.run(() => api.del(`/api/v1/customers/${encodeURIComponent(c.slug)}`)).then(done, (err: Error) => setError(err));
   return (
     <Panel title={t('customersTitle')}>
       <div className="px-5 pb-5 flex flex-col gap-3">
@@ -262,7 +279,7 @@ function Customers({ s, customers, onChanged }: { s: Screen; customers: Customer
                 s.run(() => api.patch(`/api/v1/customers/${encodeURIComponent(c.slug)}`, { name: edit.name.trim() })).then(done, (err: Error) => setError(err));
               }}
             >
-              <input className={`${input} flex-1 min-w-40`} aria-label={t('projectName')} autoFocus required value={edit.name} onChange={(e) => setEdit({ slug: c.slug, name: e.target.value })} />
+              <input className={`${input} flex-1 min-w-40`} aria-label={t('customer')} autoFocus required value={edit.name} onChange={(e) => setEdit({ slug: c.slug, name: e.target.value })} />
               <button type="submit" className={btn.link}>{t('save')}</button>
               <button type="button" className={btn.link} onClick={() => setEdit(null)}>{t('cancel')}</button>
             </form>
@@ -273,11 +290,21 @@ function Customers({ s, customers, onChanged }: { s: Screen; customers: Customer
                 <span className="text-xs text-ink-2"><span className="font-mono">{c.slug}</span> · {t('projectsCount', { n: c.projects })}</span>
               </span>
               <span className="flex gap-3 shrink-0">
-                <button type="button" className={btn.link} onClick={() => { setError(null); setEdit({ slug: c.slug, name: c.name }); }}>{t('edit')}</button>
+                <button type="button" className={btn.link} onClick={() => { setError(null); setRemoving(null); setEdit({ slug: c.slug, name: c.name }); }}>{t('edit')}</button>
                 <button type="button" className={btn.danger} onClick={() => remove(c)}>{t('remove')}</button>
               </span>
             </div>
           ),
+        )}
+        {removing && (
+          <div role="group" aria-label={t('remove')} className="flex flex-col gap-2.5 bg-removed-bg border border-[#FECDCA] rounded-[10px] p-3 text-sm text-removed">
+            <span>{t('customerDeleteConfirm', { name: removing.name })}</span>
+            <div className="flex justify-end gap-2">
+              {/* focus lands on the safe choice */}
+              <button type="button" className={btn.secondary} autoFocus onClick={() => setRemoving(null)}>{t('cancel')}</button>
+              <button type="button" className={btn.secondary} onClick={() => void confirmRemove(removing)}>{t('remove')}</button>
+            </div>
+          </div>
         )}
         <ErrorText error={error} />
       </div>

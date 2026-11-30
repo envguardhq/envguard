@@ -211,7 +211,8 @@ export function customerSlug(text: string): string {
     .replace(/[\s,]+/g, '-')
     .replace(/[^a-z0-9._-]/g, '')
     .replace(/^[^a-z0-9]+/, '')
-    .slice(0, 100);
+    .slice(0, 100)
+    .replace(/-+$/, '');
 }
 
 /** Overview with all customers: one group per customer (by name), projects without a customer last; empty groups left out. */

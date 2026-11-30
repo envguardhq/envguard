@@ -28,6 +28,8 @@ export function Device({ s }: { s: Screen }) {
     setError(null);
     s.run(() => api.post(`/api/v1/auth/device/${how}`, { userCode: code })).then(() => setDone(how === 'approve' ? 'approved' : 'denied'), (e: Error) => setError(e));
   };
+  // the role none gives a personal (CLI) token nothing – say so before the 2FA step, not after it (server: cli_role_none)
+  if (s.me.user.role === 'none') return <Message title={t('deviceTitle')} text={t('code_cli_role_none')} />;
   if (done) return <Message title={done === 'approved' ? t('deviceApproved') : t('deviceDenied')} text={done === 'approved' ? t('deviceApprovedText') : t('deviceDeniedText')} />;
   return (
     <>

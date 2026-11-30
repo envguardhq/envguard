@@ -14,7 +14,31 @@ const CLIENT_HOST = new Set(['snapshot', 'sync', 'generate', 'rename', 'remove',
 
 const USER_CHANGE: Record<string, string> = { disabled: 'auditUserDisabled', enabled: 'auditUserEnabled', resetPassword: 'auditPasswordReset', resetTotp: 'auditTotpReset' };
 
-export function auditDetail(e: Pick<AuditEvent, 'action' | 'key' | 'fromVersion' | 'toVersion' | 'host'>, t: T): string {
+/** Clients the reader can see (GET /api/v1/customers) – names for the slugs and ids in audit rows. */
+export type CustomerNames = readonly { id: string; slug: string; name: string }[];
+
+/** A client by slug: its name when visible, else the slug (rows carry it only for readers of the whole audit). */
+const clientName = (slug: string, customers: CustomerNames) => customers.find((c) => c.slug === slug)?.name ?? slug;
+
+/** What an audit row is about: user (grants), project / environment – or the client when there is no project. */
+export function auditTarget(e: Pick<AuditEvent, 'action' | 'project' | 'env' | 'targetLabel'> & { customer?: string | null }, t: T, customers: CustomerNames = []): string {
+  const scope = e.project ?? (e.customer ? `${t('customer')}: ${clientName(e.customer, customers)}` : null);
+  const where = [scope, e.env].filter(Boolean).join(' / ');
+  return [e.action.startsWith('grant.') ? e.targetLabel : null, where].filter(Boolean).join(' · ') || (e.targetLabel ?? '');
+}
+
+export function auditDetail(e: Pick<AuditEvent, 'action' | 'key' | 'fromVersion' | 'toVersion' | 'host'> & { customer?: string | null }, t: T, customers: CustomerNames = []): string {
+  // customer.update: from/to = old / new name; create / delete: its short name (the name is the target; gone after a delete)
+  if (e.action === 'customer.update') return `${e.fromVersion ?? '?'} → ${e.toVersion ?? '?'}`;
+  if (e.action.startsWith('customer.')) return e.customer ? `${t('customerShortName')}: ${e.customer}` : '—';
+  if (e.action === 'project.update') {
+    // key name: old / new name; key customer: client ids (or null) – a name only for a client the reader sees, never the id
+    if (e.key === 'name') return `${t('projectName')}: ${e.fromVersion ?? '?'} → ${e.toVersion ?? '?'}`;
+    if (e.key === 'customer') {
+      const client = (id: string | null) => (id === null ? t('noCustomer') : (customers.find((c) => c.id === id)?.name ?? t('auditCustomerUnknown')));
+      return `${t('customer')}: ${client(e.fromVersion)} → ${client(e.toVersion)}`;
+    }
+  }
   if (e.action === 'user.update') {
     // key = comma-separated codes of what changed, from/to = the roles (older rows have neither)
     const parts = (e.key ?? '').split(',').filter(Boolean).map((c) =>

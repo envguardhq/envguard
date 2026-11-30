@@ -38,7 +38,7 @@ export function Approvals({ s }: { s: Screen }) {
   const [error, setError] = useState<Error | null>(null);
   const [reload, setReload] = useState(0);
   const [glass, setGlass] = useState<{ id: string; reason: string } | null>(null);
-  const [customer, customerChip] = useCustomerFilter(t);
+  const [customer, keep, customerChip] = useCustomerFilter(t);
   useEffect(() => {
     let live = true; // an answer for the previous customer must not overwrite this one
     api.get<{ approvals: Approval[] }>(`/api/v1/approvals${customer ? `?customer=${encodeURIComponent(customer)}` : ''}`).then((r) => live && setRows(r.approvals), (e: Error) => live && setError(e));
@@ -58,8 +58,9 @@ export function Approvals({ s }: { s: Screen }) {
       : a.kind === 'release' ? t('approvalRelease', { version: a.target ?? '' })
         : a.settings?.enabled ? t('approvalSettingsEnvs', { envs: a.settings.envs.join(', ') }) : t('approvalSettingsOff');
   if (error && !rows) return <Message title={t('errorTitle')} text={error.message} />;
-  const open = (rows ?? []).filter((a) => a.status === 'pending');
-  const done = (rows ?? []).filter((a) => a.status !== 'pending');
+  const shown = (rows ?? []).filter((a) => !keep || keep(a.project));
+  const open = shown.filter((a) => a.status === 'pending');
+  const done = shown.filter((a) => a.status !== 'pending');
 
   return (
     <>

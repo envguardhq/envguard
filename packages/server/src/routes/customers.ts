@@ -30,7 +30,7 @@ export function customerRoutes(app: Hono<Env>, ctx: AppCtx) {
     const granted = new Set(visible === 'all' || !enterprise ? [] : (await grantRows(db, u.organizationId, u.id)).map((g) => g.customer));
     return c.json({
       customers: all
-        .map((cu) => ({ slug: cu.slug, name: cu.name, projects: ps.filter((p) => p.customerId === cu.id).length }))
+        .map((cu) => ({ id: cu.id, slug: cu.slug, name: cu.name, projects: ps.filter((p) => p.customerId === cu.id).length }))
         .filter((cu) => visible === 'all' || cu.projects > 0 || granted.has(cu.slug)),
     });
   });

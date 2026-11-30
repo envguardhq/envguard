@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { translate, type Key } from '../src/i18n.js';
-import { auditDetail } from '../src/team/auditDetail.js';
+import { auditDetail, auditTarget } from '../src/team/auditDetail.js';
 
 const sk = (key: Key, params?: Record<string, string | number>) => translate('sk', key, params);
-const ev = (action: string, key: string | null, fromVersion: string | null = null, toVersion: string | null = null, host: string | null = null) => ({ action, key, fromVersion, toVersion, host });
+const ev = (action: string, key: string | null, fromVersion: string | null = null, toVersion: string | null = null, host: string | null = null, customer: string | null = null) => ({ action, key, fromVersion, toVersion, host, customer });
+const ACME_ID = '0192f0c4-1111-7000-8000-000000000001';
+const CUSTOMERS = [{ id: ACME_ID, slug: 'acme', name: 'ACME Corp' }];
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-/;
+const en = (key: Key, params?: Record<string, string | number>) => translate('en', key, params);
 
 describe('audit detail (UX-15)', () => {
   it('user.update: role change with translated names and other changes', () => {
@@ -25,5 +29,37 @@ describe('audit detail (UX-15)', () => {
 
   it('license.set: licence id and expiry date, not a version', () => {
     expect(auditDetail(ev('license.set', 'L-1', null, '2027-12-31T00:00:00.000Z'), sk)).toBe('L-1 · Platí do 2027-12-31');
+  });
+
+  it('user.update: the role none has a label', () => {
+    expect(auditDetail(ev('user.update', 'role', 'viewer', 'none'), sk)).toBe('Čitateľ → Len pridelené');
+    expect(auditDetail(ev('user.update', 'role', 'viewer', 'none'), en)).toBe('Viewer → Assigned only');
+  });
+
+  it('customer.*: the short name, a rename as old → new name', () => {
+    expect(auditDetail(ev('customer.create', null, null, null, null, 'acme'), sk, CUSTOMERS)).toBe('Krátky názov: acme'); // the name is in the target column
+    expect(auditDetail(ev('customer.create', null, null, null, null, 'acme'), en)).toBe('Short name: acme');
+    expect(auditDetail(ev('customer.delete', null), sk)).toBe('—'); // the client is gone
+    expect(auditDetail(ev('customer.update', null, 'ACME', 'ACME Corp', null, 'acme'), sk, CUSTOMERS)).toBe('ACME → ACME Corp');
+  });
+
+  it('project.update: a rename, and a move between clients by name – never a raw id', () => {
+    expect(auditDetail(ev('project.update', 'name', 'Shop', 'Shop backend'), sk)).toBe('Názov: Shop → Shop backend');
+    expect(auditDetail(ev('project.update', 'customer', null, ACME_ID, null, 'acme'), sk, CUSTOMERS)).toBe('Zákazník: Bez zákazníka → ACME Corp');
+    expect(auditDetail(ev('project.update', 'customer', ACME_ID, null), en, CUSTOMERS)).toBe('Client: ACME Corp → No client');
+    // a client the reader cannot see (or one deleted since): a neutral label
+    expect(auditDetail(ev('project.update', 'customer', '0192f0c4-2222-7000-8000-000000000002', ACME_ID), sk, CUSTOMERS)).toBe('Zákazník: neznámy zákazník → ACME Corp');
+    expect(auditDetail(ev('project.update', 'customer', ACME_ID, '0192f0c4-2222-7000-8000-000000000002'), sk)).not.toMatch(UUID);
+  });
+});
+
+describe('audit target', () => {
+  const tg = (action: string, project: string | null, customer: string | null, env: string | null = null, targetLabel: string | null = null) => ({ action, project, customer, env, targetLabel });
+  it('project (and environment), a client grant names the client, the user of a grant', () => {
+    expect(auditTarget(tg('sync', 'shop', 'acme', 'prod'), sk, CUSTOMERS)).toBe('shop / prod');
+    expect(auditTarget(tg('grant.set', null, 'acme', 'prod', 'bob@x.sk'), sk, CUSTOMERS)).toBe('bob@x.sk · Zákazník: ACME Corp / prod');
+    expect(auditTarget(tg('customer.create', null, 'acme'), sk)).toBe('Zákazník: acme');
+    expect(auditTarget(tg('user.update', null, null, null, 'bob@x.sk'), sk)).toBe('bob@x.sk');
+    expect(auditTarget(tg('login', null, null), sk)).toBe('');
   });
 });

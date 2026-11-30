@@ -95,7 +95,11 @@ export function Tokens({ s }: { s: Screen }) {
         <div className="flex flex-col gap-5 min-w-0">
           <ErrorText error={rows && error} />
           <Panel title={t('deployTokens')} subtitle={t('deployTokensText')}>{rows ? table(rows.filter((r) => r.type === 'deploy' && mine(r))) : <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} className="p-5" />}</Panel>
-          <Panel title={t('personalTokens')} subtitle={t('personalTokensText')}>{rows ? table(rows.filter((r) => r.type === 'pat' && mine(r))) : null}</Panel>
+          <Panel title={t('personalTokens')} subtitle={t('personalTokensText')}>
+            {/* personal tokens follow the global role only (SEC-01) – none gives them nothing */}
+            {me.user.role === 'none' && <div className="px-5 pb-4 text-sm text-ink-2">{t('code_cli_role_none')}</div>}
+            {rows ? table(rows.filter((r) => r.type === 'pat' && mine(r))) : null}
+          </Panel>
         </div>
         <div className="flex flex-col gap-4">
           <NewToken s={s} projects={projects} reload={reload} onCreated={(token) => { s.notify({ title: t('tokenCreated'), value: token, note: t('tokenOnce') }); setReload((x) => x + 1); }} allowed={me.permissions} />

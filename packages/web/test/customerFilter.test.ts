@@ -45,6 +45,8 @@ describe('customerSlug', () => {
     expect(customerSlug('  Žilinská   teplárenská, a.s. ')).toBe('zilinska-teplarenska-a.s.');
     expect(customerSlug('--x')).toBe('x');
     expect(customerSlug('!!!')).toBe('');
+    expect(customerSlug('ACME –')).toBe('acme'); // no trailing dash
+    expect(customerSlug(`${'a'.repeat(99)} b`)).toBe('a'.repeat(99));
     expect(customerSlug('a'.repeat(150))).toHaveLength(100);
   });
 });

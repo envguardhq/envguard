@@ -1,15 +1,15 @@
 /**
  * Custom select – the web UI uses no native <select>/<datalist>. A button opens a listbox in a portal (so tables with
  * overflow and modals do not clip it); long lists (≥ 7) get a search box; `creatable` also offers the typed text as a
- * new value (environment names). Keyboard: ↑/↓/Home/End, Enter, Esc, typing (search or jump to the first letter).
+ * new value (environment names); options with a `group` get a heading above each group (keep a group's options together). Keyboard: ↑/↓/Home/End, Enter, Esc, typing (search or jump to the first letter).
  */
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { initialLang, translate } from './i18n.js';
 import { searchFocusOnOpen } from './model.js';
 
-export type Option = string | { value: string; label?: string | undefined; hint?: string | undefined };
-type Item = { value: string; label: string; hint?: string | undefined; create?: boolean };
+export type Option = string | { value: string; label?: string | undefined; hint?: string | undefined; group?: string | undefined };
+type Item = { value: string; label: string; hint?: string | undefined; group?: string | undefined; create?: boolean };
 type Pos = { left: number; width: number; maxH: number; top?: number; bottom?: number };
 
 const SEARCH_FROM = 7;
@@ -106,7 +106,7 @@ export function Select({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only on open/close
   }, [open]);
   useEffect(() => {
-    if (open) list.current?.children[active]?.scrollIntoView({ block: 'nearest' });
+    if (open) document.getElementById(`${id}-${active}`)?.scrollIntoView({ block: 'nearest' }); // by id: group headings are list children too
   }, [open, active]);
 
   const onKey = (e: KeyboardEvent) => {
@@ -198,8 +198,11 @@ export function Select({
               className="m-0 p-1 list-none overflow-y-auto outline-none"
             >
               {items.map((o, i) => (
+                <Fragment key={`${o.create ? '+' : ''}${o.value}`}>
+                {o.group && o.group !== items[i - 1]?.group && (
+                  <li role="presentation" className="px-2.5 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-2">{o.group}</li>
+                )}
                 <li
-                  key={`${o.create ? '+' : ''}${o.value}`}
                   id={`${id}-${i}`}
                   role="option"
                   aria-selected={!o.create && o.value === value}
@@ -213,6 +216,7 @@ export function Select({
                   <span className={`flex-1 truncate ${mono && !o.create && o.value !== '' ? 'font-mono' : ''}`}>{o.label}</span>
                   {o.hint && <span className="text-xs text-ink-2 whitespace-nowrap">{o.hint}</span>}
                 </li>
+                </Fragment>
               ))}
               {!items.length && <li className="px-3 py-2 text-sm text-ink-2">{translate(lang, 'selectNoMatch')}</li>}
             </ul>

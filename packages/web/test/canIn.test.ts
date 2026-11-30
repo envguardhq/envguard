@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canAt, canIn, type Me } from '../src/team/api.js';
+import { canAt, canIn, grantTargets, type Me } from '../src/team/api.js';
 
 const me = (permissions: string[], grants: Me['grants'] = []): Me => ({ user: { id: '1', email: 'v@x', name: 'V', role: 'viewer' }, permissions, csrfToken: '', setupRequired: [], grants });
 
@@ -23,5 +23,17 @@ describe('canAt (exactly where the server checks: an environment, or the whole p
     expect(canAt(v, 'vault:write', 'shop', 'prod')).toBe(true);
     expect(canAt(v, 'vault:write', 'shop', 'staging')).toBe(false);
     expect(canAt(v, 'manifest:publish', 'shop', null)).toBe(false); // QA-20: no project-wide scope from an env grant
+  });
+});
+
+describe('grantTargets (the menu counts grants, not the projects a client grant reaches)', () => {
+  it('one client grant over many projects is one, project grants stay one each', () => {
+    const p = (project: string, customer: string | null, env: string | null = null, role = 'viewer') => ({ project, customer, env, role, permissions: [] });
+    const g = grantTargets([p('a', 'acme'), p('b', 'acme'), p('c', 'acme'), p('shop', null, 'prod', 'maintainer'), p('a', 'acme', null, 'operator')]);
+    expect(g).toEqual([
+      { customer: 'acme', project: null, env: null, role: 'viewer' },
+      { customer: null, project: 'shop', env: 'prod', role: 'maintainer' },
+      { customer: 'acme', project: null, env: null, role: 'operator' },
+    ]);
   });
 });

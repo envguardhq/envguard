@@ -166,7 +166,7 @@ describe('customers API', () => {
     const ps = await w.b.req('GET', '/api/v1/projects');
     expect(ps.json.projects.map((p: { slug: string; customer: unknown }) => [p.slug, p.customer])).toEqual([['shop', { slug: 'acme', name: 'ACME' }]]);
     const cs = await w.b.req('GET', '/api/v1/customers');
-    expect(cs.json.customers).toEqual([{ slug: 'acme', name: 'ACME', projects: 1 }, { slug: 'gamma', name: 'Gamma', projects: 0 }]);
+    expect(cs.json.customers).toEqual([{ id: expect.any(String), slug: 'acme', name: 'ACME', projects: 1 }, { id: (g as { id: string }).id, slug: 'gamma', name: 'Gamma', projects: 0 }]); // the id: names for client ids in the audit
     const v = await w.b.req('GET', '/api/v1/vault');
     expect(v.json.projects).toEqual([{ slug: 'shop', enabled: false, customer: 'acme' }]);
     for (const r of [ps, cs, v]) for (const s of ['beta-app', 'Beta s.r.o.', 'blog']) expect(JSON.stringify(r.json)).not.toContain(s);
@@ -188,7 +188,7 @@ describe('customers API', () => {
       ['blog', null],
       ['shop', { slug: 'acme', name: 'ACME' }],
     ]);
-    expect((await v.req('GET', '/api/v1/customers')).json.customers).toEqual([{ slug: 'acme', name: 'ACME', projects: 1 }, { slug: 'beta', name: 'Beta s.r.o.', projects: 1 }]);
+    expect((await v.req('GET', '/api/v1/customers')).json.customers).toEqual([{ id: expect.any(String), slug: 'acme', name: 'ACME', projects: 1 }, { id: expect.any(String), slug: 'beta', name: 'Beta s.r.o.', projects: 1 }]);
   });
 
   it('moving a project revokes deploy tokens of lost access', async () => {

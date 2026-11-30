@@ -73,6 +73,19 @@ export interface Me {
 export const canAt = (me: Me, permission: string, project: string, env: string | null) =>
   can(me, permission) || (me.grants ?? []).some((g) => g.permissions.includes(permission) && g.project === project && (g.env === null || (env !== null && g.env === env)));
 
+/**
+ * The grants as given (/auth/me expands a client grant to one row per project): one per client or project, env and role –
+ * what the menu counts and lists.
+ */
+export function grantTargets(grants: NonNullable<Me['grants']>) {
+  const out = new Map<string, { customer: string | null; project: string | null; env: string | null; role: string }>();
+  for (const g of grants) {
+    const x = g.customer ? { customer: g.customer, project: null, env: g.env, role: g.role } : { customer: null, project: g.project, env: g.env, role: g.role };
+    out.set(JSON.stringify(x), x);
+  }
+  return [...out.values()];
+}
+
 /** Where the browser goes to start an SSO flow (a full-page redirect to the IdP and back). */
 export const ssoStart = (slug: string, mode?: 'reauth', ret = location.pathname + location.search) =>
   `/api/v1/auth/sso/${encodeURIComponent(slug)}/start${mode ? `?${mode}=1&return=${encodeURIComponent(ret)}` : ''}`;
