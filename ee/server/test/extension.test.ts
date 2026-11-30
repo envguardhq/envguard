@@ -7,6 +7,7 @@ import { createProject } from '../../../packages/server/src/admin.js';
 import { setup } from '../../../packages/server/test/helpers.js';
 import { admin, browser, code } from '../../../packages/server/test/session.js';
 import { enterprise, licenseSourceFrom, type LicenseSource } from '../src/extension.js';
+import { previewMove, revokeAfterMove } from '../src/grants.js';
 import { signLicense } from '../src/license.js';
 import { TRUSTED_LICENSE_KEYS } from '../src/trusted-keys.js';
 
@@ -57,6 +58,11 @@ describe('enterprise extension', () => {
     expect(licenseSourceFrom({ ENVGUARD_DATA_DIR: '/data' }, '/srv').describe).toBe('/data/license.key');
     expect(licenseSourceFrom({}, '/srv').describe).toBe('/srv/data/license.key');
     expect(licenseSourceFrom({ ENVGUARD_LICENSE_FILE: '/nonexistent/eg.lic' }, '/srv').read()).toBeNull();
+  });
+
+  it('a project move: the Enterprise server previews it and revokes deploy tokens beyond the new grants', () => {
+    const ext = enterprise(memory(null), [pub]);
+    expect([ext.previewProjectMove, ext.projectAccessChanged]).toEqual([previewMove, revokeAfterMove]);
   });
 
   it('no test key ships in the trusted list', () => {

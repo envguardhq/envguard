@@ -27,7 +27,7 @@ import { admin, browser, code } from '../../../packages/server/test/session.js';
 import { approvalRoutes, interceptApproval } from '../src/approvals.js';
 import { auditExportRoutes } from '../src/audit-export.js';
 import { DEVICE_PUBLIC, DEVICE_SIGN_IN, deviceRoutes } from '../src/device.js';
-import { grantRoutes, revokeAfterMove } from '../src/grants.js';
+import { grantRoutes, previewMove, revokeAfterMove } from '../src/grants.js';
 import { scimRoutes } from '../src/scim.js';
 import { SSO_PUBLIC, SSO_SIGN_IN, ssoRoutes } from '../src/sso.js';
 import { ORIGIN, agent, fakeIdp, type Who as IdpUser } from './fake-idp.js';
@@ -77,6 +77,7 @@ async function world(opts: { data?: boolean } = {}) {
     },
     intercept: interceptApproval,
     projectAccessChanged: revokeAfterMove,
+    previewProjectMove: previewMove,
     publicPath: new RegExp(`${SSO_PUBLIC.source}|${DEVICE_PUBLIC.source}`),
     signInPath: new RegExp(`${SSO_SIGN_IN.source}|${DEVICE_SIGN_IN.source}`),
   };
@@ -316,6 +317,8 @@ const PROJECT_ROUTES: [string, string, string][] = [
   // sessions may not read values for sync (deploy tokens only); the token T meets four-eyes on prod
   ['/vault/exists?env=prod&path=payments/gateway', '403 403 403 403 403 403 403 200', '403 403 403 403 403 403 403 403'],
   ['/vault/values?env=prod&path=payments/gateway', '403 403 403 403 403 403 403 409', '403 403 403 403 403 403 403 403'],
+  // the impact of a move: global project:create on a session only – a client grant (K) never gives it
+  ['/move-preview?customer=beta', '200 200 403 403 403 403 403 403', '200 200 403 403 403 403 403 403'],
 ];
 
 describe('reading: project routes', () => {
@@ -396,7 +399,7 @@ const MUT: Mut[] = [
   { name: 'POST /projects (with a client)', exp: '201 201 403 403 403 403 403', make: (n) => ({ method: 'POST', path: '/api/v1/projects', body: { slug: `scr-np-${n}`, customer: 'acme' } }) },
   { name: 'PATCH /projects/:p (rename)', exp: '200 200 403 403 403 403 403', make: async (n) => ({ method: 'PATCH', path: `/api/v1/projects/${await scratchProject(n, 'acme')}`, body: { name: 'Renamed' } }), ghost: () => ({ method: 'PATCH', path: '/api/v1/projects/ghost-p', body: { name: 'Renamed' } }) },
   // K holds maintainer on the project's client – moving it to another client (or out) is still project:create, which a grant never gives
-  { name: 'PATCH /projects/:p (move to another client)', exp: '200 200 403 403 403 403 403', make: async (n) => ({ method: 'PATCH', path: `/api/v1/projects/${await scratchProject(n, 'acme')}`, body: { customer: 'beta' } }), ghost: () => ({ method: 'PATCH', path: '/api/v1/projects/ghost-p', body: { customer: 'beta' } }) },
+  { name: 'PATCH /projects/:p (move to another client)', exp: '200 200 403 403 403 403 403', reauth: true, make: async (n) => ({ method: 'PATCH', path: `/api/v1/projects/${await scratchProject(n, 'acme')}`, body: { customer: 'beta' } }), ghost: () => ({ method: 'PATCH', path: '/api/v1/projects/ghost-p', body: { customer: 'beta' } }) },
   // --- users and grants ---
   { name: 'PUT /users/:id/grants (client grant)', exp: '200 403 403 403 403 403 403', reauth: true, make: async (n) => ({ method: 'PUT', path: `/api/v1/users/${await scratchUser(n)}/grants`, body: { customer: 'acme', role: 'viewer' } }), ghost: () => ({ method: 'PUT', path: `/api/v1/users/${uuid()}/grants`, body: { customer: 'acme', role: 'viewer' } }) },
   { name: 'DELETE /users/:id/grants/:g', exp: '200 403 403 403 403 403 403', reauth: true,
@@ -722,6 +725,7 @@ describe('losing client access ends the deploy tokens beyond it', () => {
     const api = await mint(x, { project: 'acme-api', scopes: ['env:report'] });
     const own = (await x.token({ organizationId: x.A, projectId: x.pid['acme-web']!, env: 'prod', scopes: ['env:report'], createdByUserId: x.users.admin.id })).token; // admin's: its access is global
     expect([await alive(x, web), await alive(x, api), await alive(x, own)]).toEqual([200, 200, 200]);
+    await x.reauth('admin');
     expect((await x.as.admin({ method: 'PATCH', path: '/api/v1/projects/acme-web', body: { customer: 'beta' } })).status).toBe(200);
     expect([await alive(x, web), await alive(x, api), await alive(x, own)]).toEqual([401, 200, 200]);
     expect((await x.as.acmeMaint({ method: 'GET', path: '/api/v1/projects/acme-web/manifests' })).status).toBe(403);

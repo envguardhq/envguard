@@ -471,8 +471,8 @@ describe('SSO groups → customer grants', () => {
   async function acme(opts: Parameters<typeof world>[0] = {}) {
     const w = await world(opts);
     expect((await w.ab.req('POST', '/api/v1/customers', { slug: 'acme', name: 'ACME' })).status).toBe(201);
-    expect((await w.ab.req('PATCH', '/api/v1/projects/shop', { customer: 'acme' })).status).toBe(200);
     await w.reauth();
+    expect((await w.ab.req('PATCH', '/api/v1/projects/shop', { customer: 'acme' })).status).toBe(200);
     expect((await w.ab.req('PATCH', `/api/v1/sso/providers/${w.providerId}`, { roleMap: [...GLOBAL, { group: 'cust-acme', role: 'operator', customer: 'acme' }] })).status).toBe(200);
     const [cu] = await w.db.select({ id: customers.id }).from(customers);
     const [shop] = await w.db.select({ id: projects.id }).from(projects);

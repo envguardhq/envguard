@@ -45,8 +45,17 @@ export interface ServerExtension {
   intercept?(ctx: AppCtx, action: Intercepted): Promise<Response | undefined>;
   /** A project's customer changed: grants through the old customer no longer reach it (Enterprise revokes deploy tokens beyond them). */
   projectAccessChanged?(ctx: AppCtx, c: Ctx, organizationId: string, projectId: string, formerCustomerId: string | null): Promise<void>;
+  /** What moving the project to `toCustomerId` (null = no customer) would do – computed, nothing written. Without it: zeros. */
+  previewProjectMove?(ctx: AppCtx, organizationId: string, projectId: string, toCustomerId: string | null): Promise<MoveImpact>;
   /** Background jobs (audit export) – started by `serve` only, never in tests; returns a stop function. */
   background?(ctx: AppCtx): () => void;
+}
+
+/** Counts only (no names): users who gain or lose sight of the project through grants, deploy tokens revoked (SEC-42). */
+export interface MoveImpact {
+  gain: number;
+  lose: number;
+  tokens: number;
 }
 
 export type Intercepted =

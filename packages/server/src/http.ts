@@ -4,7 +4,7 @@ import type { Principal } from './auth.js';
 import type { Db } from './db/client.js';
 import type { SqlClient } from './db/migrate.js';
 import type { auditEvents } from './db/schema.js';
-import type { EditionInfo, Intercepted } from './edition.js';
+import type { EditionInfo, Intercepted, MoveImpact } from './edition.js';
 import type { Vault } from './vault/vault.js';
 import type { EnvScope, Grant } from './access.js';
 
@@ -75,6 +75,8 @@ export interface AppCtx {
   intercept(action: Intercepted): Promise<Response | undefined>;
   /** Call after a project's customer changed (no-op without the Enterprise extension). */
   projectAccessChanged(c: Ctx, organizationId: string, projectId: string, formerCustomerId: string | null): Promise<void>;
+  /** The impact of moving a project to another customer (zeros without the Enterprise extension). */
+  previewProjectMove(organizationId: string, projectId: string, toCustomerId: string | null): Promise<MoveImpact>;
   /** ENVGUARD_PUBLIC_URL – the only trusted base for links that leave the server (SSO redirect URI); null when unset. */
   publicUrl: string | null;
   /** Community, or what the Enterprise extension says now (licence state). */

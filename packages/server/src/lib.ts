@@ -1,7 +1,7 @@
 /** What the Enterprise entrypoint (ee/server) builds on. No side effects on import – index.ts is the one that runs. */
 export { main, type ServerIo } from './main.js';
 export { nodeIo } from './node-io.js';
-export type { EditionInfo, Intercepted, LicenseInfo, LicenseProblem, LicenseState, ServerExtension } from './edition.js';
+export type { EditionInfo, Intercepted, LicenseInfo, LicenseProblem, LicenseState, MoveImpact, ServerExtension } from './edition.js';
 // building blocks for Enterprise routes (ee/server) – the same checks and tables the core uses
 export { fail, ENV, UUID, type AppCtx, type Ctx, type Env, type ProjectAccess } from './http.js';
 export { findCustomer, findProject, lockClientsSso } from './admin.js';

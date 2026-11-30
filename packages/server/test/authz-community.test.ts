@@ -54,7 +54,7 @@ describe('Community: role none and client grants', () => {
     for (const path of ['/api/v1/projects', '/api/v1/vault', '/api/v1/tokens', '/api/v1/audit', '/api/v1/users', '/api/v1/send']) expect((await get(path)).status, path).toBe(403);
     expect((await get('/api/v1/customers')).json.customers).toEqual([]);
     expect((await get('/api/v1/auth/me')).json.grants).toEqual([]);
-    for (const route of ['manifests', 'manifests/1.0.0', 'envs', 'envs/prod/snapshots/latest', 'vault', 'environments', 'audit', 'fingerprint-key?env=prod']) {
+    for (const route of ['manifests', 'manifests/1.0.0', 'envs', 'envs/prod/snapshots/latest', 'vault', 'environments', 'audit', 'fingerprint-key?env=prod', 'move-preview?customer=beta']) {
       const answers = await Promise.all(['acme-web', 'beta-app', 'internal-ops', 'ghost'].map((p) => get(`/api/v1/projects/${p}/${route}`)));
       expect(answers.map((x) => x.status), route).toEqual([403, 403, 403, 403]);
       expect(new Set(answers.map((x) => JSON.stringify(x.json))).size, `${route}: all four answer alike`).toBe(1);

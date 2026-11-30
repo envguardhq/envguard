@@ -34,7 +34,12 @@ async function world(edition: 'enterprise' | 'community' = 'enterprise', extra: 
     const p = await admin(t, org, { role, email: `${role}@example.com` });
     const br = browser(t);
     await br.login(p.email, p.password, code(p.secret, t.clock.now));
-    return br;
+    /** A fresh 2FA confirmation (moving a project to another client needs one); the clock moves on so the code is new. */
+    const reauth = async () => {
+      t.clock.now = new Date(t.clock.now.getTime() + 31_000);
+      expect((await br.req('POST', '/api/v1/auth/reauth', { code: code(p.secret, t.clock.now) })).status).toBe(200);
+    };
+    return Object.assign(br, { reauth });
   };
   return { ...t, org, shop, blog, customerId, userId, b, grant, as };
 }
@@ -155,6 +160,7 @@ describe('customers API', () => {
     const w = await world();
     const m = await w.as('maintainer');
     await m.req('POST', '/api/v1/customers', { slug: 'beta', name: 'Beta s.r.o.' });
+    await m.reauth();
     expect((await m.req('POST', '/api/v1/projects', { slug: 'p2', customer: 'nope' })).json.code).toBe('customer_not_found');
     expect(await m.req('POST', '/api/v1/projects', { slug: 'p2', customer: 'acme' })).toMatchObject({ status: 201, json: { slug: 'p2', customer: { slug: 'acme', name: 'ACME' } } });
     const p2 = () => m.req('GET', '/api/v1/projects').then((r) => r.json.projects.find((p: { slug: string }) => p.slug === 'p2').customer);
@@ -211,6 +217,7 @@ describe('customers API', () => {
     const calls: string[][] = [];
     const w = await world('enterprise', { projectAccessChanged: async (_ctx, _c, organizationId, projectId) => void calls.push([organizationId, projectId]) });
     const m = await w.as('maintainer');
+    await m.reauth();
     expect((await m.req('PATCH', '/api/v1/projects/blog', { customer: 'acme' })).status).toBe(200);
     expect(calls).toEqual([[w.org, w.blog.id]]);
     await m.req('PATCH', '/api/v1/projects/blog', { customer: 'acme', name: 'Blog' }); // no customer change, no call
@@ -234,6 +241,7 @@ describe('customers API', () => {
   it('the org-wide audit names the customer; the project audit never does', async () => {
     const w = await world();
     const m = await w.as('maintainer');
+    await m.reauth();
     await m.req('PATCH', '/api/v1/projects/blog', { customer: 'acme' });
     const all = (await m.req('GET', '/api/v1/audit?action=project.update')).json.events;
     expect(all.map((e: { project: string; customer: string | null }) => [e.project, e.customer])).toEqual([['blog', 'acme']]);
@@ -246,6 +254,7 @@ describe('customers API', () => {
   it('audit by customer lists projects moved to and away from it', async () => {
     const w = await world();
     const m = await w.as('maintainer');
+    await m.reauth();
     await m.req('PATCH', '/api/v1/projects/blog', { customer: 'acme' });
     await m.req('PATCH', '/api/v1/projects/blog', { customer: null });
     const r = await m.req('GET', '/api/v1/audit?customer=acme&action=project.update');
@@ -260,5 +269,65 @@ describe('customers API', () => {
     const m = await w.as('maintainer');
     await m.req('PATCH', '/api/v1/customers/acme', { name: 'ACME Corp' });
     expect(await auditOf(w, 'customer.update')).toMatchObject([{ customerId: w.customerId, fromVersion: 'ACME', toVersion: 'ACME Corp' }]);
+  });
+});
+
+describe('moving a project to another client', () => {
+  it('a changed client needs a fresh 2FA confirmation; a rename or the same client does not; nothing changes before it', async () => {
+    const w = await world();
+    const m = await w.as('maintainer');
+    const customerOf = async (slug: string) => (await m.req('GET', '/api/v1/projects')).json.projects.find((p: { slug: string }) => p.slug === slug).customer;
+    expect(await m.req('PATCH', '/api/v1/projects/blog', { customer: 'acme' })).toMatchObject({ status: 403, json: { code: 'reauth_required', reauthRequired: true } });
+    expect(await m.req('PATCH', '/api/v1/projects/shop', { customer: null })).toMatchObject({ status: 403, json: { code: 'reauth_required' } });
+    expect(await m.req('PATCH', '/api/v1/projects/blog', { customer: 'acme', name: 'Blog' })).toMatchObject({ status: 403, json: { code: 'reauth_required' } }); // not even the name
+    expect([await customerOf('blog'), await customerOf('shop')]).toEqual([null, { slug: 'acme', name: 'ACME' }]);
+    expect(await auditOf(w, 'project.update')).toEqual([]);
+    // unknown targets answer before the confirmation is asked for
+    expect((await m.req('PATCH', '/api/v1/projects/blog', { customer: 'nope' })).json.code).toBe('customer_not_found');
+    expect((await m.req('PATCH', '/api/v1/projects/nope', { customer: 'acme' })).json.code).toBe('project_not_found');
+    // no move: no confirmation
+    expect(await m.req('PATCH', '/api/v1/projects/blog', { name: 'Blog' })).toMatchObject({ status: 200, json: { name: 'Blog', customer: null } });
+    expect(await m.req('PATCH', '/api/v1/projects/shop', { customer: 'acme', name: 'Shop' })).toMatchObject({ status: 200, json: { name: 'Shop', customer: { slug: 'acme' } } });
+    expect((await m.req('PATCH', '/api/v1/projects/blog', { customer: null })).status).toBe(200);
+    await m.reauth();
+    expect(await m.req('PATCH', '/api/v1/projects/blog', { customer: 'acme' })).toMatchObject({ status: 200, json: { customer: { slug: 'acme' } } });
+  });
+
+  it('move preview: counts from the extension (zeros without one), the same client is zeros, nothing is written', async () => {
+    const plain = await world();
+    const pm = await plain.as('maintainer');
+    expect(await pm.req('GET', '/api/v1/projects/shop/move-preview?customer=')).toMatchObject({ status: 200, json: { gain: 0, lose: 0, tokens: 0 } });
+
+    const calls: unknown[][] = [];
+    const w = await world('enterprise', { previewProjectMove: async (_ctx, organizationId, projectId, to) => (calls.push([organizationId, projectId, to]), { gain: 2, lose: 1, tokens: 3 }) });
+    const betaId = await beta(w);
+    const m = await w.as('maintainer');
+    const before = await w.db.select().from(auditEvents);
+    expect((await m.req('GET', '/api/v1/projects/shop/move-preview?customer=beta')).json).toEqual({ gain: 2, lose: 1, tokens: 3 });
+    expect((await m.req('GET', '/api/v1/projects/shop/move-preview?customer=')).json).toEqual({ gain: 2, lose: 1, tokens: 3 });
+    expect((await m.req('GET', '/api/v1/projects/shop/move-preview')).json).toEqual({ gain: 2, lose: 1, tokens: 3 }); // no parameter = no client
+    expect(calls).toEqual([[w.org, w.shop.id, betaId], [w.org, w.shop.id, null], [w.org, w.shop.id, null]]);
+    expect((await m.req('GET', '/api/v1/projects/shop/move-preview?customer=acme')).json).toEqual({ gain: 0, lose: 0, tokens: 0 }); // already there
+    expect((await m.req('GET', '/api/v1/projects/blog/move-preview?customer=')).json).toEqual({ gain: 0, lose: 0, tokens: 0 });
+    expect(calls).toHaveLength(3);
+    expect(await m.req('GET', '/api/v1/projects/shop/move-preview?customer=nope')).toMatchObject({ status: 404, json: { code: 'customer_not_found' } });
+    expect(await m.req('GET', '/api/v1/projects/nope/move-preview?customer=beta')).toMatchObject({ status: 404, json: { code: 'project_not_found' } });
+    expect(await w.db.select().from(auditEvents)).toEqual(before);
+    expect((await m.req('GET', '/api/v1/projects')).json.projects.find((p: { slug: string }) => p.slug === 'shop').customer).toEqual({ slug: 'acme', name: 'ACME' });
+  });
+
+  it('move preview: only global project:create on a session – role none (even maintainer of the client), viewer and tokens get 403, a foreign project like a missing one', async () => {
+    const w = await world('enterprise', { previewProjectMove: async () => ({ gain: 1, lose: 1, tokens: 1 }) });
+    await beta(w);
+    await w.grant('maintainer');
+    const v = await w.as('viewer');
+    for (const b of [w.b, v]) {
+      const own = await b.req('GET', '/api/v1/projects/shop/move-preview?customer=beta');
+      expect(own).toMatchObject({ status: 403, json: { code: 'forbidden_permission', permission: 'project:create' } });
+      for (const slug of ['beta-app', 'ghost']) expect((await b.req('GET', `/api/v1/projects/${slug}/move-preview?customer=beta`)).json).toEqual(own.json);
+    }
+    expect(w.b.seen.join('\n')).not.toMatch(/beta-app|Beta s\.r\.o\./);
+    const tok = await w.token({ organizationId: w.org, projectId: w.shop.id, scopes: ['manifest:read'] });
+    expect((await w.call('GET', '/api/v1/projects/shop/move-preview?customer=beta', tok.token)).json.code).toBe('session_required');
   });
 });

@@ -198,7 +198,19 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     return cu;
   };
 
-  /** Rename a project or move it to another customer (or none). */
+  /**
+   * What a move to ?customer=<slug> ('' or absent = no customer) would change: counts only, nothing written. The caller
+   * has global project:create (sees every project and customer), so an unknown customer may say so.
+   */
+  app.get('/api/v1/projects/:p/move-preview', async (c) => {
+    const u = ctx.user(c, 'project:create');
+    const [p] = await projectRows(u.organizationId, c.req.param('p'));
+    if (!p) throw fail(404, 'Project not found', { code: 'project_not_found' });
+    const to = (await customerOf(u.organizationId, c.req.query('customer') || null))?.id ?? null;
+    return c.json(to === p.customerId ? { gain: 0, lose: 0, tokens: 0 } : await ctx.previewProjectMove(u.organizationId, p.id, to));
+  });
+
+  /** Rename a project or move it to another customer (or none) – a move changes who sees it: fresh 2FA first. */
   app.patch('/api/v1/projects/:p', async (c) => {
     const u = ctx.user(c, 'project:create');
     const b = await body(c);
@@ -206,6 +218,7 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     if (!p) throw fail(404, 'Project not found', { code: 'project_not_found' });
     const name = b.name === undefined ? p.name : str(b.name, 'name');
     const customerId = b.customer === undefined ? p.customerId : ((await customerOf(u.organizationId, b.customer))?.id ?? null);
+    if (customerId !== p.customerId) ctx.requireReauth(c);
     await db.update(projects).set({ name, customerId }).where(and(eq(projects.organizationId, u.organizationId), eq(projects.id, p.id)));
     const audit = { organizationId: u.organizationId, ...ctx.actor(c), action: 'project.update', projectId: p.id } as const;
     if (name !== p.name) await ctx.audit({ ...audit, key: 'name', fromVersion: p.name, toVersion: name });

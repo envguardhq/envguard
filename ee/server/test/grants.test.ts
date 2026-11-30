@@ -2,11 +2,11 @@ import { randomUUID } from 'node:crypto';
 import sodium from 'libsodium-wrappers';
 import { and, eq } from 'drizzle-orm';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { auditEvents, customers, roleGrants } from '../../../packages/server/src/db/schema.js';
+import { auditEvents, customers, roleGrants, tokens } from '../../../packages/server/src/db/schema.js';
 import type { EditionInfo, ServerExtension } from '../../../packages/server/src/edition.js';
 import { setup } from '../../../packages/server/test/helpers.js';
 import { admin, browser, code } from '../../../packages/server/test/session.js';
-import { grantRoutes, revokeAfterMove } from '../src/grants.js';
+import { grantRoutes, previewMove, revokeAfterMove } from '../src/grants.js';
 
 beforeAll(async () => {
   await sodium.ready;
@@ -19,6 +19,7 @@ async function world(state: NonNullable<EditionInfo['license']>['state'] = 'vali
     edition: () => ({ edition: ['valid', 'grace', 'expired'].includes(lic.state) ? 'enterprise' : 'community', license: { state: lic.state } }),
     routes: grantRoutes,
     projectAccessChanged: revokeAfterMove,
+    previewProjectMove: previewMove,
   };
   const t = await setup(undefined, undefined, { extension: ext });
   const org = await t.org('A');
@@ -55,6 +56,7 @@ async function world(state: NonNullable<EditionInfo['license']>['state'] = 'vali
   /** Customer ACME owning project shop. */
   const acme = async () => {
     expect((await ab.req('POST', '/api/v1/customers', { slug: 'acme', name: 'ACME' })).status).toBe(201);
+    await reauth(ab, a.secret);
     expect((await ab.req('PATCH', '/api/v1/projects/shop', { customer: 'acme' })).status).toBe(200);
   };
   const ssoGrant = (role: string, on: { projectId: string } | { customerId: string }) =>
@@ -295,6 +297,7 @@ describe('customer grants and role none', () => {
     expect((await w.vb.req('POST', '/api/v1/tokens', { type: 'deploy', project: 'beta', env: 'prod', scopes: ['env:report'] })).status).toBe(403);
     // the admin's own token in shop stays: the admin's access never came from the customer
     const own = await w.ab.req('POST', '/api/v1/tokens', { type: 'deploy', project: 'shop', env: 'prod', scopes: ['env:report'] });
+    await w.reauth(w.ab, w.a.secret);
     expect((await w.ab.req('PATCH', '/api/v1/projects/blog', { customer: 'acme' })).status).toBe(200); // gaining access revokes nothing
     expect((await w.call('GET', '/api/v1/whoami', blog.json.token)).status).toBe(200);
     expect((await w.ab.req('PATCH', '/api/v1/projects/shop', { customer: null })).status).toBe(200);
@@ -302,6 +305,56 @@ describe('customer grants and role none', () => {
     expect((await w.call('GET', '/api/v1/whoami', blog.json.token)).status).toBe(200);
     expect((await w.call('GET', '/api/v1/whoami', own.json.token)).status).toBe(200);
     expect(await w.db.select({ key: auditEvents.key }).from(auditEvents).where(eq(auditEvents.action, 'token.revoke'))).toEqual([{ key: 'grant' }]);
+  });
+
+  /**
+   * gain / lose = users who start / stop seeing the project through grants (as visibleProjectIds): a global role that
+   * reads every project never counts, nor does someone who keeps a direct project grant or holds both clients.
+   * tokens = deploy tokens the move then revokes (revokeBeyond) – also of people who keep seeing the project.
+   */
+  it('move preview: who gains and loses sight of the project through grants, and the deploy tokens the move then revokes', async () => {
+    for (const to of ['beta', null] as const) {
+      const w = await world();
+      await w.none(); // v: role none, maintainer on client acme
+      await w.acme();
+      expect((await w.ab.req('POST', '/api/v1/customers', { slug: 'beta', name: 'Beta' })).status).toBe(201);
+      const [acmeRow] = await w.db.select({ id: customers.id }).from(customers).where(eq(customers.slug, 'acme'));
+      const [betaRow] = await w.db.select({ id: customers.id }).from(customers).where(eq(customers.slug, 'beta'));
+      const acme = { customerId: acmeRow!.id };
+      const beta = { customerId: betaRow!.id };
+      const shop = { projectId: w.shop.id };
+      const person = async (email: string, role: string, grants: [string, object, string?][]) => {
+        await admin(w, w.org, { role, email });
+        const id = (await w.ab.req('GET', '/api/v1/users')).json.users.find((u: { email: string }) => u.email === email).id as string;
+        for (const [r, on, env] of grants) await w.db.insert(roleGrants).values({ organizationId: w.org, userId: id, role: r, env: env ?? null, ...on });
+        return id;
+      };
+      const deploy = (createdByUserId: string, scopes: ('manifest:read' | 'env:report')[]) => w.token({ organizationId: w.org, projectId: w.shop.id, env: 'prod', scopes, createdByUserId });
+      await w.db.insert(roleGrants).values({ organizationId: w.org, userId: w.viewerId, role: 'maintainer', ...acme });
+      await deploy(w.viewerId, ['env:report']); // lost with acme
+      await deploy(w.viewerId, ['manifest:read']); // v keeps nothing: both go
+      await person('gain1@example.com', 'none', [['viewer', beta]]);
+      await person('gain2@example.com', 'none', [['operator', beta, 'prod']]);
+      await person('lose@example.com', 'none', [['operator', acme, 'staging']]);
+      await person('both@example.com', 'none', [['viewer', acme], ['viewer', beta]]); // beta: neither; none: loses
+      const keeps = await person('keeps@example.com', 'none', [['viewer', shop], ['operator', acme]]); // keeps sight, loses operator
+      await deploy(keeps, ['env:report']);
+      const globalViewer = await person('gv@example.com', 'viewer', [['operator', acme]]);
+      await deploy(globalViewer, ['env:report']);
+      await person('other@example.com', 'none', [['maintainer', { projectId: (await w.createProject('other', w.org)).id }]]); // never involved
+
+      const q = `/api/v1/projects/shop/move-preview?customer=${to ?? ''}`;
+      const preview = (await w.ab.req('GET', q)).json;
+      expect(preview, String(to)).toEqual(to === 'beta' ? { gain: 2, lose: 2, tokens: 4 } : { gain: 0, lose: 3, tokens: 4 });
+      // the preview wrote nothing; the move then revokes exactly that many
+      expect(await w.db.select().from(auditEvents).where(eq(auditEvents.action, 'token.revoke'))).toEqual([]);
+      await w.reauth(w.ab, w.a.secret);
+      expect((await w.ab.req('PATCH', '/api/v1/projects/shop', { customer: to })).status).toBe(200);
+      expect(await w.db.select().from(auditEvents).where(eq(auditEvents.action, 'token.revoke'))).toHaveLength(preview.tokens);
+      expect((await w.db.select({ r: tokens.revokedAt }).from(tokens)).filter((t) => t.r !== null)).toHaveLength(preview.tokens);
+      // after the move nothing more to do
+      expect((await w.ab.req('GET', q)).json).toEqual({ gain: 0, lose: 0, tokens: 0 });
+    }
   });
 
   it('role none only in enterprise', async () => {
