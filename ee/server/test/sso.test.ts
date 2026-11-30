@@ -8,52 +8,11 @@ import { setup } from '../../../packages/server/test/helpers.js';
 import { admin, code } from '../../../packages/server/test/session.js';
 import { grantRoutes } from '../src/grants.js';
 import { SSO_PUBLIC, SSO_SIGN_IN, mapGroups, safeReturn, ssoRoutes } from '../src/sso.js';
-import { fakeIdp, type Tweak, type Who } from './fake-idp.js';
+import { ORIGIN, agent, fakeIdp, type Tweak, type Who } from './fake-idp.js';
 
 beforeAll(async () => {
   await sodium.ready;
 });
-const ORIGIN = 'https://envguard.test';
-
-/** A browser with a real cookie jar (the SSO flow cookie and the session cookie live side by side). */
-function agent(app: { request: (input: string, init?: RequestInit) => Response | Promise<Response> }) {
-  const jar = new Map<string, string>();
-  let csrf = '';
-  const seen: string[] = [];
-  async function req(method: string, path: string, body?: unknown) {
-    const res = await app.request(`${ORIGIN}${path}`, {
-      method,
-      headers: {
-        host: 'envguard.test',
-        ...(jar.size ? { cookie: [...jar].map(([k, v]) => `${k}=${v}`).join('; ') } : {}),
-        ...(csrf && method !== 'GET' ? { 'x-csrf-token': csrf } : {}),
-        ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
-      },
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-    });
-    for (const sc of res.headers.getSetCookie()) {
-      const [kv = '', ...attrs] = sc.split(';');
-      const i = kv.indexOf('=');
-      const [k, v] = [kv.slice(0, i), kv.slice(i + 1)];
-      if (!v || attrs.some((a) => /max-age=0/i.test(a.trim()))) jar.delete(k);
-      else jar.set(k, v);
-    }
-    const text = await res.text();
-    seen.push(text, res.headers.get('location') ?? '');
-    return { status: res.status, location: res.headers.get('location') ?? '', json: text && text.startsWith('{') ? (JSON.parse(text) as any) : undefined };
-  }
-  return {
-    req, jar, seen,
-    async refreshCsrf() {
-      csrf = (await req('GET', '/api/v1/auth/me')).json?.csrfToken ?? '';
-    },
-    async login(email: string, password: string, totp: string) {
-      const r = await req('POST', '/api/v1/auth/login', { email, password, code: totp });
-      if (r.status === 200) await this.refreshCsrf();
-      return r;
-    },
-  };
-}
 
 const beforeSync: { run?: (() => Promise<void>) | undefined } = {};
 /** Every audit write in order, and whether it went into a transaction. */
