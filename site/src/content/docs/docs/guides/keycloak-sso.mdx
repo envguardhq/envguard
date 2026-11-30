@@ -96,10 +96,10 @@ For a contractor who should see only one customer's projects. Needs a client (fo
 
 1. In Keycloak create the realm group `customer-acme` and add the contractor. Make sure the *Group Membership* mapper from step 2 puts it in the ID token (claim `groups`, *Full group path* off).
 2. In EnvGuard: **Users → SSO →** your provider **→ Groups → roles → Add rule**: group `customer-acme`, role Maintainer (or Operator, Viewer), client `acme`.
-3. The contractor signs in through Keycloak. The account is created with the role **Assigned only** and a grant on `acme`: they see only ACME's projects, the client picker shows only ACME (and is hidden when ACME is their only client and they see no project without a client), and other customers' projects do not exist for them.
+3. The contractor signs in through Keycloak. The account is created with the role **Assigned only** and a grant on `acme`: they see only ACME's projects, the client picker is hidden (ACME is their only client) unless they also see projects without a client, and other customers' projects do not exist for them.
 4. Remove them from `customer-acme` in Keycloak: the grant is removed at their next sign-in. To cut access immediately, delete the grant under **Users**.
 
-Notes: a person who matches only client rules becomes *Assigned only* (their global role is replaced); a person who also matches a global rule keeps the highest global role and gets the client grants on top. People with an SSO grant sign in only through SSO. They cannot use personal CLI tokens; deploy tokens of ACME's projects (created by a Maintainer) work for CI.
+Notes: a person who matches only client rules becomes *Assigned only* (their global role is replaced); a person who also matches a global rule keeps the highest global role and gets the client grants on top. People with an SSO grant sign in only through SSO. They cannot use personal CLI tokens; deploy tokens of ACME's projects (created by a Maintainer) work for CI. Lowering someone's global role (by hand, or because SSO now maps them to *Assigned only*) does not revoke deploy tokens they created before – revoke the old ones under **Tokens**.
 
 ## When something fails
 

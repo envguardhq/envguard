@@ -88,7 +88,7 @@ Vývojár vybral **A**. A neblokuje B (pozri nižšie).
   3. Po expirácii licencie (Enterprise len na čítanie) synchronizácia granty len odoberá, nikdy nepridáva – zlyhá zatvorene. *Rozhodnutie návrhu.*
 - **Kto má aspoň jeden SSO grant, prihlási sa len cez SSO** – heslo aj passkey sa odmietnu (rovnaká chyba ako pri vynútenom SSO), aby sa granty pri každom prihlásení zosynchronizovali. Platí aj bez celoorganizačného vynútenia SSO. Admin SSO granty nemá (admin grant nedostane), jeho break-glass sa nemení.
 - Odchod zo skupiny sa prejaví pri ďalšom SSO prihlásení; otvorená relácia dovtedy dobehne (max. 12 h) – vývojár to prijal (30. 11. 2026). Okamžite – zmazaním grantu vo webe (vyššie). SCIM skupiny (501) sa nerobia – Keycloak SCIM bez pluginu neposiela.
-- Pravidlo so zmazaným zákazníkom sa ignoruje; UI ho označí.
+- Pravidlo so zmazaným zákazníkom sa ignoruje; UI ho označí. *(Doplnené pri záverečnej revízii 30. 11. 2026: zmazanie zákazníka pravidlá pre neho zo všetkých poskytovateľov odstráni, aby ich znovu založený zákazník s rovnakým slugom nezdedil.)*
 - JIT založenie účtu: ak zhoda len so zákazníckymi pravidlami → účet s rolou `none` a SSO grantmi (dnes by dostal `sso_no_access`).
 - SCIM v Enterprise zakladá účty s rolou `none` (dnes `viewer`); rolu a granty dostanú pri prvom SSO prihlásení zo skupín. Inak by externista s chybne nastaveným claimom skupín ostal Viewer nad všetkými zákazníkmi. *Rozhodnutie návrhu – mení správanie pre existujúce SCIM nasadenia: človek bez zhody so skupinou neuvidí nič namiesto všetkého na čítanie.*
 
