@@ -131,7 +131,7 @@ describe('what a grant allows', () => {
     expect((await w.vb.req('POST', '/api/v1/projects', { slug: 'x' })).status).toBe(403);
     expect((await w.vb.req('GET', '/api/v1/users')).status).toBe(403);
     // the web's menu: grants with what they allow
-    expect((await w.vb.req('GET', '/api/v1/auth/me')).json.grants).toEqual([{ project: 'shop', env: 'prod', role: 'maintainer', permissions: expect.arrayContaining(['vault:write', 'tokens:manage']) }]);
+    expect((await w.vb.req('GET', '/api/v1/auth/me')).json.grants).toEqual([{ project: 'shop', customer: null, env: 'prod', role: 'maintainer', permissions: expect.arrayContaining(['vault:write', 'tokens:manage']) }]);
   });
 
   it('deploy tokens: only for the granted project/environment, only scopes the grant has; personal tokens stay global', async () => {

@@ -1,12 +1,13 @@
 /**
  * Who may do what where (docs/ANALYSIS.md → Prihlásenie do administrácie, Enterprise funkcie).
  * Community: one global role per user (users.role). Enterprise adds role grants for one project or one environment
- * (role_grants); a grant only ever adds to the global role. Some permissions exist only globally.
+ * (role_grants) for one project, one environment or a whole customer (all its projects, also later ones); a grant only
+ * ever adds to the global role. Some permissions exist only globally.
  */
-import { and, eq, isNotNull } from 'drizzle-orm';
-import { ROLE_PERMISSIONS } from './auth.js';
+import { and, eq, or } from 'drizzle-orm';
+import { ROLE_PERMISSIONS, type Principal } from './auth.js';
 import type { Db } from './db/client.js';
-import { projects, roleGrants, type GrantRole } from './db/schema.js';
+import { customers, projects, roleGrants, type GrantRole } from './db/schema.js';
 
 /** "In at least one environment of the project" – for lists, which then filter row by row with `can`. */
 export const ANY_ENV = Symbol('any environment');
@@ -22,6 +23,9 @@ export interface Grant {
   /** null = every environment of the project */
   env: string | null;
   role: GrantRole;
+  /** Set when the grant was given to a customer and expanded into this project. */
+  customerId: string | null;
+  source: 'manual' | 'sso';
 }
 
 const covers = (g: Grant, env: EnvScope) => g.env === null || (env !== undefined && (env === ANY_ENV || g.env === env));
@@ -42,21 +46,45 @@ export function effectivePermissions(global: ReadonlySet<string>, grants: readon
   return out;
 }
 
-/** A user's grants (one project or all). Call only when the server runs as Enterprise – Community ignores grants. */
+/** A grant lands on a project directly (project_id) or through the customer the project belongs to (customer_id). */
+const reachesProject = or(eq(projects.id, roleGrants.projectId), eq(projects.customerId, roleGrants.customerId));
+const projectJoin = and(eq(projects.organizationId, roleGrants.organizationId), reachesProject);
+
+/** A user's grants (one project or all), customer grants expanded to one per project. Call only when the server runs as Enterprise – Community ignores grants. */
 export async function loadGrants(db: Db, organizationId: string, userId: string, projectId?: string): Promise<Grant[]> {
   const rows = await db
-    .select({ id: roleGrants.id, projectId: roleGrants.projectId, env: roleGrants.env, role: roleGrants.role })
+    .select({ id: roleGrants.id, projectId: projects.id, env: roleGrants.env, role: roleGrants.role, customerId: roleGrants.customerId, source: roleGrants.source })
     .from(roleGrants)
-    .where(and(eq(roleGrants.organizationId, organizationId), eq(roleGrants.userId, userId), isNotNull(roleGrants.projectId), ...(projectId ? [eq(roleGrants.projectId, projectId)] : [])));
+    .innerJoin(projects, projectJoin)
+    .where(and(eq(roleGrants.organizationId, organizationId), eq(roleGrants.userId, userId), ...(projectId ? [eq(projects.id, projectId)] : [])));
   return rows as Grant[];
 }
 
-/** Grants with project slugs – for /auth/me and the web. */
+/** Grants with project (and customer) slugs, customer grants expanded – for /auth/me and the web. */
 export async function grantsWithSlugs(db: Db, organizationId: string, userId: string) {
   return db
-    .select({ id: roleGrants.id, project: projects.slug, env: roleGrants.env, role: roleGrants.role })
+    .select({ id: roleGrants.id, project: projects.slug, customer: customers.slug, env: roleGrants.env, role: roleGrants.role })
     .from(roleGrants)
-    .innerJoin(projects, and(eq(projects.organizationId, roleGrants.organizationId), eq(projects.id, roleGrants.projectId)))
+    .innerJoin(projects, projectJoin)
+    .leftJoin(customers, and(eq(customers.organizationId, roleGrants.organizationId), eq(customers.id, roleGrants.customerId)))
     .where(and(eq(roleGrants.organizationId, organizationId), eq(roleGrants.userId, userId)))
     .orderBy(projects.slug, roleGrants.env);
+}
+
+/** The grants as stored (a customer grant stays one row) – for the grants panel. */
+export async function grantRows(db: Db, organizationId: string, userId: string) {
+  return db
+    .select({ id: roleGrants.id, project: projects.slug, customer: customers.slug, env: roleGrants.env, role: roleGrants.role, source: roleGrants.source })
+    .from(roleGrants)
+    .leftJoin(projects, and(eq(projects.organizationId, roleGrants.organizationId), eq(projects.id, roleGrants.projectId)))
+    .leftJoin(customers, and(eq(customers.organizationId, roleGrants.organizationId), eq(customers.id, roleGrants.customerId)))
+    .where(and(eq(roleGrants.organizationId, organizationId), eq(roleGrants.userId, userId)))
+    .orderBy(projects.slug, customers.slug, roleGrants.env);
+}
+
+/** Projects the user may see at all: 'all' with a global manifest:read, else those reached by a grant (none in Community). */
+export async function visibleProjectIds(db: Db, principal: Principal, enterprise: boolean): Promise<Set<string> | 'all'> {
+  if (principal.permissions.has('manifest:read')) return 'all';
+  if (!enterprise || principal.kind !== 'user') return new Set();
+  return new Set((await loadGrants(db, principal.organizationId, principal.id)).map((g) => g.projectId));
 }

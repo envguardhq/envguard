@@ -5,7 +5,7 @@
 import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import {
-  ENV, GRANT_ROLES, ROLE_PERMISSIONS, UUID, effectivePermissions, fail, findProject, grantsWithSlugs, loadGrants, roleGrants, tokens, users,
+  ENV, GRANT_ROLES, ROLE_PERMISSIONS, UUID, effectivePermissions, fail, findProject, grantRows, loadGrants, roleGrants, tokens, users,
   type AppCtx, type Ctx, type Env, type GrantRole,
 } from '@envguardhq/server';
 import { requireEnterprise, requireWritable } from './guard.js';
@@ -50,7 +50,7 @@ export function grantRoutes(app: Hono<Env>, ctx: AppCtx) {
     const u = ctx.user(c, 'users:manage');
     requireEnterprise(ctx);
     const target = await userOf(ctx, c, u.organizationId);
-    return c.json({ grants: await grantsWithSlugs(db, u.organizationId, target.id) });
+    return c.json({ grants: await grantRows(db, u.organizationId, target.id) });
   });
 
   /** Sets the role for one scope (project, or project + environment): creates the grant or changes its role. */

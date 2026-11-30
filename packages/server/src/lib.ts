@@ -5,7 +5,7 @@ export type { EditionInfo, Intercepted, LicenseInfo, LicenseProblem, LicenseStat
 // building blocks for Enterprise routes (ee/server) – the same checks and tables the core uses
 export { fail, ENV, UUID, type AppCtx, type Ctx, type Env, type ProjectAccess } from './http.js';
 export { findProject } from './admin.js';
-export { ANY_ENV, GLOBAL_ONLY, effectivePermissions, grantAllows, grantsWithSlugs, loadGrants, type Grant } from './access.js';
+export { ANY_ENV, GLOBAL_ONLY, effectivePermissions, grantAllows, grantRows, grantsWithSlugs, loadGrants, visibleProjectIds, type Grant } from './access.js';
 export { ROLE_PERMISSIONS } from './auth.js';
 export { GRANT_ROLES, projects, roleGrants, users, type GrantRole } from './db/schema.js';
 export { MAX_MS, SESSION_COOKIE, createSession, hashPassword, sessionPrincipal } from './auth.js';
