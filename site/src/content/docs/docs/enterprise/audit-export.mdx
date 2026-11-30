@@ -40,7 +40,7 @@ In the web UI, as admin: **System → Audit export (SIEM) → Add export**.
       "actor": { "type": "token", "id": "0192f3c6-…", "email": null },
       "targetId": null,
       "project": "shop-backend",
-      "customer": "acme",
+      "customer": null,
       "env": "prod",
       "key": null,
       "fromVersion": "1.2.0",
@@ -50,6 +50,8 @@ In the web UI, as admin: **System → Audit export (SIEM) → Add export**.
   ]
 }
 ```
+
+`project` and `customer` are short names or `null`. `customer` is set on client events: client grants, creating, renaming and deleting a client, and moving a project to a client (the new one). It is `null` for other project events and for a client that has since been deleted.
 
 ## Verify the signature
 
