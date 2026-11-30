@@ -10,6 +10,9 @@ coverage/
 !.env.example
 .envguardrc.local
 
+# the npm page: made from README.md at publish (scripts/npm-readme.mjs)
+packages/cli/README.md
+
 # scratch output (ui:shot screenshots, demo data)
 tmp/
 .claude/worktrees/

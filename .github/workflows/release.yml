@@ -197,5 +197,6 @@ jobs:
           test "$(node packages/cli/dist/index.js --version)" = "$VERSION" # the bundle carries the released version
           npm install -g npm@^11.5.1 # trusted publishing needs npm 11.5.1+
           mkdir -p out
+          node scripts/npm-readme.mjs "v${VERSION}" # the npm page = the repository README, paths at this tag
           pnpm --filter @envguardhq/cli pack --pack-destination "$PWD/out"
           npm publish ./out/envguardhq-cli-*.tgz --access public # ./ – without it npm reads out/x as a GitHub repo

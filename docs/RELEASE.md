@@ -20,10 +20,13 @@ build zastaví. Web má v menu aj na prihlásení odkaz na zdrojový kód (AGPL-
 
 Na npm ide len `@envguardhq/cli` (scope `@envguard` patrí inému projektu). `core` je zbalený v `dist/index.js` (esbuild)
 a sám sa nepublikuje (`private`) – jeho API tak nie je verejný záväzok. Publikuje job `npm` cez **trusted publishing**
-(OIDC, bez tokenu, npm pridá provenance). Prvé nastavenie:
+(OIDC, bez tokenu, npm pridá provenance). Stránka balíka na npm je README repa: job ho pred `pack` skopíruje do
+`packages/cli/README.md` (`node scripts/npm-readme.mjs vX.Y.Z`, súbor nie je v gite) a relatívne cesty nasmeruje na tag
+vydania – obrázky na raw.githubusercontent.com, súbory na github.com. README na npm sa zmení až s ďalšou verziou.
+Prvé nastavenie:
 
 1. Prvé publikovanie ručne (trusted publisher sa nastavuje pri existujúcom balíku): po vydaní, na commite s tagom,
-   `pnpm install && pnpm build`, potom `pnpm --filter @envguardhq/cli publish --no-git-checks`. Potrebuje `npm login` a 2FA.
+   `pnpm install && pnpm build && node scripts/npm-readme.mjs vX.Y.Z`, potom `pnpm --filter @envguardhq/cli publish --no-git-checks`. Potrebuje `npm login` a 2FA.
 2. npmjs.com → `@envguardhq/cli` → Settings → **Trusted publisher** → GitHub Actions: organizácia `envguardhq`, repo
    `envguard`, workflow `release.yml`.
 3. Repo premenná `NPM_PUBLISH=true` (`gh variable set NPM_PUBLISH -R envguardhq/envguard --body true`). Odvtedy každý
