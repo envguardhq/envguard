@@ -74,6 +74,18 @@ describe('device sign-in (envguard login --device)', () => {
     expect((await browser(c).req('POST', '/api/v1/auth/device', {})).json.code).toBe('enterprise_required');
   });
 
+  it('role none cannot approve a device login', async () => {
+    const w = await world();
+    const n = await admin(w, w.org, { role: 'none', email: 'n@example.com' });
+    const nb = browser(w);
+    await nb.login(n.email, n.password, code(n.secret, w.clock.now));
+    w.clock.now = new Date(w.clock.now.getTime() + 31_000);
+    expect((await nb.req('POST', '/api/v1/auth/reauth', { code: code(n.secret, w.clock.now) })).status).toBe(200);
+    const s = await w.start();
+    expect(await nb.req('POST', '/api/v1/auth/device/approve', { userCode: s.userCode })).toMatchObject({ status: 403, json: { code: 'cli_role_none' } });
+    expect((await w.poll(s.deviceCode)).json.code).toBe('authorization_pending');
+  });
+
   it('a user who has not finished the account setup (temporary password) cannot approve a device', async () => {
     const w = await world();
     const s = await w.start();

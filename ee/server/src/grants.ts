@@ -1,11 +1,11 @@
 /**
- * Per-project / per-environment roles (docs/ANALYSIS.md → Enterprise funkcie). A grant only adds to the user's global
+ * Per-project / per-environment / per-customer roles (docs/ANALYSIS.md → Enterprise funkcie). A grant only adds to the user's global
  * role; the core applies grants in ctx.project (packages/server/src/access.ts). Managing them: users:manage + reauth.
  */
-import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import {
-  ENV, GRANT_ROLES, ROLE_PERMISSIONS, UUID, effectivePermissions, fail, findProject, grantRows, loadGrants, roleGrants, tokens, users,
+  ENV, GRANT_ROLES, ROLE_PERMISSIONS, UUID, effectivePermissions, fail, findCustomer, findProject, grantRows, loadGrants, projects, roleGrants, tokens, users,
   type AppCtx, type Ctx, type Env, type GrantRole,
 } from '@envguardhq/server';
 import { requireEnterprise, requireWritable } from './guard.js';
@@ -20,31 +20,59 @@ const userOf = async (ctx: AppCtx, c: Ctx, organizationId: string) => {
 /** Scopes whose routes check the token's environment (same set as the core's token creation). */
 const ENV_SCOPES = new Set(['env:report', 'env:read', 'vault:read']);
 
+type User = { id: string; role: string };
+
+/**
+ * SEC-42: deploy tokens the user minted through a grant must not outlive it. After a grant is removed or lowered (or
+ * a project left the customer it was granted through), every deploy token of this user in the project that now needs
+ * more than the user may do is revoked.
+ */
+export async function revokeBeyond(ctx: AppCtx, c: Ctx, organizationId: string, user: User, projectId: string): Promise<number> {
+  const { db } = ctx;
+  const grants = await loadGrants(db, organizationId, user.id, projectId);
+  const global = new Set(ROLE_PERMISSIONS[user.role as keyof typeof ROLE_PERMISSIONS] ?? []);
+  const rows = await db
+    .select({ id: tokens.id, scopes: tokens.scopes, env: tokens.env })
+    .from(tokens)
+    .where(and(eq(tokens.organizationId, organizationId), eq(tokens.projectId, projectId), eq(tokens.createdByUserId, user.id), eq(tokens.type, 'deploy'), isNull(tokens.revokedAt)));
+  let n = 0;
+  for (const t of rows) {
+    const atEnv = effectivePermissions(global, grants, projectId, t.env ?? undefined);
+    const atProject = effectivePermissions(global, grants, projectId, undefined);
+    if ((t.scopes as string[]).every((x) => (ENV_SCOPES.has(x) && t.env ? atEnv : atProject).has(x))) continue;
+    await db.update(tokens).set({ revokedAt: ctx.now() }).where(and(eq(tokens.organizationId, organizationId), eq(tokens.id, t.id)));
+    await ctx.audit({ organizationId, ...ctx.actor(c), action: 'token.revoke', targetId: t.id, projectId, env: t.env, key: 'grant' });
+    n++;
+  }
+  return n;
+}
+
+/** revokeBeyond for every project of a customer (a customer grant was removed or lowered). */
+export async function revokeBeyondCustomer(ctx: AppCtx, c: Ctx, organizationId: string, user: User, customerId: string): Promise<number> {
+  const ps = await ctx.db.select({ id: projects.id }).from(projects).where(and(eq(projects.organizationId, organizationId), eq(projects.customerId, customerId)));
+  let n = 0;
+  for (const p of ps) n += await revokeBeyond(ctx, c, organizationId, user, p.id);
+  return n;
+}
+
+/**
+ * The extension hook after a project changed its customer: everyone with a grant on the project or on its former or
+ * new customer gets revokeBeyond there (only the former customer's people can have lost access).
+ */
+export async function revokeAfterMove(ctx: AppCtx, c: Ctx, organizationId: string, projectId: string, formerCustomerId: string | null): Promise<void> {
+  const [p] = await ctx.db.select({ customerId: projects.customerId }).from(projects).where(and(eq(projects.organizationId, organizationId), eq(projects.id, projectId)));
+  const cids = [formerCustomerId, p?.customerId ?? null].filter((x): x is string => x !== null);
+  const reach = cids.length ? or(eq(roleGrants.projectId, projectId), inArray(roleGrants.customerId, cids)) : eq(roleGrants.projectId, projectId);
+  const people = await ctx.db
+    .selectDistinct({ id: users.id, role: users.role })
+    .from(roleGrants)
+    .innerJoin(users, and(eq(users.organizationId, roleGrants.organizationId), eq(users.id, roleGrants.userId)))
+    .where(and(eq(roleGrants.organizationId, organizationId), reach));
+  for (const u of people) await revokeBeyond(ctx, c, organizationId, u, projectId);
+}
+
 export function grantRoutes(app: Hono<Env>, ctx: AppCtx) {
   const { db } = ctx;
-
-  /**
-   * SEC-42: deploy tokens the user minted through a grant must not outlive it. After a grant is removed or lowered,
-   * every deploy token of this user in the project that now needs more than the user may do is revoked.
-   */
-  async function revokeBeyond(c: Ctx, organizationId: string, user: { id: string; role: string }, projectId: string): Promise<number> {
-    const grants = await loadGrants(db, organizationId, user.id, projectId);
-    const global = new Set(ROLE_PERMISSIONS[user.role as keyof typeof ROLE_PERMISSIONS] ?? []);
-    const rows = await db
-      .select({ id: tokens.id, scopes: tokens.scopes, env: tokens.env })
-      .from(tokens)
-      .where(and(eq(tokens.organizationId, organizationId), eq(tokens.projectId, projectId), eq(tokens.createdByUserId, user.id), eq(tokens.type, 'deploy'), isNull(tokens.revokedAt)));
-    let n = 0;
-    for (const t of rows) {
-      const atEnv = effectivePermissions(global, grants, projectId, t.env ?? undefined);
-      const atProject = effectivePermissions(global, grants, projectId, undefined);
-      if ((t.scopes as string[]).every((x) => (ENV_SCOPES.has(x) && t.env ? atEnv : atProject).has(x))) continue;
-      await db.update(tokens).set({ revokedAt: ctx.now() }).where(and(eq(tokens.organizationId, organizationId), eq(tokens.id, t.id)));
-      await ctx.audit({ organizationId, ...ctx.actor(c), action: 'token.revoke', targetId: t.id, projectId, env: t.env, key: 'grant' });
-      n++;
-    }
-    return n;
-  }
 
   app.get('/api/v1/users/:id/grants', async (c) => {
     const u = ctx.user(c, 'users:manage');
@@ -53,7 +81,10 @@ export function grantRoutes(app: Hono<Env>, ctx: AppCtx) {
     return c.json({ grants: await grantRows(db, u.organizationId, target.id) });
   });
 
-  /** Sets the role for one scope (project, or project + environment): creates the grant or changes its role. */
+  /**
+   * Sets the role for one scope (project, project + environment, or a whole customer – optionally one environment of
+   * each of its projects): creates the manual grant or changes its role. An SSO grant on the same scope is left alone.
+   */
   app.put('/api/v1/users/:id/grants', async (c) => {
     const u = ctx.user(c, 'users:manage');
     requireWritable(ctx);
@@ -61,14 +92,32 @@ export function grantRoutes(app: Hono<Env>, ctx: AppCtx) {
     const target = await userOf(ctx, c, u.organizationId);
     const b = (await c.req.json().catch(() => undefined)) as Record<string, unknown> | undefined;
     if (!b || typeof b !== 'object' || Array.isArray(b)) throw fail(400, 'Body must be a JSON object', { code: 'body_invalid' });
-    const p = typeof b.project === 'string' ? await findProject(db, u.organizationId, b.project) : undefined;
-    if (!p) throw fail(404, 'Project not found', { code: 'project_not_found' });
+    const given = (v: unknown) => v !== undefined && v !== null && v !== '';
+    if (given(b.project) === given(b.customer)) throw fail(400, 'Give exactly one of project or customer', { code: 'grant_target_invalid' });
+    let on: { projectId: string } | { customerId: string };
+    let out: { project: string } | { customer: string };
+    if (given(b.project)) {
+      const p = typeof b.project === 'string' ? await findProject(db, u.organizationId, b.project) : undefined;
+      if (!p) throw fail(404, 'Project not found', { code: 'project_not_found' });
+      on = { projectId: p.id };
+      out = { project: p.slug };
+    } else {
+      const cu = typeof b.customer === 'string' ? await findCustomer(db, u.organizationId, b.customer) : undefined;
+      if (!cu) throw fail(404, 'Customer not found', { code: 'customer_not_found' });
+      on = { customerId: cu.id };
+      out = { customer: cu.slug };
+    }
     const env = b.env === undefined || b.env === null || b.env === '' ? null : b.env;
     if (env !== null && (typeof env !== 'string' || !ENV.test(env))) throw fail(400, 'Environment name: letters, digits, . _ -', { code: 'invalid_env' });
     if (typeof b.role !== 'string' || !(GRANT_ROLES as readonly string[]).includes(b.role)) throw fail(400, `role: one of ${GRANT_ROLES.join(', ')}`, { code: 'grant_role_invalid' });
     const role = b.role as GrantRole;
     if (target.role === 'admin') throw fail(409, 'An admin already has every permission everywhere', { code: 'grant_user_admin' });
-    const scope = and(eq(roleGrants.organizationId, u.organizationId), eq(roleGrants.userId, target.id), eq(roleGrants.projectId, p.id), env === null ? sql`${roleGrants.env} is null` : eq(roleGrants.env, env));
+    const scope = and(
+      eq(roleGrants.organizationId, u.organizationId), eq(roleGrants.userId, target.id), eq(roleGrants.source, 'manual'),
+      'projectId' in on ? eq(roleGrants.projectId, on.projectId) : eq(roleGrants.customerId, on.customerId),
+      env === null ? sql`${roleGrants.env} is null` : eq(roleGrants.env, env),
+    );
+    const ids = { projectId: 'projectId' in on ? on.projectId : null, customerId: 'customerId' in on ? on.customerId : null };
     const at = ctx.now();
     await ctx.prepareAudit(at);
     const result = await db.transaction(async (tx) => {
@@ -76,14 +125,16 @@ export function grantRoutes(app: Hono<Env>, ctx: AppCtx) {
       if (old?.role === role) return { id: old.id, changed: false };
       const id = old
         ? (await tx.update(roleGrants).set({ role }).where(scope).returning({ id: roleGrants.id }))[0]?.id
-        : (await tx.insert(roleGrants).values({ organizationId: u.organizationId, userId: target.id, projectId: p.id, env, role, createdByUserId: u.id }).returning({ id: roleGrants.id }))[0]?.id;
-      await ctx.audit({ organizationId: u.organizationId, occurredAt: at, ...ctx.actor(c), action: 'grant.set', targetId: target.id, projectId: p.id, env, fromVersion: old?.role ?? null, toVersion: role }, tx);
+        : (await tx.insert(roleGrants).values({ organizationId: u.organizationId, userId: target.id, ...on, env, role, createdByUserId: u.id }).returning({ id: roleGrants.id }))[0]?.id;
+      await ctx.audit({ organizationId: u.organizationId, occurredAt: at, ...ctx.actor(c), action: 'grant.set', targetId: target.id, ...ids, env, fromVersion: old?.role ?? null, toVersion: role }, tx);
       return { id, changed: true };
     });
-    const revoked = result.changed ? await revokeBeyond(c, u.organizationId, target, p.id) : 0; // a lowered role
-    return c.json({ id: result.id, project: p.slug, env, role, changed: result.changed, revokedTokens: revoked });
+    // a lowered role
+    const revoked = !result.changed ? 0 : 'projectId' in on ? await revokeBeyond(ctx, c, u.organizationId, target, on.projectId) : await revokeBeyondCustomer(ctx, c, u.organizationId, target, on.customerId);
+    return c.json({ id: result.id, ...out, env, role, changed: result.changed, revokedTokens: revoked });
   });
 
+  /** Removes a project or customer grant, manual or from SSO (SSO gives it back at the next sign-in only while the group still matches). */
   app.delete('/api/v1/users/:id/grants/:grant', async (c) => {
     const u = ctx.user(c, 'users:manage');
     requireWritable(ctx, true);
@@ -93,11 +144,12 @@ export function grantRoutes(app: Hono<Env>, ctx: AppCtx) {
     const [row] = UUID.test(grant)
       ? await db
           .delete(roleGrants)
-          .where(and(eq(roleGrants.organizationId, u.organizationId), eq(roleGrants.userId, target.id), eq(roleGrants.id, grant), isNotNull(roleGrants.projectId)))
-          .returning({ projectId: roleGrants.projectId, env: roleGrants.env, role: roleGrants.role })
+          .where(and(eq(roleGrants.organizationId, u.organizationId), eq(roleGrants.userId, target.id), eq(roleGrants.id, grant)))
+          .returning({ projectId: roleGrants.projectId, customerId: roleGrants.customerId, env: roleGrants.env, role: roleGrants.role })
       : [];
-    if (!row?.projectId) throw fail(404, 'Grant not found', { code: 'grant_not_found' });
-    await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'grant.remove', targetId: target.id, projectId: row.projectId, env: row.env, fromVersion: row.role });
-    return c.json({ removed: true, revokedTokens: await revokeBeyond(c, u.organizationId, target, row.projectId) });
+    if (!row) throw fail(404, 'Grant not found', { code: 'grant_not_found' });
+    await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'grant.remove', targetId: target.id, projectId: row.projectId, customerId: row.customerId, env: row.env, fromVersion: row.role });
+    const revoked = row.projectId ? await revokeBeyond(ctx, c, u.organizationId, target, row.projectId) : await revokeBeyondCustomer(ctx, c, u.organizationId, target, row.customerId as string);
+    return c.json({ removed: true, revokedTokens: revoked });
   });
 }

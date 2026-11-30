@@ -214,4 +214,35 @@ describe('customers API', () => {
     expect((await m.req('GET', '/api/v1/audit?customer=nope')).json.code).toBe('customer_not_found');
     // approvals (Enterprise route): ee/server/test/approvals.test.ts
   });
+
+  it('the org-wide audit names the customer; the project audit never does', async () => {
+    const w = await world();
+    const m = await w.as('maintainer');
+    await m.req('PATCH', '/api/v1/projects/blog', { customer: 'acme' });
+    const all = (await m.req('GET', '/api/v1/audit?action=project.update')).json.events;
+    expect(all.map((e: { project: string; customer: string | null }) => [e.project, e.customer])).toEqual([['blog', 'acme']]);
+    const own = (await m.req('GET', '/api/v1/projects/blog/audit')).json.events;
+    expect(own).toHaveLength(1);
+    expect('customer' in own[0]).toBe(false);
+    expect(JSON.stringify(own)).not.toContain('acme');
+  });
+
+  it('audit by customer lists projects moved to and away from it', async () => {
+    const w = await world();
+    const m = await w.as('maintainer');
+    await m.req('PATCH', '/api/v1/projects/blog', { customer: 'acme' });
+    await m.req('PATCH', '/api/v1/projects/blog', { customer: null });
+    const r = await m.req('GET', '/api/v1/audit?customer=acme&action=project.update');
+    expect(r.json.events.map((e: { project: string; fromVersion: string | null; toVersion: string | null }) => [e.project, e.fromVersion, e.toVersion])).toEqual([
+      ['blog', w.customerId, null],
+      ['blog', null, w.customerId],
+    ]);
+  });
+
+  it('customer.update records the old and the new name', async () => {
+    const w = await world();
+    const m = await w.as('maintainer');
+    await m.req('PATCH', '/api/v1/customers/acme', { name: 'ACME Corp' });
+    expect(await auditOf(w, 'customer.update')).toMatchObject([{ customerId: w.customerId, fromVersion: 'ACME', toVersion: 'ACME Corp' }]);
+  });
 });

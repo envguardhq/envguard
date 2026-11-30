@@ -58,7 +58,7 @@ export function customerRoutes(app: Hono<Env>, ctx: AppCtx) {
     const cu = await found(u.organizationId, c.req.param('slug'));
     const name = str(b.name, 'name');
     await db.update(customers).set({ name }).where(and(eq(customers.organizationId, u.organizationId), eq(customers.id, cu.id)));
-    await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'customer.update', customerId: cu.id });
+    await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'customer.update', customerId: cu.id, fromVersion: cu.name, toVersion: name });
     return c.json({ slug: cu.slug, name });
   });
 

@@ -12,8 +12,6 @@ import { auditRetentionDays } from '../edition.js';
 import { ANY_ENV, effectivePermissions, grantAllows, visibleProjectIds, type Grant } from '../access.js';
 
 export const SLUG = /^[a-z0-9][a-z0-9._-]{0,99}$/;
-/** 'none' is not assignable yet (Enterprise-only, added with the customers API). */
-const ASSIGNABLE_ROLES: readonly Role[] = ROLES.filter((r) => r !== 'none');
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export async function body(c: Ctx): Promise<Record<string, unknown>> {
@@ -29,7 +27,16 @@ export const str = (v: unknown, name: string, max = 200): string => {
 export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
   const { db } = ctx;
 
-  async function listAudit(c: Ctx, organizationId: string, ...filters: SQL[]) {
+  /** 'none' (only what grants give) exists only in Enterprise – Community ignores grants, so it would see nothing. */
+  const assignableRoles = (): readonly Role[] => (ctx.edition().edition === 'enterprise' ? ROLES : ROLES.filter((r) => r !== 'none'));
+  const checkRole = (role: unknown): Role => {
+    if (!(ROLES as readonly unknown[]).includes(role)) throw fail(400, `role must be one of ${assignableRoles().join(', ')}`, { code: 'role_invalid' });
+    if (!assignableRoles().includes(role as Role)) throw fail(400, 'The role none needs Enterprise', { code: 'role_requires_enterprise' });
+    return role as Role;
+  };
+
+  /** withCustomer: the customer's slug – only for the org-wide audit (a project's readers may not see its customer). */
+  async function listAudit(c: Ctx, organizationId: string, withCustomer: boolean, ...filters: SQL[]) {
     const where: SQL[] = [eq(auditEvents.organizationId, organizationId), ...filters];
     const action = c.req.query('action');
     if (action !== undefined && action !== '') {
@@ -53,6 +60,7 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
         action: auditEvents.action,
         targetId: auditEvents.targetId,
         projectId: auditEvents.projectId,
+        customerId: auditEvents.customerId,
         env: auditEvents.env,
         key: auditEvents.key,
         fromVersion: auditEvents.fromVersion,
@@ -66,23 +74,26 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     // readable names for the web: users by e-mail, tokens by name, projects by slug
     const ids = [...new Set(events.flatMap((e) => [e.actorId, e.targetId]).filter((x): x is string => !!x))];
     const pids = [...new Set(events.map((e) => e.projectId).filter((x): x is string => !!x))];
-    const [us, ts, ps] = await Promise.all([
+    const cids = withCustomer ? [...new Set(events.map((e) => e.customerId).filter((x): x is string => !!x))] : [];
+    const [us, ts, ps, cs] = await Promise.all([
       ids.length ? db.select({ id: users.id, label: users.email }).from(users).where(and(eq(users.organizationId, organizationId), inArray(users.id, ids))) : [],
       ids.length ? db.select({ id: tokens.id, label: tokens.name }).from(tokens).where(and(eq(tokens.organizationId, organizationId), inArray(tokens.id, ids))) : [],
       pids.length ? db.select({ id: projects.id, label: projects.slug }).from(projects).where(and(eq(projects.organizationId, organizationId), inArray(projects.id, pids))) : [],
+      cids.length ? db.select({ id: customers.id, label: customers.slug }).from(customers).where(and(eq(customers.organizationId, organizationId), inArray(customers.id, cids))) : [],
     ]);
-    const label = new Map([...us, ...ts, ...ps].map((r) => [r.id, r.label]));
-    return events.map(({ projectId: pid, ...e }) => ({
+    const label = new Map([...us, ...ts, ...ps, ...cs].map((r) => [r.id, r.label]));
+    return events.map(({ projectId: pid, customerId: cid, ...e }) => ({
       ...e,
       actorLabel: e.actorId ? (label.get(e.actorId) ?? null) : null,
       targetLabel: e.targetId ? (label.get(e.targetId) ?? null) : null,
       project: pid ? (label.get(pid) ?? null) : null,
+      ...(withCustomer ? { customer: cid ? (label.get(cid) ?? null) : null } : {}),
     }));
   }
 
   app.get('/api/v1/projects/:p/audit', async (c) => {
     const p = await ctx.project(c, 'audit:read');
-    return c.json({ project: p.slug, events: await listAudit(c, p.organizationId, eq(auditEvents.projectId, p.id)) });
+    return c.json({ project: p.slug, events: await listAudit(c, p.organizationId, false, eq(auditEvents.projectId, p.id)) });
   });
 
   app.get('/api/v1/audit', async (c) => {
@@ -98,11 +109,13 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     if (customer) {
       const cu = await findCustomer(db, u.organizationId, customer);
       if (!cu) throw fail(404, 'Customer not found', { code: 'customer_not_found' });
-      // events of its projects (as they are now) and those about the customer itself (customer.*, its grants, moves)
+      // events of its projects (as they are now) and those about the customer itself (customer.*, its grants, moves to
+      // it and away from it – a move records the customer ids in from/to)
       const its = db.select({ id: projects.id }).from(projects).where(and(eq(projects.organizationId, u.organizationId), eq(projects.customerId, cu.id)));
-      filters.push(or(inArray(auditEvents.projectId, its), eq(auditEvents.customerId, cu.id)) as SQL);
+      const moved = and(eq(auditEvents.action, 'project.update'), eq(auditEvents.key, 'customer'), or(eq(auditEvents.fromVersion, cu.id), eq(auditEvents.toVersion, cu.id)));
+      filters.push(or(inArray(auditEvents.projectId, its), eq(auditEvents.customerId, cu.id), moved) as SQL);
     }
-    return c.json({ events: await listAudit(c, u.organizationId, ...filters) });
+    return c.json({ events: await listAudit(c, u.organizationId, true, ...filters) });
   });
 
   /** Who the caller is (used by `envguard login` to check a token). No secrets. */
@@ -199,7 +212,7 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     if (customerId !== p.customerId) {
       // ids, not slugs: readers of this project's audit must not learn the name of a customer they cannot see
       await ctx.audit({ ...audit, customerId, key: 'customer', fromVersion: p.customerId, toVersion: customerId });
-      await ctx.projectAccessChanged(c, u.organizationId, p.id);
+      await ctx.projectAccessChanged(c, u.organizationId, p.id, p.customerId);
     }
     const [r] = await projectRows(u.organizationId, p.slug);
     const { slug, name: n, customer } = projectView(r as ProjectRow);
@@ -225,7 +238,7 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     // SEC-25: how many passkeys each user has (a reset of password or 2FA removes them)
     const keys = await db.select({ userId: passkeys.userId, n: count() }).from(passkeys).where(eq(passkeys.organizationId, u.organizationId)).groupBy(passkeys.userId);
     const keysOf = new Map(keys.map((k) => [k.userId, k.n]));
-    return c.json({ users: rows.map((r) => ({ ...userView(r), passkeys: keysOf.get(r.id) ?? 0 })), roles: ASSIGNABLE_ROLES.map((r) => ({ role: r, permissions: ROLE_PERMISSIONS[r] })) });
+    return c.json({ users: rows.map((r) => ({ ...userView(r), passkeys: keysOf.get(r.id) ?? 0 })), roles: assignableRoles().map((r) => ({ role: r, permissions: ROLE_PERMISSIONS[r] })) });
   });
 
   app.post('/api/v1/users', async (c) => {
@@ -234,8 +247,7 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     const b = await body(c);
     const email = str(b.email, 'email').toLowerCase();
     if (!EMAIL.test(email)) throw fail(400, 'email is not an e-mail address', { code: 'email_invalid' });
-    const role = b.role as Role;
-    if (!ASSIGNABLE_ROLES.includes(role)) throw fail(400, `role must be one of ${ASSIGNABLE_ROLES.join(', ')}`, { code: 'role_invalid' });
+    const role = checkRole(b.role);
     const password = temporaryPassword();
     let row;
     try {
@@ -269,9 +281,9 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     }
     const set: Partial<typeof users.$inferInsert> = {};
     if (b.role !== undefined) {
-      if (!ASSIGNABLE_ROLES.includes(b.role as Role)) throw fail(400, `role must be one of ${ASSIGNABLE_ROLES.join(', ')}`, { code: 'role_invalid' });
-      if (id === u.id && b.role !== 'admin') throw fail(400, 'You cannot take the admin role from yourself', { code: 'self_demote' });
-      set.role = b.role as Role;
+      const role = checkRole(b.role);
+      if (id === u.id && role !== 'admin') throw fail(400, 'You cannot take the admin role from yourself', { code: 'self_demote' });
+      set.role = role;
     }
     if (b.disabled !== undefined) {
       if (typeof b.disabled !== 'boolean') throw fail(400, 'disabled must be true or false');
@@ -354,6 +366,8 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
   });
 
   app.post('/api/v1/tokens', async (c) => {
+    // a personal token follows the global role only (SEC-01): for 'none' it would be empty – say so instead
+    if (ctx.user(c).user.role === 'none' && (await body(c)).type === 'pat') throw fail(403, 'Your role gives no access from the CLI – use the web', { code: 'cli_role_none' });
     const { u, global, grants, manages } = await tokenManager(c);
     ctx.requireReauth(c);
     const b = await body(c);
@@ -367,7 +381,8 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     if (!Number.isInteger(days) || days < 1 || days > 3650) throw fail(400, 'expiresDays must be 1–3650', { code: 'expires_invalid' });
     const slug = b.project === undefined || b.project === null || b.project === '' ? undefined : str(b.project, 'project');
     const p = slug ? await findProject(db, u.organizationId, slug) : undefined;
-    if (slug && !p) throw fail(404, 'Project not found', { code: 'project_not_found' });
+    // through a grant, an unknown project looks like a foreign one (role none must not probe project names)
+    if (slug && !p) throw global ? fail(404, 'Project not found', { code: 'project_not_found' }) : fail(403, 'Your role does not allow tokens:manage here', { code: 'forbidden_permission', permission: 'tokens:manage' });
     if (type === 'deploy' && !p) throw fail(400, 'A deploy token needs a project', { code: 'deploy_token_needs_project' });
     const env = b.env === undefined || b.env === null || b.env === '' ? undefined : str(b.env, 'env', 64);
     if (env !== undefined && !ENV.test(env)) throw fail(400, 'Environment name: letters, digits, . _ -', { code: 'invalid_env' });

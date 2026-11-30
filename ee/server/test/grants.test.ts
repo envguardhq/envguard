@@ -1,11 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import sodium from 'libsodium-wrappers';
 import { and, eq } from 'drizzle-orm';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { auditEvents, roleGrants } from '../../../packages/server/src/db/schema.js';
+import { auditEvents, customers, roleGrants } from '../../../packages/server/src/db/schema.js';
 import type { EditionInfo, ServerExtension } from '../../../packages/server/src/edition.js';
 import { setup } from '../../../packages/server/test/helpers.js';
 import { admin, browser, code } from '../../../packages/server/test/session.js';
-import { grantRoutes } from '../src/grants.js';
+import { grantRoutes, revokeAfterMove } from '../src/grants.js';
 
 beforeAll(async () => {
   await sodium.ready;
@@ -17,6 +18,7 @@ async function world(state: NonNullable<EditionInfo['license']>['state'] = 'vali
   const ext: ServerExtension = {
     edition: () => ({ edition: ['valid', 'grace', 'expired'].includes(lic.state) ? 'enterprise' : 'community', license: { state: lic.state } }),
     routes: grantRoutes,
+    projectAccessChanged: revokeAfterMove,
   };
   const t = await setup(undefined, undefined, { extension: ext });
   const org = await t.org('A');
@@ -45,7 +47,19 @@ async function world(state: NonNullable<EditionInfo['license']>['state'] = 'vali
     await ab.req('POST', '/api/v1/vault/setup/confirm', { setupId: s.json.setupId, answers: Object.fromEntries((s.json.ask as number[]).map((i) => [String(i), groups[i - 1]])) });
     expect((await ab.req('POST', '/api/v1/projects/shop/vault/enable')).status).toBe(200);
   };
-  return { ...t, lic, org, shop, a, v, ab, vb, reauth, viewerId, grant, vaultOn };
+  /** The viewer becomes role none: only grants give access. */
+  const none = async () => {
+    await reauth(ab, a.secret);
+    expect((await ab.req('PATCH', `/api/v1/users/${viewerId}`, { role: 'none' })).status).toBe(200);
+  };
+  /** Customer ACME owning project shop. */
+  const acme = async () => {
+    expect((await ab.req('POST', '/api/v1/customers', { slug: 'acme', name: 'ACME' })).status).toBe(201);
+    expect((await ab.req('PATCH', '/api/v1/projects/shop', { customer: 'acme' })).status).toBe(200);
+  };
+  const ssoGrant = (role: string, on: { projectId: string } | { customerId: string }) =>
+    t.db.insert(roleGrants).values({ organizationId: org, userId: viewerId, role, source: 'sso', providerId: randomUUID(), ...on }).returning({ id: roleGrants.id });
+  return { ...t, lic, org, shop, a, v, ab, vb, reauth, viewerId, grant, vaultOn, none, acme, ssoGrant };
 }
 
 describe('managing grants', () => {
@@ -198,5 +212,105 @@ describe('what a grant allows', () => {
     await w.vb.req('GET', '/api/v1/projects/shop/vault');
     await w.ab.req('GET', `/api/v1/users/${w.viewerId}/grants`);
     expect([...w.vb.seen, ...w.ab.seen, ...w.logs, JSON.stringify(await w.db.select().from(auditEvents))].join('\n')).not.toContain('sk_live_grant_sentinel_987');
+  });
+});
+
+describe('customer grants and role none', () => {
+  it('admin grants a customer; the user sees its projects', async () => {
+    const w = await world();
+    await w.none();
+    await w.acme();
+    expect((await w.grant({ project: 'shop', customer: 'acme', role: 'viewer' })).json.code).toBe('grant_target_invalid');
+    expect((await w.grant({ role: 'viewer' })).json.code).toBe('grant_target_invalid');
+    expect((await w.grant({ project: null, customer: 'nope', role: 'viewer' })).json.code).toBe('customer_not_found'); // null = not given
+    expect((await w.grant({ customer: 'nope', role: 'viewer' })).json.code).toBe('customer_not_found');
+    const set = await w.grant({ customer: 'acme', role: 'viewer' });
+    expect(set.status).toBe(200);
+    expect(set.json).toEqual({ id: expect.any(String), customer: 'acme', env: null, role: 'viewer', changed: true, revokedTokens: 0 });
+    expect((await w.vb.req('GET', '/api/v1/projects')).json.projects.map((p: { slug: string }) => p.slug)).toEqual(['shop']);
+    expect((await w.vb.req('GET', '/api/v1/projects/shop/manifests')).status).toBe(200);
+    expect((await w.vb.req('GET', '/api/v1/projects/blog/manifests')).status).toBe(403);
+    expect((await w.vb.req('GET', '/api/v1/auth/me')).json.grants).toEqual([{ project: 'shop', customer: 'acme', env: null, role: 'viewer', permissions: expect.arrayContaining(['manifest:read']) }]);
+    const list = await w.ab.req('GET', `/api/v1/users/${w.viewerId}/grants`);
+    expect(list.json.grants).toEqual([{ id: set.json.id, project: null, customer: 'acme', env: null, role: 'viewer', source: 'manual' }]);
+    await w.reauth(w.ab, w.a.secret);
+    expect((await w.ab.req('DELETE', `/api/v1/users/${w.viewerId}/grants/${set.json.id}`)).json).toEqual({ removed: true, revokedTokens: 0 });
+    expect((await w.vb.req('GET', '/api/v1/projects/shop/manifests')).status).toBe(403);
+    const audit = (await w.db.select().from(auditEvents).where(eq(auditEvents.targetId, w.viewerId))).filter((e) => e.action.startsWith('grant.'));
+    expect(audit.map((e) => [e.action, e.projectId, e.customerId !== null, e.fromVersion, e.toVersion])).toEqual([['grant.set', null, true, null, 'viewer'], ['grant.remove', null, true, 'viewer', null]]);
+  });
+
+  it('manual and sso grant on one scope', async () => {
+    const w = await world();
+    await w.none();
+    await w.ssoGrant('viewer', { projectId: w.shop.id });
+    expect((await w.grant({ project: 'shop', role: 'maintainer' })).json.changed).toBe(true);
+    expect((await w.grant({ project: 'shop', role: 'operator' })).json.changed).toBe(true);
+    const rows = await w.db.select({ source: roleGrants.source, role: roleGrants.role }).from(roleGrants).where(eq(roleGrants.userId, w.viewerId)).orderBy(roleGrants.source);
+    expect(rows).toEqual([{ source: 'manual', role: 'operator' }, { source: 'sso', role: 'viewer' }]);
+    const manual = (await w.ab.req('GET', `/api/v1/users/${w.viewerId}/grants`)).json.grants.find((g: { source: string }) => g.source === 'manual');
+    await w.reauth(w.ab, w.a.secret);
+    expect((await w.ab.req('DELETE', `/api/v1/users/${w.viewerId}/grants/${manual.id}`)).status).toBe(200);
+    expect((await w.vb.req('GET', '/api/v1/projects/shop/manifests')).status).toBe(200); // the sso grant still applies
+  });
+
+  it('admin deletes an sso grant and its deploy tokens beyond go', async () => {
+    const w = await world();
+    await w.none();
+    await w.acme();
+    await w.ssoGrant('maintainer', { customerId: (await w.db.select({ id: customers.id }).from(customers))[0]!.id });
+    await w.reauth(w.vb, w.v.secret);
+    const minted = await w.vb.req('POST', '/api/v1/tokens', { type: 'deploy', project: 'shop', env: 'prod', scopes: ['vault:read', 'env:report'] });
+    expect(minted.status).toBe(201);
+    const [g] = (await w.ab.req('GET', `/api/v1/users/${w.viewerId}/grants`)).json.grants;
+    expect(g).toMatchObject({ customer: 'acme', source: 'sso' });
+    await w.reauth(w.ab, w.a.secret);
+    expect((await w.ab.req('DELETE', `/api/v1/users/${w.viewerId}/grants/${g.id}`)).json).toEqual({ removed: true, revokedTokens: 1 });
+    expect((await w.call('GET', '/api/v1/whoami', minted.json.token)).status).toBe(401);
+    const [removed] = await w.db.select().from(auditEvents).where(eq(auditEvents.action, 'grant.remove'));
+    expect(removed).toMatchObject({ targetId: w.viewerId, projectId: null, fromVersion: 'maintainer' });
+    expect(removed?.customerId).not.toBeNull();
+  });
+
+  it('moving a project out of the customer revokes deploy tokens of lost access', async () => {
+    const w = await world();
+    await w.none();
+    await w.acme();
+    await w.grant({ customer: 'acme', role: 'maintainer' });
+    await w.grant({ project: 'blog', role: 'maintainer' });
+    await w.reauth(w.vb, w.v.secret);
+    const shop = await w.vb.req('POST', '/api/v1/tokens', { type: 'deploy', project: 'shop', env: 'prod', scopes: ['env:report'] });
+    const blog = await w.vb.req('POST', '/api/v1/tokens', { type: 'deploy', project: 'blog', env: 'prod', scopes: ['env:report'] });
+    // a foreign project and an unknown one answer alike (no probing of names)
+    await w.createProject('beta', w.org);
+    const foreign = await w.vb.req('POST', '/api/v1/tokens', { type: 'deploy', project: 'beta', env: 'prod', scopes: ['env:report'] });
+    const unknown = await w.vb.req('POST', '/api/v1/tokens', { type: 'deploy', project: 'nope', env: 'prod', scopes: ['env:report'] });
+    expect([unknown.status, unknown.json.code]).toEqual([foreign.status, foreign.json.code]);
+    expect(foreign.status).toBe(403);
+    // the admin's own token in shop stays: the admin's access never came from the customer
+    const own = await w.ab.req('POST', '/api/v1/tokens', { type: 'deploy', project: 'shop', env: 'prod', scopes: ['env:report'] });
+    expect((await w.ab.req('PATCH', '/api/v1/projects/blog', { customer: 'acme' })).status).toBe(200); // gaining access revokes nothing
+    expect((await w.call('GET', '/api/v1/whoami', blog.json.token)).status).toBe(200);
+    expect((await w.ab.req('PATCH', '/api/v1/projects/shop', { customer: null })).status).toBe(200);
+    expect((await w.call('GET', '/api/v1/whoami', shop.json.token)).status).toBe(401);
+    expect((await w.call('GET', '/api/v1/whoami', blog.json.token)).status).toBe(200);
+    expect((await w.call('GET', '/api/v1/whoami', own.json.token)).status).toBe(200);
+    expect(await w.db.select({ key: auditEvents.key }).from(auditEvents).where(eq(auditEvents.action, 'token.revoke'))).toEqual([{ key: 'grant' }]);
+  });
+
+  it('role none only in enterprise', async () => {
+    const w = await world();
+    const roles = async () => (await w.ab.req('GET', '/api/v1/users')).json.roles.map((r: { role: string }) => r.role);
+    expect(await roles()).toContain('none');
+    const adminId = (await w.ab.req('GET', '/api/v1/users')).json.users.find((u: { role: string }) => u.role === 'admin').id;
+    await w.reauth(w.ab, w.a.secret);
+    expect((await w.ab.req('PATCH', `/api/v1/users/${adminId}`, { role: 'none' })).json.code).toBe('self_demote');
+    expect((await w.ab.req('PATCH', `/api/v1/users/${w.viewerId}`, { role: 'none' })).json.user.role).toBe('none');
+    expect((await w.ab.req('POST', '/api/v1/users', { email: 'x@example.com', role: 'none' })).status).toBe(201);
+    w.lic.state = 'none';
+    expect(await roles()).not.toContain('none');
+    expect((await w.ab.req('PATCH', `/api/v1/users/${w.viewerId}`, { role: 'none' })).json.code).toBe('role_requires_enterprise');
+    expect((await w.ab.req('POST', '/api/v1/users', { email: 'y@example.com', role: 'none' })).json.code).toBe('role_requires_enterprise');
+    expect((await w.ab.req('PATCH', `/api/v1/users/${w.viewerId}`, { role: 'viewer' })).json.user.role).toBe('viewer');
   });
 });

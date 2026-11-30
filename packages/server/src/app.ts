@@ -150,7 +150,7 @@ export function createApp(opts: AppOptions) {
     },
     edition: () => opts.extension?.edition(now()) ?? COMMUNITY,
     publicUrl: opts.publicUrl ?? null,
-    projectAccessChanged: async (c, organizationId, projectId) => opts.extension?.projectAccessChanged?.(ctx, c, organizationId, projectId),
+    projectAccessChanged: async (c, organizationId, projectId, formerCustomerId) => opts.extension?.projectAccessChanged?.(ctx, c, organizationId, projectId, formerCustomerId),
     intercept: async (action) => (opts.extension?.intercept ? opts.extension.intercept(ctx, action) : undefined),
     ip: (c) => clientIp(c, opts.trustProxy ?? false),
     actor(c) {

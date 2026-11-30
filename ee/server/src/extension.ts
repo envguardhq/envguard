@@ -6,7 +6,7 @@ import { fail, type EditionInfo, type LicenseInfo, type ServerExtension } from '
 import { approvalRoutes, interceptApproval } from './approvals.js';
 import { auditExportJob, auditExportRoutes } from './audit-export.js';
 import { DEVICE_PUBLIC, DEVICE_SIGN_IN, deviceRoutes } from './device.js';
-import { grantRoutes } from './grants.js';
+import { grantRoutes, revokeAfterMove } from './grants.js';
 import { scimRoutes } from './scim.js';
 import { SSO_PUBLIC, SSO_SIGN_IN, ssoRoutes } from './sso.js';
 import { licenseInfo } from './license.js';
@@ -115,6 +115,7 @@ export function enterprise(source: LicenseSource, trustedKeys: readonly string[]
     },
     background: auditExportJob,
     intercept: interceptApproval,
+    projectAccessChanged: revokeAfterMove,
     publicPath: new RegExp(`${SSO_PUBLIC.source}|${DEVICE_PUBLIC.source}`),
     signInPath: new RegExp(`${SSO_SIGN_IN.source}|${DEVICE_SIGN_IN.source}`),
   };

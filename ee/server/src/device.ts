@@ -137,6 +137,7 @@ export function deviceRoutes(app: Hono<Env>, ctx: AppCtx, opts: DeviceOptions = 
       p.status = 'denied';
       return c.json({ denied: true });
     }
+    if (u.user.role === 'none') throw fail(403, 'Your role gives no access from the CLI – use the web', { code: 'cli_role_none' });
     const scopes = PAT_SCOPES.filter((s) => u.permissions.has(s)) as Scope[];
     if (!scopes.length) throw fail(403, 'Your role allows no token', { code: 'forbidden_permission', permission: 'manifest:read' });
     p.status = 'approved'; // claimed before the await: a parallel approve or deny finds it decided
