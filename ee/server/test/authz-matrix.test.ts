@@ -256,27 +256,35 @@ describe('reading: organization-wide lists show each principal only what it may 
 
   it('GET /tokens, /audit, /users, /sso, /system, /audit/exports, /scim/tokens, /send, /approvals/settings, /auth/me, /whoami: status per principal', async () => {
     const rows: [string, string][] = [
-      ['/api/v1/tokens', '200 200 403 403 200 403 403'],
-      ['/api/v1/audit', '200 200 403 403 403 403 403'],
-      ['/api/v1/audit?project=beta-app', '200 200 403 403 403 403 403'],
-      ['/api/v1/audit?project=ghost', '404 404 403 403 403 403 403'],
-      ['/api/v1/audit?customer=beta', '200 200 403 403 403 403 403'],
-      ['/api/v1/audit?customer=ghost', '404 404 403 403 403 403 403'],
-      [`/api/v1/users`, '200 403 403 403 403 403 403'],
-      [`/api/v1/users/${w.users.viewer.id}/grants`, '200 403 403 403 403 403 403'],
-      ['/api/v1/sso', '200 403 403 403 403 403 403'],
-      ['/api/v1/system', '200 403 403 403 403 403 403'],
-      ['/api/v1/audit/exports', '200 403 403 403 403 403 403'],
-      ['/api/v1/scim/tokens', '200 403 403 403 403 403 403'],
-      ['/api/v1/send', '200 200 403 403 403 403 403'], // Send is global only – a grant never gives it
-      ['/api/v1/approvals/settings', '200 200 200 200 200 200 200'],
-      ['/api/v1/auth/me', '200 200 200 200 200 200 200'],
-      ['/api/v1/whoami', '200 200 200 200 200 200 200'],
+      ['/api/v1/tokens', '200 200 403 403 200 403 403 403'],
+      ['/api/v1/audit', '200 200 403 403 403 403 403 403'],
+      ['/api/v1/audit?project=beta-app', '200 200 403 403 403 403 403 403'],
+      ['/api/v1/audit?project=ghost', '404 404 403 403 403 403 403 403'],
+      ['/api/v1/audit?customer=beta', '200 200 403 403 403 403 403 403'],
+      ['/api/v1/audit?customer=ghost', '404 404 403 403 403 403 403 403'],
+      [`/api/v1/users`, '200 403 403 403 403 403 403 403'],
+      [`/api/v1/users/${w.users.viewer.id}/grants`, '200 403 403 403 403 403 403 403'],
+      ['/api/v1/sso', '200 403 403 403 403 403 403 403'],
+      ['/api/v1/system', '200 403 403 403 403 403 403 403'],
+      ['/api/v1/audit/exports', '200 403 403 403 403 403 403 403'],
+      ['/api/v1/scim/tokens', '200 403 403 403 403 403 403 403'],
+      ['/api/v1/send', '200 200 403 403 403 403 403 403'], // Send is global only – a grant never gives it
+      ['/api/v1/approvals/settings', '200 200 200 200 200 200 200 403'],
+      ['/api/v1/auth/me', '200 200 200 200 200 200 200 403'],
+      ['/api/v1/whoami', '200 200 200 200 200 200 200 200'],
     ];
+    const tokCodes: [string, string][] = [];
     for (const [path, exp] of rows) {
       const want = parse(exp);
-      for (const [i, n] of PRINCIPALS.entries()) expect((await w.as[n]({ method: 'GET', path })).status, `${n} GET ${path}`).toBe(Number(want[i]));
+      for (const [i, n] of COLS.entries()) {
+        const r = await w.as[n]({ method: 'GET', path });
+        expect(r.status, `${n} GET ${path}`).toBe(Number(want[i]));
+        if (n === 'tokAcme' && r.status === 403) tokCodes.push([path, r.json?.code]);
+      }
     }
+    // a project-bound token has no session: uniform 403 session_required (Send names its own, a personal token)
+    expect(tokCodes.length).toBe(15);
+    expect(tokCodes.filter(([path, c]) => c !== (path === '/api/v1/send' ? 'personal_token_required' : 'session_required'))).toEqual([]);
     // K sees only the deploy tokens of acme projects, never admin's token of beta-app; nobody lists none
     const list = (await w.as.acmeMaint({ method: 'GET', path: '/api/v1/tokens' })).json.tokens as { project: string }[];
     expect(list.map((x) => x.project)).toEqual(['acme-web']);
@@ -467,6 +475,22 @@ describe('writing: only the intended roles succeed, everybody else is refused wi
   });
 });
 
+describe('writing with the project-bound token T', () => {
+  it('POST /projects/:p/envs/staging/snapshots: another project of its client, another client’s and a missing one answer alike (403), nothing changes', async () => {
+    const snapshot = { items: [{ key: 'APP_KEY', state: 'set' }] };
+    const answers = [];
+    for (const slug of ['acme-api', 'beta-app', 'ghost-p']) {
+      const before = await w.state();
+      const r = await w.as.tokAcme({ method: 'POST', path: `/api/v1/projects/${slug}/envs/staging/snapshots`, body: snapshot });
+      expect(r.status, `T ${slug}`).toBe(403);
+      expect(await w.state(), `T ${slug}: nothing may change`).toBe(before);
+      answers.push({ status: r.status, json: r.json });
+    }
+    expect(answers[1], 'foreign == missing').toEqual(answers[2]);
+    expect(answers[0], 'a sibling project of its own client == missing').toEqual(answers[2]);
+  });
+});
+
 describe('a role none is told why it gets no CLI token', () => {
   it('personal token and device login: cli_role_none for every none principal, whatever its grants', async () => {
     await w.reauth();
@@ -529,7 +553,7 @@ describe('organization B never sees or touches organization A (same slugs on bot
     expect((await b('/api/v1/tokens')).tokens.map((t: { project: string }) => t.project)).toEqual(['acme-web']);
     expect(slugs({ status: 200, json: await b('/api/v1/vault') }, 'projects')).toEqual(['acme-web']);
     expect((await b('/api/v1/approvals')).approvals).toEqual([]);
-    expect((await b(`/api/v1/users/${w.bUser.email === '' ? '' : (await w.db.select({ id: users.id }).from(users).where(eq(users.email, w.bUser.email)))[0]!.id}/grants`)).grants).toEqual([]);
+    expect((await b(`/api/v1/users/${(await w.db.select({ id: users.id }).from(users).where(eq(users.email, w.bUser.email)))[0]!.id}/grants`)).grants).toEqual([]);
     // and A's lists do not hold B
     const a = async (path: string) => (await w.as.admin({ method: 'GET', path })).json;
     expect((await a('/api/v1/users')).users.some((u: { email: string }) => u.email.endsWith('@b.test'))).toBe(false);
@@ -633,12 +657,30 @@ describe('without a licence the grants stop counting – role none then sees not
         expect((await w.as[n]({ method: 'GET', path: '/api/v1/projects' })).status, n).toBe(403);
         expect(slugs(await w.as[n]({ method: 'GET', path: '/api/v1/customers' }), 'customers'), n).toEqual([]);
         expect((await w.as[n]({ method: 'GET', path: '/api/v1/auth/me' })).json.grants, n).toEqual([]);
-        const answers = [];
-        for (const slug of ['acme-web', 'acme-api', 'beta-app', 'internal-ops', 'ghost']) {
-          for (const route of ['manifests', 'envs', 'vault', 'environments']) answers.push(await w.as[n]({ method: 'GET', path: `/api/v1/projects/${slug}/${route}` }));
+        // per route: every project answers alike (a foreign one, a missing one) and with 403
+        for (const route of ['manifests', 'envs', 'vault', 'environments']) {
+          const answers = new Set<string>();
+          for (const slug of ['acme-web', 'acme-api', 'beta-app', 'internal-ops', 'ghost']) {
+            const r = await w.as[n]({ method: 'GET', path: `/api/v1/projects/${slug}/${route}` });
+            expect(r.status, `${n} ${slug}/${route}`).toBe(403);
+            answers.add(JSON.stringify(r.json));
+          }
+          expect(answers.size, `${n} ${route}: every project answers alike`).toBe(1);
         }
-        expect(new Set(answers.map((a) => JSON.stringify([a.status, a.json]))).size, `${n}: every project answers alike`).toBe(4); // one answer per route
-        expect(answers.every((a) => a.status === 403), n).toBe(true);
+      }
+      // the token T carries its own project scope, not a grant: it keeps exactly that
+      const t = async (path: string) => {
+        const r = await w.as.tokAcme({ method: 'GET', path: `/api/v1${path}` });
+        return [r.status, r.json?.code];
+      };
+      expect(await t('/projects/acme-web/manifests'), 'T own project, manifests').toEqual([200, undefined]);
+      expect(await t('/projects/acme-web/envs'), 'T own project, envs').toEqual([200, undefined]);
+      expect(await t('/whoami'), 'T whoami').toEqual([200, undefined]);
+      // a route that needs a session or a user stays closed to it
+      for (const path of ['/projects/acme-web/vault', '/projects/acme-web/environments', '/customers', '/projects']) expect(await t(path), `T ${path}`).toEqual([403, 'session_required']);
+      // every other project (a sibling, a foreign one, a missing one) answers alike on every route
+      for (const slug of ['acme-api', 'beta-app', 'ghost']) {
+        for (const route of ['manifests', 'envs', 'vault', 'environments']) expect(await t(`/projects/${slug}/${route}`), `T ${slug}/${route}`).toEqual([403, 'token_wrong_project']);
       }
     } finally {
       w.lic.state = 'valid';
