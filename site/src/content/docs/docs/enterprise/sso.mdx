@@ -49,11 +49,11 @@ Each rule is `group → role`, optionally with a client. At every SSO sign-in of
 
 - **Global role.** A matching global rule sets the highest matching role. If only client rules match, the role becomes **Assigned only** (`none`), also over a role set by hand. If nothing matches, the role stays as it is; the "Role without a matching group" setting applies only when the account is created, so it never raises a restricted person.
 - **Client grants.** The grants this provider gave are replaced by what the current groups give: added and **removed**. Leave the group in the IdP and the grant disappears at the next sign-in (an open session runs out within 12 hours; to cut access at once an admin deletes the grant under Users). Grants set by hand and grants from another provider are never touched; the web UI shows SSO grants with a "from SSO" badge. A rule for a client that was deleted is ignored.
-- **Licence.** After the licence expires, the sync only removes or lowers, never adds.
+- **Licence.** After the licence expires the global role still follows the groups, but client grants are frozen: the sync only removes or lowers them, never adds or raises. Without a licence (or with an invalid one) SSO is off.
 - **Admins** are never changed by SSO and get no SSO grants.
 - Deleting **or disabling** a provider removes its SSO grants (audit entry for each, deploy tokens beyond the remaining access are revoked).
 
-**People with an SSO grant sign in only through SSO.** A password or passkey is refused for them (even without "SSO only") so that grants are synced at every sign-in. For the same reason an admin cannot reset the password or 2FA of such an account (`sso_enforced_reset`); disable the account, or remove its SSO grants first. Restrict someone to one client: [SSO with Keycloak](/docs/guides/keycloak-sso/#7-restrict-people-to-one-client).
+**People with an SSO grant sign in only through SSO.** A password or passkey is refused for them (even without "SSO only") so that grants are synced at every sign-in. For the same reason an admin cannot reset the password or 2FA of such an account, and the person cannot reset their own 2FA (both `sso_enforced_reset`); disable the account, or remove its SSO grants first. Restrict someone to one client: [SSO with Keycloak](/docs/guides/keycloak-sso/#7-restrict-people-to-one-client).
 
 ## SSO only
 
