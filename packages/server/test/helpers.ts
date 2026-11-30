@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { FileKeyProvider } from '../src/vault/keys.js';
 import { newKey, ready } from '../src/vault/crypto.js';
 import { PGlite } from '@electric-sql/pglite';
-import { beforeAll } from 'vitest';
+import { afterAll, beforeAll, onTestFinished } from 'vitest';
 import { drizzle } from 'drizzle-orm/pglite';
 import { compileManifest, loadSchema, manifestHash } from '@envguardhq/core';
 import { createApp, type AppOptions } from '../src/app.js';
@@ -37,9 +37,22 @@ beforeAll(async () => {
   migrated = await PGlite.create();
   await migrate(migrated);
 }, 60_000);
+// every clone holds its own WASM heap until closed: left open, a file with many tests grew one worker past the CI
+// runner's memory (16 GB) and the job was cancelled. A clone made in a test closes when that test ends; one made in a
+// hook (a world shared by the file) closes with the file.
+const fileScoped: PGlite[] = [];
+afterAll(async () => {
+  await Promise.all([...fileScoped.splice(0), empty, migrated].map((pg) => pg?.close()));
+});
 /** A fresh database for one test – empty, or with all migrations applied. */
 export async function freshPg(opts: { migrated?: boolean } = {}): Promise<PGlite> {
-  return (await (opts.migrated ? migrated : empty).clone()) as PGlite; // clone() is typed as the interface, returns a PGlite
+  const pg = (await (opts.migrated ? migrated : empty).clone()) as PGlite; // clone() is typed as the interface, returns a PGlite
+  try {
+    onTestFinished(() => pg.close());
+  } catch {
+    fileScoped.push(pg); // not inside a test (beforeAll): closed with the file
+  }
+  return pg;
 }
 
 export async function setup(start = new Date('2026-11-26T07:00:00Z'), keyFile = join(mkdtempSync(join(tmpdir(), 'eg-key-')), 'root.key'), appOptions: Partial<AppOptions> = {}) {
