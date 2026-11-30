@@ -1034,7 +1034,7 @@
   "projectCustomer": "Client: {name}",
   "moveProject": "Move…",
   "moveProjectTitle": "Move project {slug}",
-  "moveTarget": "New client",
+  "moveTarget": "Target client",
   "moveTargetPick": "Pick a client",
   "moveImpact": "Gain access: {gain} · lose access: {lose} · deploy tokens revoked: {tokens}",
   "moveImpactLoading": "Working out the impact…",

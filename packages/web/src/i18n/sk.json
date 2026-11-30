@@ -1051,7 +1051,7 @@
   "projectCustomer": "Zákazník: {name}",
   "moveProject": "Presunúť…",
   "moveProjectTitle": "Presunúť projekt {slug}",
-  "moveTarget": "Nový zákazník",
+  "moveTarget": "Cieľový zákazník",
   "moveTargetPick": "Vyber zákazníka",
   "moveImpact": "Prístup získajú: {gain} · stratia: {lose} · zrušené deploy tokeny: {tokens}",
   "moveImpactLoading": "Počítam dopad presunu…",

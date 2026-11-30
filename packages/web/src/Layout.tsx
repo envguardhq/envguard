@@ -99,17 +99,19 @@ export function Layout(props: {
       <aside className="flex-[1_1_248px] max-[839px]:basis-full max-w-full bg-navy text-side px-4 py-6 max-[839px]:py-3 box-border flex flex-col gap-6 min-[840px]:sticky min-[840px]:top-0 min-[840px]:h-screen min-[840px]:overflow-y-auto">
         <div className="flex items-center gap-2.5 px-2">
           <Logo />
-          <span className="shrink-0 font-display text-xl font-bold text-white tracking-[-0.01em]">EnvGuard</span>
-          {/* below 360 px the badge would squeeze the menu button under 44 px: it is only a hint, so it gives way */}
-          {props.edition && (
-            <span
-              title={`${t('edition')}: ${EDITION[props.edition]}`}
-              className="max-[359px]:hidden shrink-0 rounded-full border border-navy-line bg-navy-2 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.06em] text-side-dim"
-            >
-              <span className="sr-only">{t('edition')}: </span>
-              {EDITION[props.edition]}
-            </span>
-          )}
+          {/* the edition sits under the wordmark: side by side it overflowed the 248 px menu and squeezed the 44 px menu button */}
+          <span className="flex flex-col items-start gap-1 min-w-0">
+            <span className="font-display text-xl leading-none font-bold text-white tracking-[-0.01em]">EnvGuard</span>
+            {props.edition && (
+              <span
+                title={`${t('edition')}: ${EDITION[props.edition]}`}
+                className="rounded-full border border-navy-line bg-navy-2 px-1.5 py-px text-[9px] leading-[14px] font-semibold uppercase tracking-[0.06em] text-side-dim"
+              >
+                <span className="sr-only">{t('edition')}: </span>
+                {EDITION[props.edition]}
+              </span>
+            )}
+          </span>
           <button
             ref={toggle}
             type="button"
