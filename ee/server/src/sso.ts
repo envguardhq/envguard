@@ -241,8 +241,10 @@ export function ssoRoutes(app: Hono<Env>, ctx: AppCtx, opts: SsoOptions = {}) {
       if (byEmail) {
         const sameOrg = byEmail.organizationId === p.organizationId;
         // linking is off by default; an account the IdP itself created over SCIM may be linked without the switch
-        if (!sameOrg || !trusted || !(p.linkByEmail || byEmail.scimExternalId)) return back(c, '/', 'sso_email_taken');
+        if (!sameOrg || !trusted) return back(c, '/', 'sso_email_taken');
+        // never into an admin; said even with linking off – the admin (the one with this verified e-mail) learns the way
         if (byEmail.role === 'admin') return back(c, '/', 'sso_link_admin');
+        if (!(p.linkByEmail || byEmail.scimExternalId)) return back(c, '/', 'sso_email_taken');
         if (byEmail.disabledAt) return back(c, '/', 'sso_user_disabled');
         const [linked] = await db.select({ id: identities.id }).from(identities).where(and(eq(identities.organizationId, p.organizationId), eq(identities.providerId, p.id), eq(identities.userId, byEmail.id))).limit(1);
         if (linked) return back(c, '/', 'sso_email_taken');

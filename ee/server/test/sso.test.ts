@@ -186,6 +186,9 @@ describe('SSO sign-in', () => {
     const w = await world();
     await admin(w, w.org, { role: 'operator', email: 'dev@corp.test' });
     expect(errorOf((await w.signIn(agent(w.app), dev)).location)).toBe('sso_email_taken');
+    // the admin's own e-mail: told to link from Users even with linking off; an unverified claim still learns nothing
+    expect(errorOf((await w.signIn(agent(w.app), { ...dev, sub: 'admin-sub', email: 'admin@example.com' })).location)).toBe('sso_link_admin');
+    expect(errorOf((await w.signIn(agent(w.app), { ...dev, sub: 'admin-sub', email: 'admin@example.com', email_verified: false })).location)).toBe('sso_email_taken');
     await w.reauth();
     await w.ab.req('PATCH', `/api/v1/sso/providers/${w.providerId}`, { linkByEmail: true });
     expect(errorOf((await w.signIn(agent(w.app), { ...dev, email_verified: false })).location)).toBe('sso_email_taken');
