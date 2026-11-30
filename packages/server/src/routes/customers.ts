@@ -62,7 +62,10 @@ export function customerRoutes(app: Hono<Env>, ctx: AppCtx) {
     return c.json({ slug: cu.slug, name });
   });
 
-  /** Only an empty customer; its grants and the SSO rules naming it go with it (a re-created slug gets none back). */
+  /**
+   * Only an empty customer; its grants and the SSO rules naming it go with it (a re-created slug gets none back).
+   * The rows about the deletion carry the slug in `key`: customer_id points at a client that is gone by then.
+   */
   app.delete('/api/v1/customers/:slug', async (c) => {
     const u = ctx.user(c, 'project:create');
     const cu = await found(u.organizationId, c.req.param('slug'));
@@ -72,7 +75,7 @@ export function customerRoutes(app: Hono<Env>, ctx: AppCtx) {
       const [p] = await tx.select({ id: projects.id }).from(projects).where(and(eq(projects.organizationId, u.organizationId), eq(projects.customerId, cu.id))).limit(1);
       if (p) throw fail(409, 'The customer still has projects – move them first', { code: 'customer_not_empty' });
       // the providers first: an SSO sign-in locks its provider before its grants (same order, no deadlock)
-      const ps = await tx.select({ id: ssoProviders.id, slug: ssoProviders.slug, roleMap: ssoProviders.roleMap }).from(ssoProviders).where(eq(ssoProviders.organizationId, u.organizationId)).for('update');
+      const ps = await tx.select({ id: ssoProviders.id, slug: ssoProviders.slug, roleMap: ssoProviders.roleMap }).from(ssoProviders).where(eq(ssoProviders.organizationId, u.organizationId)).orderBy(ssoProviders.id).for('update');
       for (const sp of ps) {
         const rules = sp.roleMap as { customer?: string }[];
         const kept = rules.filter((r) => r.customer !== cu.slug);
@@ -84,9 +87,9 @@ export function customerRoutes(app: Hono<Env>, ctx: AppCtx) {
         .delete(roleGrants)
         .where(and(eq(roleGrants.organizationId, u.organizationId), eq(roleGrants.customerId, cu.id)))
         .returning({ userId: roleGrants.userId, env: roleGrants.env, role: roleGrants.role });
-      for (const g of gone) await ctx.audit({ organizationId: u.organizationId, occurredAt: at, ...ctx.actor(c), action: 'grant.remove', targetId: g.userId, customerId: cu.id, env: g.env, fromVersion: g.role }, tx);
+      for (const g of gone) await ctx.audit({ organizationId: u.organizationId, occurredAt: at, ...ctx.actor(c), action: 'grant.remove', targetId: g.userId, customerId: cu.id, key: cu.slug, env: g.env, fromVersion: g.role }, tx);
       await tx.delete(customers).where(and(eq(customers.organizationId, u.organizationId), eq(customers.id, cu.id)));
-      await ctx.audit({ organizationId: u.organizationId, occurredAt: at, ...ctx.actor(c), action: 'customer.delete', customerId: cu.id }, tx);
+      await ctx.audit({ organizationId: u.organizationId, occurredAt: at, ...ctx.actor(c), action: 'customer.delete', customerId: cu.id, key: cu.slug }, tx);
     });
     return c.json({ slug: cu.slug, deleted: true });
   });

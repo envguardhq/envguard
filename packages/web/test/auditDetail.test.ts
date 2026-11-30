@@ -39,7 +39,8 @@ describe('audit detail (UX-15)', () => {
   it('customer.*: the short name, a rename as old → new name', () => {
     expect(auditDetail(ev('customer.create', null, null, null, null, 'acme'), sk, CUSTOMERS)).toBe('Krátky názov: acme'); // the name is in the target column
     expect(auditDetail(ev('customer.create', null, null, null, null, 'acme'), en)).toBe('Short name: acme');
-    expect(auditDetail(ev('customer.delete', null), sk)).toBe('—'); // the client is gone
+    expect(auditDetail(ev('customer.delete', null), sk)).toBe('—'); // a row from before the slug was kept in key
+    expect(auditDetail(ev('customer.delete', 'acme'), sk)).toBe('Krátky názov: acme'); // the client is gone: its slug is in key
     expect(auditDetail(ev('customer.update', null, 'ACME', 'ACME Corp', null, 'acme'), sk, CUSTOMERS)).toBe('ACME → ACME Corp');
   });
 
@@ -61,5 +62,13 @@ describe('audit target', () => {
     expect(auditTarget(tg('customer.create', null, 'acme'), sk)).toBe('Zákazník: acme');
     expect(auditTarget(tg('user.update', null, null, null, 'bob@x.sk'), sk)).toBe('bob@x.sk');
     expect(auditTarget(tg('login', null, null), sk)).toBe('');
+  });
+
+  it('a deleted client: its slug from key – never a raw id; an SSO grant row keeps its provider key out of the target', () => {
+    const del = (action: string, key: string | null, targetLabel: string | null = null) => ({ ...tg(action, null, null, null, targetLabel), key });
+    expect(auditTarget(del('customer.delete', 'acme'), sk)).toBe('Zákazník: acme');
+    expect(auditTarget(del('grant.remove', 'acme', 'bob@x.sk'), sk)).toBe('bob@x.sk · Zákazník: acme');
+    expect(auditTarget(del('grant.remove', 'sso:corp', 'bob@x.sk'), sk)).toBe('bob@x.sk');
+    expect(auditTarget(del('customer.delete', null), sk)).toBe('');
   });
 });

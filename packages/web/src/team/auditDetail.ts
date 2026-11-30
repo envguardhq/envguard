@@ -20,17 +20,25 @@ export type CustomerNames = readonly { id: string; slug: string; name: string }[
 /** A client by slug: its name when visible, else the slug (rows carry it only for readers of the whole audit). */
 const clientName = (slug: string, customers: CustomerNames) => customers.find((c) => c.slug === slug)?.name ?? slug;
 
+/**
+ * The client a row is about: its slug, or – for the rows a client delete writes (customer.delete and the grant.remove of
+ * its grants; their customer_id points at a client that is gone) – the slug the server put in `key`.
+ */
+const clientSlug = (e: Pick<AuditEvent, 'action' | 'project' | 'key'> & { customer?: string | null }): string | null =>
+  e.customer ?? ((e.action === 'customer.delete' || e.action === 'grant.remove') && !e.project && e.key && !e.key.startsWith('sso:') ? e.key : null);
+
 /** What an audit row is about: user (grants), project / environment – or the client when there is no project. */
-export function auditTarget(e: Pick<AuditEvent, 'action' | 'project' | 'env' | 'targetLabel'> & { customer?: string | null }, t: T, customers: CustomerNames = []): string {
-  const scope = e.project ?? (e.customer ? `${t('customer')}: ${clientName(e.customer, customers)}` : null);
+export function auditTarget(e: Pick<AuditEvent, 'action' | 'project' | 'env' | 'targetLabel'> & { key?: string | null; customer?: string | null }, t: T, customers: CustomerNames = []): string {
+  const client = clientSlug({ key: null, ...e });
+  const scope = e.project ?? (client ? `${t('customer')}: ${clientName(client, customers)}` : null);
   const where = [scope, e.env].filter(Boolean).join(' / ');
   return [e.action.startsWith('grant.') ? e.targetLabel : null, where].filter(Boolean).join(' · ') || (e.targetLabel ?? '');
 }
 
 export function auditDetail(e: Pick<AuditEvent, 'action' | 'key' | 'fromVersion' | 'toVersion' | 'host'> & { customer?: string | null }, t: T, customers: CustomerNames = []): string {
-  // customer.update: from/to = old / new name; create / delete: its short name (the name is the target; gone after a delete)
+  // customer.update: from/to = old / new name; create / delete: its short name (the name is the target; after a delete the slug is in key)
   if (e.action === 'customer.update') return `${e.fromVersion ?? '?'} → ${e.toVersion ?? '?'}`;
-  if (e.action.startsWith('customer.')) return e.customer ? `${t('customerShortName')}: ${e.customer}` : '—';
+  if (e.action.startsWith('customer.')) return clientSlug({ project: null, ...e }) ? `${t('customerShortName')}: ${clientSlug({ project: null, ...e })}` : '—';
   if (e.action === 'project.update') {
     // key name: old / new name; key customer: client ids (or null) – a name only for a client the reader sees, never the id
     if (e.key === 'name') return `${t('projectName')}: ${e.fromVersion ?? '?'} → ${e.toVersion ?? '?'}`;

@@ -3,7 +3,7 @@ import sodium from 'libsodium-wrappers';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { AppCtx } from '../../../packages/server/src/http.js';
 import type { ServerExtension } from '../../../packages/server/src/edition.js';
-import { auditExports, customers } from '../../../packages/server/src/db/schema.js';
+import { auditExports, customers, roleGrants, users } from '../../../packages/server/src/db/schema.js';
 import { setup } from '../../../packages/server/test/helpers.js';
 import { admin, browser, code } from '../../../packages/server/test/session.js';
 import { auditExportRoutes, deliverAuditExports, forbiddenAddress, signature } from '../src/audit-export.js';
@@ -108,6 +108,25 @@ describe('audit export (SIEM webhook)', () => {
     expect(await w.deliver()).toBe(2);
     const events = JSON.parse(w.rcv.got.at(-1)!.body).events as { action: string; customer: string | null }[];
     expect(events.map((e) => [e.action, e.customer]).sort()).toEqual([['grant.set', 'acme'], ['project.create', null]]);
+  });
+
+  it('deleting a client: customer.delete and the grant.remove rows carry its slug in key (customer is gone by then)', async () => {
+    const w = await world();
+    await w.b.req('POST', '/api/v1/audit/exports', { name: 'SIEM', url: 'https://siem.test/hook' });
+    w.clock.now = new Date(w.clock.now.getTime() + 1000); // events after the export's cursor
+    expect((await w.b.req('POST', '/api/v1/customers', { slug: 'acme', name: 'ACME' })).status).toBe(201);
+    const [cu] = await w.db.select({ id: customers.id }).from(customers);
+    const [me] = await w.db.select({ id: users.id }).from(users);
+    await w.db.insert(roleGrants).values({ organizationId: w.org, userId: me!.id, customerId: cu!.id, role: 'viewer' });
+    expect((await w.b.req('DELETE', '/api/v1/customers/acme')).status).toBe(200);
+    w.clock.now = new Date(w.clock.now.getTime() + 61_000);
+    await w.deliver();
+    const events = w.rcv.got.flatMap((g) => JSON.parse(g.body).events) as { action: string; customer: string | null; key: string | null }[];
+    const gone = events.filter((e) => e.action === 'customer.delete' || e.action === 'grant.remove');
+    expect(gone.map((e) => [e.action, e.customer, e.key]).sort()).toEqual([['customer.delete', null, 'acme'], ['grant.remove', null, 'acme']]);
+    // the web audit view names the deleted client from the same key
+    const audit = (await w.b.req('GET', '/api/v1/audit')).json.events as { action: string; customer: string | null; key: string | null }[];
+    expect(audit.filter((e) => e.action === 'customer.delete').map((e) => [e.customer, e.key])).toEqual([[null, 'acme']]);
   });
 
   it('refuses http, credentials in the URL and reserved headers; a redirect is a failure, never followed', async () => {
