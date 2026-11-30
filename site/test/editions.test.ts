@@ -26,7 +26,7 @@ test('COMPARE starts with the Deployment row', () => {
 
 test('COMPARE keeps the README Editions table, row by row and in order', () => {
   const rows = readmeRows();
-  assert.equal(rows.length, 11);
+  assert.equal(rows.length, 12);
   assert.deepEqual(COMPARE.slice(1), rows);
 });
 

@@ -160,6 +160,7 @@ EnvGuard follows an **open-core** model. Anything a developer needs to use the t
 | Server, web UI, manifest registry, snapshots | ✓ | ✓ |
 | Vault with versions and rollback, Send | ✓ | ✓ |
 | Local accounts, 2FA (TOTP, passkeys), enforceable 2FA | ✓ | ✓ |
+| Clients: group projects per customer | ✓ | ✓ |
 | Roles: Admin · Maintainer · Operator · Viewer | global | per client, project & environment |
 | Audit log | last 90 days | unlimited + export to SIEM (signed webhook) |
 | SSO via OIDC (Keycloak, Entra ID, Google, Okta, authentik), group → role mapping, enforced SSO | | ✓ |
@@ -168,7 +169,7 @@ EnvGuard follows an **open-core** model. Anything a developer needs to use the t
 | `envguard login` via the IdP device flow | | ✓ |
 | LTS branch with security fixes, support with SLA | | ✓ |
 
-**On the Enterprise roadmap:** organisation-wide schema policies, just-in-time access and break-glass, access reviews and audit evidence, tamper-evident audit, fleet-wide drift alerts (Slack, Teams, PagerDuty), multiple organisations per installation, Send policies, audit export over syslog, SAML 2.0, root key in KMS/HSM, HA and offline installation bundle.
+**On the Enterprise roadmap:** organisation-wide schema policies, just-in-time access and break-glass, access reviews and audit evidence, tamper-evident audit, fleet-wide drift alerts (Slack, Teams, PagerDuty), separate organisations per installation (own SSO, vault and audit), Send policies, audit export over syslog, SAML 2.0, root key in KMS/HSM, HA and offline installation bundle.
 
 Enterprise code lives in [`ee/`](ee/) under the [EnvGuard Enterprise licence](ee/LICENSE). You can use it free for development and testing. Production use requires a subscription. **Interested in Enterprise or a trial licence?** Write to [contact@ferkof.com](mailto:contact@ferkof.com?subject=EnvGuard%20Enterprise).
 
