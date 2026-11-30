@@ -29,6 +29,7 @@ export const AUDIT_ACTIONS = [
   'approval.request', 'approval.approve', 'approval.reject', 'approval.cancel', 'approval.break_glass', 'approval.settings',
   'audit_export.set', 'audit_export.remove',
   'scim.token.create', 'scim.token.revoke', 'scim.user.create', 'scim.user.update', 'scim.user.disable',
+  'license.set',
 ] as const;
 export type Role = (typeof ROLES)[number];
 export type GrantRole = (typeof GRANT_ROLES)[number];

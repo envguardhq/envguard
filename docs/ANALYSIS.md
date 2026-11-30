@@ -368,7 +368,7 @@ Server je v prvom rade register nemenných manifestov s tokenmi a auditom. Uklad
 | `GET /api/v1/whoami` | Kto volá (pre `envguard login`) | ľubovoľný token / relácia |
 | `GET /api/v1/projects/:p/environments` | Známe prostredia projektu (snapshoty ∪ vault ∪ tokeny) pre výber prostredia vo webe | len relácia webu, rola s `vault:read` alebo `tokens:manage` |
 
-Web (relácia s cookie a CSRF) používa navyše `/api/v1/auth/*` (prihlásenie, TOTP, passkeys, opätovné overenie), `/api/v1/projects`, `/api/v1/users`, `/api/v1/audit`, `/api/v1/system`, `/api/v1/vault/*` a `/api/v1/send`. Verejné sú len prihlásenie a stránka príjemcu Sendu (`/api/v1/s/:id/meta`, `/open`).
+Web (relácia s cookie a CSRF) používa navyše `/api/v1/auth/*` (prihlásenie, TOTP, passkeys, opätovné overenie), `/api/v1/projects`, `/api/v1/users`, `/api/v1/audit`, `/api/v1/system`, `/api/v1/license` (Enterprise build), `/api/v1/vault/*` a `/api/v1/send`. Verejné sú len prihlásenie a stránka príjemcu Sendu (`/api/v1/s/:id/meta`, `/open`).
 
 **Dátový model (PostgreSQL)**
 
@@ -506,6 +506,7 @@ interface AuthProvider {
 - Licenčný kľúč je JSON (zákazník, edícia, platnosť, počet používateľov) podpísaný Ed25519. Server ho overí offline verejným kľúčom zabudovaným v kóde – žiadne volanie domov, vhodné pre self-hosted inštalácie bez internetu.
 - **Formát:** `EGL1.<base64url JSON>.<base64url podpis>`; podpis pokrýva presne bajty `EGL1.<base64url JSON>` (nie znova serializovaný JSON). Polia `v` (1), `id`, `customer`, `edition` (`enterprise`), `issuedAt`, `expiresAt`, voliteľne `users`; neznáme polia sa ignorujú, vyššie `v` sa odmietne. Overenie cez libsodium (`crypto_sign_verify_detached`). Dôveryhodných verejných kľúčov môže byť viac (rotácia) – `ee/server/src/trusted-keys.ts`.
 - **Kde je licencia:** `ENVGUARD_LICENSE` (text), inak `ENVGUARD_LICENSE_FILE` alebo `<ENVGUARD_DATA_DIR>/license.key`. Server ju načíta znova najviac raz za minútu, takže obnovená licencia platí bez reštartu. Chýbajúca, nečitateľná alebo neplatná licencia server nikdy nezastaví – beží ako Community a admin v Systéme vidí dôvod.
+- **Aktivácia z webu:** admin vloží kľúč v Systéme (`PUT /api/v1/license`, `system:manage`, opätovné overenie, audit `license.set` s ID licencie a dátumom platnosti – nikdy text kľúča). Server kľúč najprv overí; uloží len platný alebo v lehote, takže preklep nikdy nenahradí funkčnú licenciu. Zápis ide do toho istého súboru, z ktorého server číta (`ENVGUARD_LICENSE_FILE` alebo `<ENVGUARD_DATA_DIR>/license.key`; dočasný súbor + `fsync` + `rename`, 0600) a platí hneď – druhý zdroj pravdy nevzniká. Routa nie je viazaná na licenciu: Community server sa musí dať aktivovať a vypršaný obnoviť. Pri `ENVGUARD_LICENSE` web licenciu nemení (`license_from_env`), pri súbore len na čítanie (napr. k8s secret) vráti `license_unwritable`.
 - **Kto čo vidí:** zákazníka, platnosť a limit používateľov len admin (`/api/v1/system`). Verejný `GET /api/v1/edition` (odznak na prihlásení) vracia len názov edície.
 - **Limit používateľov** len upozorní (System, červený text) – nikdy neblokuje prihlásenie, nových používateľov ani deploy.
 - **Audit:** Community 90 dní; Enterprise bez limitu – aj po expirácii licencie (vypršaná licencia nikdy nemaže dáta).

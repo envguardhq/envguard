@@ -4,7 +4,7 @@ import { Badge, Message, PageHeader, Loader } from '../ui.js';
 import { codeText } from '../i18n.js';
 import { ApiFailure, api, failTitle } from './api.js';
 import type { Screen } from './TeamApp.js';
-import { Panel, btn, input } from './ui.js';
+import { ErrorText, Panel, btn, input } from './ui.js';
 import { AuditExportCard } from './AuditExport.js';
 
 interface SystemInfo {
@@ -38,9 +38,10 @@ export function System({ s }: { s: Screen }) {
   const { t } = s;
   const [info, setInfo] = useState<SystemInfo | null>(null);
   const [error, setError] = useState<Error | null>(null);
+  const [reload, setReload] = useState(0);
   useEffect(() => {
     api.get<SystemInfo>('/api/v1/system').then(setInfo, (e: Error) => setError(e));
-  }, []);
+  }, [reload]);
   if (error) return <Message title={t(failTitle(error))} text={error.message} />;
   if (!info) return <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} />;
   const last = info.database.migrations.at(-1);
@@ -67,7 +68,7 @@ export function System({ s }: { s: Screen }) {
           </div>
         </Panel>
         <VaultCard s={s} />
-        <LicenseCard s={s} info={info} />
+        <LicenseCard s={s} info={info} onSaved={() => setReload((x) => x + 1)} />
         {info.edition === 'enterprise' && <AuditExportCard s={s} />}
       </div>
     </>
@@ -87,9 +88,13 @@ interface VaultInfo {
 
 const LICENSE_TONE = { none: 'neutral', invalid: 'removed', valid: 'added', grace: 'changed', expired: 'removed' } as const;
 
-function LicenseCard({ s, info }: { s: Screen; info: SystemInfo }) {
+function LicenseCard({ s, info, onSaved }: { s: Screen; info: SystemInfo; onSaved: () => void }) {
   const { t, lang } = s;
   const l = info.license;
+  const [key, setKey] = useState('');
+  const [err, setErr] = useState<Error | null>(null);
+  const [open, setOpen] = useState(false);
+  const fromEnv = l?.source === 'ENVGUARD_LICENSE';
   const fmt = (x?: string) => (x ? new Intl.DateTimeFormat(lang, { dateStyle: 'medium' }).format(new Date(x)) : '—');
   const enterprise = info.edition === 'enterprise';
   const over = l?.users !== undefined && info.users.active > l.users;
@@ -110,8 +115,37 @@ function LicenseCard({ s, info }: { s: Screen; info: SystemInfo }) {
         {l?.state === 'expired' && <p className="m-0 mt-3 text-sm text-removed">{t('licenseExpiredText')}</p>}
         {over && <p className="m-0 mt-3 text-sm text-removed">{t('licenseOverLimit')}</p>}
         {l?.state === 'invalid' && <p className="m-0 mt-3 text-sm text-removed">{t(`licenseProblem_${l.problem ?? 'malformed'}` as never)}</p>}
-        {(l?.state === 'none' || l?.state === 'invalid') && <p className="m-0 mt-3 text-sm text-ink-2">{t('licenseWhere', { source: l.source ?? '' })}</p>}
+        {(l?.state === 'none' || l?.state === 'invalid') && !fromEnv && <p className="m-0 mt-3 text-sm text-ink-2">{t('licenseWhere', { source: l.source ?? '' })}</p>}
+        {fromEnv && <p className="m-0 mt-3 text-sm text-ink-2">{t('licenseFromEnv')}</p>}
         {!l && <p className="m-0 mt-3 text-sm text-ink-2">{t('licenseNotInBuild')}</p>}
+        {l?.state === 'valid' && !fromEnv && !open && (
+          <button type="button" className={`${btn.secondary} mt-4`} onClick={() => setOpen(true)}>{t('licenseReplaceButton')}</button>
+        )}
+        {l && !fromEnv && (l.state !== 'valid' || open) && (
+          <form
+            className="mt-4 flex flex-col gap-2"
+            autoComplete="off"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setErr(null);
+              s.run(() => api.put<{ license: LicenseInfo }>('/api/v1/license', { license: key })).then(
+                (r) => {
+                  setKey('');
+                  setOpen(false);
+                  s.setEdition('enterprise');
+                  s.notify({ title: t('licenseSaved', { customer: r.license.customer ?? '', date: fmt(r.license.expiresAt) }) });
+                  onSaved();
+                },
+                (x: Error) => setErr(x instanceof ApiFailure && x.data.code === 'license_rejected' ? new Error(t(`licenseProblem_${String(x.data.problem)}` as never)) : x instanceof ApiFailure ? new ApiFailure(x.status, codeText(lang, x.data, x.message), x.data) : x),
+              );
+            }}
+          >
+            <label className="text-sm font-semibold" htmlFor="licence-key">{t(enterprise ? 'licenseReplace' : 'licenseEnter')}</label>
+            <textarea id="licence-key" className={`${input} font-mono text-[13px] min-h-20 py-2.5 break-all`} placeholder="EGL1.…" value={key} onChange={(e) => setKey(e.target.value)} spellCheck={false} autoCorrect="off" autoCapitalize="off" />
+            <button type="submit" className={`${btn.secondary} self-start`} disabled={!key.trim()}>{t('licenseActivate')}</button>
+            <ErrorText error={err} />
+          </form>
+        )}
       </div>
     </Panel>
   );

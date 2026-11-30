@@ -22,4 +22,8 @@ describe('audit detail (UX-15)', () => {
     expect(auditDetail(ev('login', null, null, null, 'passkey'), sk)).toBe('passkey'); // set by the server, not the client
     expect(auditDetail(ev('login', null), sk)).toBe('—');
   });
+
+  it('license.set: licence id and expiry date, not a version', () => {
+    expect(auditDetail(ev('license.set', 'L-1', null, '2027-12-31T00:00:00.000Z'), sk)).toBe('L-1 · Platí do 2027-12-31');
+  });
 });

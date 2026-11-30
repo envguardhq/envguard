@@ -27,6 +27,8 @@ export function auditDetail(e: Pick<AuditEvent, 'action' | 'key' | 'fromVersion'
     const role = (r: string | null) => (r ? label(t, `role_${r}`, r) : '—');
     return e.action === 'grant.set' ? (e.fromVersion ? `${role(e.fromVersion)} → ${role(e.toVersion)}` : role(e.toVersion)) : role(e.fromVersion);
   }
+  // key = licence id, to = its expiry (ISO) – not a version
+  if (e.action === 'license.set') return [e.key, e.toVersion && `${t('licenseExpires')} ${e.toVersion.slice(0, 10)}`].filter(Boolean).join(' · ') || '—';
   const version = e.fromVersion && e.toVersion ? `v${e.fromVersion} → v${e.toVersion}` : e.toVersion ? `v${e.toVersion}` : null;
   const host = e.host && CLIENT_HOST.has(e.action) ? t('auditHostReported', { host: e.host }) : e.host;
   return [e.key, version, host].filter(Boolean).join(' · ') || '—';

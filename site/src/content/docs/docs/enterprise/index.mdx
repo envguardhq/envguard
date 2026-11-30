@@ -33,13 +33,17 @@ The official server image `ghcr.io/envguardhq/envguard-server` contains both edi
 
 The key is a signed text `EGL1.…` (customer, edition, validity, optional user count; Ed25519 signature). The server verifies it **offline** with a public key built into the code – no call home, so it works in networks without internet access.
 
-Provide it in one of these ways (first match wins):
+The simplest way: an admin pastes the key under **System → Licence** and clicks **Activate**. The server checks the key first (an invalid or expired one is refused and the current licence stays), saves it to the licence file below and applies it at once. The same field renews an expiring licence.
+
+The server reads the licence from one of these places (first match wins):
 
 | Where | Example |
 | --- | --- |
 | `ENVGUARD_LICENSE` | the key as text |
 | `ENVGUARD_LICENSE_FILE` | path to a file with the key |
 | `<ENVGUARD_DATA_DIR>/license.key` | `/data/license.key` in the Docker image |
+
+When the licence comes from `ENVGUARD_LICENSE`, the web cannot change it – change the variable. If the licence file is read-only (for example a mounted Kubernetes secret), the web says so; update the file instead.
 
 The server re-reads the licence at most once a minute, so a renewed key applies without a restart. A missing, unreadable or invalid key never stops the server: it runs as Community and the admin sees the reason under **System**. Customer, validity and user limit are visible only to admins.
 

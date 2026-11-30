@@ -31,6 +31,8 @@ export interface Screen {
   lang: Lang;
   go: (href: string) => void;
   edition: 'community' | 'enterprise';
+  /** After a licence was activated under System – the menu shows the Enterprise screens without a reload. */
+  setEdition: (e: 'community' | 'enterprise') => void;
   /** Runs an API call; if the server asks for a fresh TOTP code, asks for it, confirms and retries once. */
   run: <R>(fn: () => Promise<R>) => Promise<R>;
   /** A confirmation at the top of the page (full width) until closed or another page opens. */
@@ -151,7 +153,7 @@ function SignedIn() {
   if (me === 'anonymous') return <Login t={t} lang={lang} setLang={setLang} onDone={loadMe} edition={edition} ssoError={ssoError} />;
   if (me.setupRequired.length) return <Setup t={t} me={me} onDone={loadMe} lang={lang} setLang={setLang} edition={edition} />;
 
-  const screen: Screen = { me, t, lang, go, run, edition, notify: setNotice };
+  const screen: Screen = { me, t, lang, go, run, edition, setEdition, notify: setNotice };
   const allowed = (permission: string) => (ROUTES.find((r) => r.permission === permission)?.grantable ? canIn(me, permission) : can(me, permission));
   const pathname = path.split('?')[0] ?? '/';
   const route = routeOf(pathname);

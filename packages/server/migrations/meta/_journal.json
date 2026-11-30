@@ -120,6 +120,13 @@
       "when": 1795772941731,
       "tag": "0016_session_id_token",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796041613967,
+      "tag": "0017_license_audit",
+      "breakpoints": true
     }
   ]
 }
