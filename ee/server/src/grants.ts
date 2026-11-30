@@ -74,11 +74,13 @@ export async function revokeAfterMove(ctx: AppCtx, c: Ctx, organizationId: strin
 export async function previewMove(ctx: AppCtx, organizationId: string, projectId: string, toCustomerId: string | null): Promise<MoveImpact> {
   const from = await customerOfProject(ctx, organizationId, projectId);
   const out = { gain: 0, lose: 0, tokens: 0 };
-  for (const [u, gs] of await grantsAround(ctx, organizationId, projectId, [from, toCustomerId])) {
+  const grantsApply = ctx.edition().edition === 'enterprise'; // Community ignores grants: nobody gains or loses through them
+  for (const [u, gs, disabled] of await grantsAround(ctx, organizationId, projectId, [from, toCustomerId])) {
     // the grants that reach the project while it belongs to `cid` (customer grants expanded onto it, as loadGrants does)
     const at = (cid: string | null): Grant[] => gs.filter((g) => g.projectId === projectId || (cid !== null && g.customerId === cid)).map((g) => ({ ...g, projectId }));
     const [before, after] = [at(from), at(toCustomerId)];
-    if (!ROLE_PERMISSIONS[u.role as keyof typeof ROLE_PERMISSIONS]?.includes('manifest:read')) {
+    // a disabled account sees nothing either way – only its deploy tokens matter
+    if (grantsApply && !disabled && !ROLE_PERMISSIONS[u.role as keyof typeof ROLE_PERMISSIONS]?.includes('manifest:read')) {
       if (!before.length && after.length) out.gain++;
       if (before.length && !after.length) out.lose++;
     }
@@ -93,17 +95,17 @@ const customerOfProject = async (ctx: AppCtx, organizationId: string, projectId:
 /** A grant row as stored: on a project, or on a customer (projectId null). */
 type StoredGrant = Omit<Grant, 'projectId'> & { projectId: string | null };
 
-/** Everyone with a grant on the project or on one of these customers, with those grants. */
+/** Everyone with a grant on the project or on one of these customers, with those grants and whether the account is disabled. */
 async function grantsAround(ctx: AppCtx, organizationId: string, projectId: string, customerIds: (string | null)[]) {
   const cids = customerIds.filter((x): x is string => x !== null);
   const rows = await ctx.db
-    .select({ userId: users.id, userRole: users.role, id: roleGrants.id, projectId: roleGrants.projectId, customerId: roleGrants.customerId, env: roleGrants.env, role: roleGrants.role, source: roleGrants.source })
+    .select({ userId: users.id, userRole: users.role, disabledAt: users.disabledAt, id: roleGrants.id, projectId: roleGrants.projectId, customerId: roleGrants.customerId, env: roleGrants.env, role: roleGrants.role, source: roleGrants.source })
     .from(roleGrants)
     .innerJoin(users, and(eq(users.organizationId, roleGrants.organizationId), eq(users.id, roleGrants.userId)))
     .where(and(eq(roleGrants.organizationId, organizationId), cids.length ? or(eq(roleGrants.projectId, projectId), inArray(roleGrants.customerId, cids)) : eq(roleGrants.projectId, projectId)));
-  const by = new Map<string, [User, StoredGrant[]]>();
-  for (const { userId, userRole, ...g } of rows) {
-    const e = by.get(userId) ?? [{ id: userId, role: userRole }, []];
+  const by = new Map<string, [User, StoredGrant[], boolean]>();
+  for (const { userId, userRole, disabledAt, ...g } of rows) {
+    const e = by.get(userId) ?? [{ id: userId, role: userRole }, [], disabledAt !== null];
     e[1].push(g as StoredGrant);
     by.set(userId, e);
   }

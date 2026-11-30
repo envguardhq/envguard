@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import sodium from 'libsodium-wrappers';
 import { and, eq } from 'drizzle-orm';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { auditEvents, customers, roleGrants, tokens } from '../../../packages/server/src/db/schema.js';
+import { auditEvents, customers, roleGrants, tokens, users } from '../../../packages/server/src/db/schema.js';
 import type { EditionInfo, ServerExtension } from '../../../packages/server/src/edition.js';
 import { setup } from '../../../packages/server/test/helpers.js';
 import { admin, browser, code } from '../../../packages/server/test/session.js';
@@ -312,6 +312,22 @@ describe('customer grants and role none', () => {
    * reads every project never counts, nor does someone who keeps a direct project grant or holds both clients.
    * tokens = deploy tokens the move then revokes (revokeBeyond) – also of people who keep seeing the project.
    */
+  it('move preview: a disabled user never counts as gaining or losing, but its deploy tokens do; without Enterprise edition gain/lose are 0, tokens stay', async () => {
+    const w = await world();
+    await w.none(); // v: role none
+    await w.acme();
+    const [acmeRow] = await w.db.select({ id: customers.id }).from(customers).where(eq(customers.slug, 'acme'));
+    await w.db.insert(roleGrants).values({ organizationId: w.org, userId: w.viewerId, role: 'operator', customerId: acmeRow!.id });
+    await admin(w, w.org, { role: 'none', email: 'gone@example.com' });
+    const [gone] = await w.db.select({ id: users.id }).from(users).where(eq(users.email, 'gone@example.com'));
+    await w.db.update(users).set({ disabledAt: new Date() }).where(eq(users.id, gone!.id));
+    await w.db.insert(roleGrants).values({ organizationId: w.org, userId: gone!.id, role: 'operator', customerId: acmeRow!.id });
+    for (const by of [w.viewerId, gone!.id]) await w.token({ organizationId: w.org, projectId: w.shop.id, env: 'prod', scopes: ['env:report'], createdByUserId: by });
+    expect((await w.ab.req('GET', '/api/v1/projects/shop/move-preview?customer=')).json).toEqual({ gain: 0, lose: 1, tokens: 2 });
+    w.lic.state = 'none'; // Community: grants are ignored, nobody gains or loses through them; the move still revokes the tokens
+    expect((await w.ab.req('GET', '/api/v1/projects/shop/move-preview?customer=')).json).toEqual({ gain: 0, lose: 0, tokens: 2 });
+  });
+
   it('move preview: who gains and loses sight of the project through grants, and the deploy tokens the move then revokes', async () => {
     for (const to of ['beta', null] as const) {
       const w = await world();
