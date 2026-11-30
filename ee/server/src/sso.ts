@@ -115,7 +115,8 @@ export function ssoRoutes(app: Hono<Env>, ctx: AppCtx, opts: SsoOptions = {}) {
    * At every SSO sign-in of a non-admin, in one transaction: the global role follows the groups when one matches (only
    * customer groups: none), and this provider's SSO grants become those the groups give now – grants of other providers
    * and manual ones stay. With an expired licence nothing is added or raised, only removed or lowered. Afterwards
-   * deploy tokens beyond what is left are revoked. The signing-in user is the actor.
+   * deploy tokens beyond what is left are revoked. The signing-in user is the actor. 'disabled': the provider was
+   * switched off since the callback looked it up – nothing changed, the sign-in is refused.
    */
   async function syncFromGroups(c: Ctx, p: Provider, user: { id: string; organizationId: string; role: string }, mapped: ReturnType<typeof mapGroups>) {
     const org = user.organizationId;
@@ -125,6 +126,10 @@ export function ssoRoutes(app: Hono<Env>, ctx: AppCtx, opts: SsoOptions = {}) {
     const as = { organizationId: org, occurredAt: at, actorType: 'user', actorId: user.id, targetId: user.id } as const;
     await ctx.prepareAudit(at);
     const done = await db.transaction(async (tx) => {
+      // a provider disabled since the callback looked it up gives nothing (its disabling removed what it gave); the
+      // share lock makes a concurrent disable wait for this sync and then remove what it wrote
+      const [live] = await tx.select({ enabled: ssoProviders.enabled }).from(ssoProviders).where(and(eq(ssoProviders.organizationId, org), eq(ssoProviders.id, p.id))).for('share');
+      if (!live?.enabled) return 'disabled' as const;
       const me = and(eq(users.organizationId, org), eq(users.id, user.id));
       // parallel sign-ins of one user sync one after the other; the role is read under the lock (an admin made meanwhile is left alone)
       const [locked] = await tx.select({ role: users.role }).from(users).where(me).for('update');
@@ -161,13 +166,15 @@ export function ssoRoutes(app: Hono<Env>, ctx: AppCtx, opts: SsoOptions = {}) {
       }
       return { lost, role };
     });
-    if (!done) return;
+    if (done === 'disabled') return 'disabled';
+    if (!done) return 'ok';
     const { lost, role } = done;
     const asUser: AppCtx = { ...ctx, actor: () => ({ actorType: 'user', actorId: user.id }) }; // no session yet on the callback
     for (const g of lost) {
       if (g.projectId) await revokeBeyond(asUser, c, org, { id: user.id, role }, g.projectId);
       else await revokeBeyondCustomer(asUser, c, org, { id: user.id, role }, g.customerId as string);
     }
+    return 'ok';
   }
 
   // --- sign-in -----------------------------------------------------------------------------------------------------
@@ -361,7 +368,8 @@ export function ssoRoutes(app: Hono<Env>, ctx: AppCtx, opts: SsoOptions = {}) {
     // admins are never changed here (and never made by SSO, nor given SSO grants)
     if (user.role !== 'admin') {
       try {
-        await syncFromGroups(c, p, user, mapped);
+        // disabled meanwhile: refused as a callback of a disabled provider is
+        if ((await syncFromGroups(c, p, user, mapped)) === 'disabled') return back(c, '/', 'sso_state_invalid');
       } catch (e) {
         ctx.log(`envguard-server: SSO group sync failed for ${p.slug}: ${(e as { code?: string }).code ?? (e as Error).name}`);
         return back(c, '/', 'sso_failed'); // e.g. a customer deleted meanwhile – the next sign-in syncs again
@@ -568,13 +576,15 @@ export function ssoRoutes(app: Hono<Env>, ctx: AppCtx, opts: SsoOptions = {}) {
     // switching a provider off takes the grants it handed out with it (as deleting it does); re-enabling restores nothing – the next sign-in syncs
     const disabling = out.enabled === false && old.enabled;
     const at = ctx.now();
-    if (disabling) await ctx.prepareAudit(at);
+    await ctx.prepareAudit(at);
     let row: Provider;
     let gone: Awaited<ReturnType<typeof dropSsoGrants>> = [];
     try {
       row = await db.transaction(async (tx) => {
         const [updated] = Object.keys(set).length ? await tx.update(ssoProviders).set(set).where(where).returning() : [old];
         if (disabling) gone = await dropSsoGrants(tx, c, u.organizationId, old, at);
+        // with the change itself – a failure in the revocations below cannot leave it unaudited
+        await ctx.audit({ organizationId: u.organizationId, occurredAt: at, ...ctx.actor(c), action: 'sso.provider.set', targetId: old.id, key: (updated as Provider).slug }, tx);
         return updated as Provider;
       });
     } catch (e) {
@@ -584,7 +594,6 @@ export function ssoRoutes(app: Hono<Env>, ctx: AppCtx, opts: SsoOptions = {}) {
       await endSessions(u.organizationId, old.id);
       await revokeGone(c, u.organizationId, gone);
     }
-    await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'sso.provider.set', targetId: row.id, key: row.slug });
     return c.json({ provider: view(row) });
   });
 

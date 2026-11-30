@@ -56,6 +56,8 @@ function agent(app: { request: (input: string, init?: RequestInit) => Response |
 }
 
 const beforeSync: { run?: (() => Promise<void>) | undefined } = {};
+/** Every audit write in order, and whether it went into a transaction. */
+const audited: { action: string; inTx: boolean }[] = [];
 
 async function world(opts: { license?: 'valid' | 'expired' | 'none'; provider?: Record<string, unknown>; issuer?: string } = {}) {
   const idp = await fakeIdp(opts.issuer);
@@ -70,6 +72,11 @@ async function world(opts: { license?: 'valid' | 'expired' | 'none'; provider?: 
         beforeSync.run = undefined;
         await run?.();
         return prepare(at);
+      };
+      const audit = ctx.audit;
+      (ctx as { audit: typeof audit }).audit = async (e, tx) => {
+        audited.push({ action: e.action, inTx: tx !== undefined });
+        return audit(e, tx);
       };
       grantRoutes(app, ctx);
       ssoRoutes(app, ctx, { fetch: idp.fetch });
@@ -592,14 +599,15 @@ describe('SSO groups → customer grants', () => {
     expect(await w.db.select().from(roleGrants).where(eq(roleGrants.userId, a!.id))).toEqual([]);
   });
 
-  it('rule for a deleted customer is ignored', async () => {
+  it('deleting a customer removes its rules; a rule for a missing customer is ignored', async () => {
     const w = await acme();
     expect((await w.ab.req('POST', '/api/v1/customers', { slug: 'gone', name: 'Gone' })).status).toBe(201);
     await w.reauth();
     expect((await w.ab.req('PATCH', `/api/v1/sso/providers/${w.providerId}`, { roleMap: [...GLOBAL, { group: 'cust-gone', role: 'maintainer', customer: 'gone' }] })).status).toBe(200);
     expect((await w.ab.req('DELETE', '/api/v1/customers/gone')).status).toBe(200);
-    // the rule is still shown as stored
-    expect((await w.ab.req('GET', '/api/v1/sso')).json.providers[0].roleMap).toContainEqual({ group: 'cust-gone', role: 'maintainer', customer: 'gone' });
+    expect((await w.ab.req('GET', '/api/v1/sso')).json.providers[0].roleMap).toEqual(GLOBAL);
+    // a stale rule (written past the API) still counts for nothing
+    await w.db.update(ssoProviders).set({ roleMap: [...GLOBAL, { group: 'cust-gone', role: 'maintainer', customer: 'gone' }] });
     expect(errorOf((await w.signIn(agent(w.app), { ...dev, groups: ['cust-gone'] })).location)).toBe('sso_no_access');
     const b = agent(w.app);
     expect((await w.signIn(b, { ...dev, groups: ['cust-gone', 'eg-view'] })).location).toBe('/');
@@ -655,12 +663,16 @@ describe('SSO groups → customer grants', () => {
     await w.db.insert(roleGrants).values({ organizationId: w.org, userId: u.id, customerId: beta!.id, role: 'maintainer', source: 'sso', providerId: other });
     await w.db.insert(roleGrants).values({ organizationId: w.org, userId: u.id, projectId: (side as { id: string }).id, role: 'viewer', source: 'manual' });
     await w.reauth();
+    audited.length = 0;
     expect((await w.ab.req('PATCH', `/api/v1/sso/providers/${w.providerId}`, { enabled: false })).status).toBe(200);
     expect((await w.grantsOf()).map((g) => [g.source, g.providerId])).toEqual([['manual', null], ['sso', other]]);
     const removed = await w.db.select().from(auditEvents).where(and(eq(auditEvents.action, 'grant.remove'), eq(auditEvents.targetId, u.id)));
     expect(removed).toHaveLength(1);
     expect(removed[0]).toMatchObject({ actorId: (await w.db.select().from(users).where(eq(users.email, w.a.email)))[0]!.id, customerId: w.acmeId, key: 'sso:corp', fromVersion: 'operator' });
     expect((await w.call('GET', '/api/v1/whoami', deploy.token)).status).toBe(401);
+    // the provider change is audited with the grant removals, before the deploy tokens are revoked after the commit
+    const order = audited.slice(audited.findIndex((a) => a.action === 'grant.remove'));
+    expect(order.map((a) => [a.action, a.inTx])).toEqual([['grant.remove', true], ['sso.provider.set', true], ['token.revoke', false]]);
     // grants of a provider that is switched off with no change (already disabled) stay untouched: nothing more removed
     expect((await w.ab.req('PATCH', `/api/v1/sso/providers/${w.providerId}`, { enabled: false })).status).toBe(200);
     expect(await w.db.select().from(auditEvents).where(eq(auditEvents.action, 'grant.remove'))).toHaveLength(1);
@@ -676,6 +688,21 @@ describe('SSO groups → customer grants', () => {
     expect(await w.grantsOf()).toEqual([]); // re-enabling restores nothing by itself
     expect((await w.signIn(agent(w.app), inAcme)).location).toBe('/');
     expect(await w.grantsOf()).toEqual([{ source: 'sso', providerId: w.providerId, customerId: w.acmeId, role: 'operator' }]);
+  });
+
+  it('a provider disabled between the callback lookup and the sync: no grants, sign-in refused', async () => {
+    const w = await acme();
+    await w.signIn(agent(w.app), { ...dev, groups: ['eg-view'] });
+    beforeSync.run = async () => {
+      await w.db.update(ssoProviders).set({ enabled: false }).where(eq(ssoProviders.id, w.providerId));
+    };
+    const b = agent(w.app);
+    const r = await w.signIn(b, inAcme);
+    expect(beforeSync.run).toBeUndefined(); // the hook fired
+    expect(errorOf(r.location)).toBe('sso_state_invalid');
+    expect((await b.req('GET', '/api/v1/auth/me')).status).toBe(401);
+    expect(await w.grantsOf()).toEqual([]);
+    expect((await w.userOf()).role).toBe('viewer');
   });
 
   it('a user promoted to admin is not changed by a concurrent sso sync', async () => {

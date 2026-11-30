@@ -10,7 +10,7 @@ import { isIP } from 'node:net';
 import { and, asc, eq, gt, lte, or } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import sodium from 'libsodium-wrappers';
-import { UUID, auditEvents, auditExports, fail, open, projects, seal, users, uuidv7, type AppCtx, type Ctx, type Env } from '@envguardhq/server';
+import { UUID, auditEvents, auditExports, customers, fail, open, projects, seal, users, uuidv7, type AppCtx, type Ctx, type Env } from '@envguardhq/server';
 import { requireEnterprise, requireWritable } from './guard.js';
 
 const BATCH = 500;
@@ -107,17 +107,18 @@ export async function deliverAuditExports(ctx: AppCtx, f: typeof fetch = fetch):
         ? or(gt(auditEvents.occurredAt, cur.at), and(eq(auditEvents.occurredAt, cur.at), gt(auditEvents.id, cur.id)))
         : gt(auditEvents.occurredAt, cur.at);
       const rows = await ctx.db
-        .select({ ev: auditEvents, actor: users.email, project: projects.slug })
+        .select({ ev: auditEvents, actor: users.email, project: projects.slug, customer: customers.slug })
         .from(auditEvents)
         .leftJoin(users, and(eq(users.organizationId, auditEvents.organizationId), eq(users.id, auditEvents.actorId)))
         .leftJoin(projects, and(eq(projects.organizationId, auditEvents.organizationId), eq(projects.id, auditEvents.projectId)))
+        .leftJoin(customers, and(eq(customers.organizationId, auditEvents.organizationId), eq(customers.id, auditEvents.customerId)))
         .where(and(eq(auditEvents.organizationId, e.organizationId), after, lte(auditEvents.occurredAt, new Date(ctx.now().getTime() - SETTLE_MS))))
         .orderBy(asc(auditEvents.occurredAt), asc(auditEvents.id))
         .limit(BATCH);
       if (!rows.length) break;
-      const events = rows.map(({ ev, actor, project }) => ({
+      const events = rows.map(({ ev, actor, project, customer }) => ({
         id: ev.id, occurredAt: ev.occurredAt, action: ev.action, actor: { type: ev.actorType, id: ev.actorId, email: actor ?? null },
-        targetId: ev.targetId, project: project ?? null, env: ev.env, key: ev.key, fromVersion: ev.fromVersion, toVersion: ev.toVersion, host: ev.host,
+        targetId: ev.targetId, project: project ?? null, customer: customer ?? null, env: ev.env, key: ev.key, fromVersion: ev.fromVersion, toVersion: ev.toVersion, host: ev.host,
       }));
       const r = await post(ctx, e, JSON.stringify({ source: 'envguard', organizationId: e.organizationId, events }), f);
       const one = and(eq(auditExports.organizationId, e.organizationId), eq(auditExports.id, e.id));

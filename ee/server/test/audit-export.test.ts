@@ -3,7 +3,7 @@ import sodium from 'libsodium-wrappers';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { AppCtx } from '../../../packages/server/src/http.js';
 import type { ServerExtension } from '../../../packages/server/src/edition.js';
-import { auditExports } from '../../../packages/server/src/db/schema.js';
+import { auditExports, customers } from '../../../packages/server/src/db/schema.js';
 import { setup } from '../../../packages/server/test/helpers.js';
 import { admin, browser, code } from '../../../packages/server/test/session.js';
 import { auditExportRoutes, deliverAuditExports, forbiddenAddress, signature } from '../src/audit-export.js';
@@ -94,6 +94,20 @@ describe('audit export (SIEM webhook)', () => {
     expect(w.rcv.got.map((g) => JSON.parse(g.body).events.length)).toEqual([500, 500, 100]);
     const versions = w.rcv.got.flatMap((g) => JSON.parse(g.body).events.map((e: { toVersion: string }) => e.toVersion));
     expect(new Set(versions).size).toBe(1100);
+  });
+
+  it('each event names its customer by slug (null without one)', async () => {
+    const w = await world();
+    await w.b.req('POST', '/api/v1/audit/exports', { name: 'SIEM', url: 'https://siem.test/hook' });
+    const [cu] = await w.db.insert(customers).values({ organizationId: w.org, slug: 'acme', name: 'ACME' }).returning({ id: customers.id });
+    const at = new Date(w.clock.now.getTime() + 1000);
+    await w.ctx().prepareAudit(at);
+    await w.ctx().audit({ organizationId: w.org, actorType: 'user', actorId: null, action: 'grant.set', customerId: cu!.id, toVersion: 'viewer', occurredAt: at });
+    await w.ctx().audit({ organizationId: w.org, actorType: 'user', actorId: null, action: 'project.create', occurredAt: at });
+    w.clock.now = new Date(at.getTime() + 61_000);
+    expect(await w.deliver()).toBe(2);
+    const events = JSON.parse(w.rcv.got.at(-1)!.body).events as { action: string; customer: string | null }[];
+    expect(events.map((e) => [e.action, e.customer]).sort()).toEqual([['grant.set', 'acme'], ['project.create', null]]);
   });
 
   it('refuses http, credentials in the URL and reserved headers; a redirect is a failure, never followed', async () => {

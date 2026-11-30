@@ -7,7 +7,7 @@ import { and, eq, isNotNull } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { grantRows, visibleProjectIds } from '../access.js';
 import { findCustomer } from '../admin.js';
-import { customers, projects, roleGrants } from '../db/schema.js';
+import { customers, projects, roleGrants, ssoProviders } from '../db/schema.js';
 import { fail, isUniqueViolation, type AppCtx, type Env } from '../http.js';
 import { SLUG, body, str } from './manage.js';
 
@@ -62,7 +62,7 @@ export function customerRoutes(app: Hono<Env>, ctx: AppCtx) {
     return c.json({ slug: cu.slug, name });
   });
 
-  /** Only an empty customer; its grants go with it. */
+  /** Only an empty customer; its grants and the SSO rules naming it go with it (a re-created slug gets none back). */
   app.delete('/api/v1/customers/:slug', async (c) => {
     const u = ctx.user(c, 'project:create');
     const cu = await found(u.organizationId, c.req.param('slug'));
@@ -71,6 +71,15 @@ export function customerRoutes(app: Hono<Env>, ctx: AppCtx) {
     await db.transaction(async (tx) => {
       const [p] = await tx.select({ id: projects.id }).from(projects).where(and(eq(projects.organizationId, u.organizationId), eq(projects.customerId, cu.id))).limit(1);
       if (p) throw fail(409, 'The customer still has projects – move them first', { code: 'customer_not_empty' });
+      // the providers first: an SSO sign-in locks its provider before its grants (same order, no deadlock)
+      const ps = await tx.select({ id: ssoProviders.id, slug: ssoProviders.slug, roleMap: ssoProviders.roleMap }).from(ssoProviders).where(eq(ssoProviders.organizationId, u.organizationId)).for('update');
+      for (const sp of ps) {
+        const rules = sp.roleMap as { customer?: string }[];
+        const kept = rules.filter((r) => r.customer !== cu.slug);
+        if (kept.length === rules.length) continue;
+        await tx.update(ssoProviders).set({ roleMap: kept }).where(and(eq(ssoProviders.organizationId, u.organizationId), eq(ssoProviders.id, sp.id)));
+        await ctx.audit({ organizationId: u.organizationId, occurredAt: at, ...ctx.actor(c), action: 'sso.provider.set', targetId: sp.id, key: sp.slug }, tx);
+      }
       const gone = await tx
         .delete(roleGrants)
         .where(and(eq(roleGrants.organizationId, u.organizationId), eq(roleGrants.customerId, cu.id)))

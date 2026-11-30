@@ -2,7 +2,7 @@ import sodium from 'libsodium-wrappers';
 import { and, eq } from 'drizzle-orm';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { loadGrants, visibleProjectIds } from '../src/access.js';
-import { auditEvents, customers, projects, roleGrants, users } from '../src/db/schema.js';
+import { auditEvents, customers, projects, roleGrants, ssoProviders, users } from '../src/db/schema.js';
 import type { ServerExtension } from '../src/edition.js';
 import { setup } from './helpers.js';
 import { admin, browser, code } from './session.js';
@@ -133,6 +133,22 @@ describe('customers API', () => {
     expect(await w.db.select().from(roleGrants).where(eq(roleGrants.customerId, betaId))).toEqual([]);
     for (const a of ['customer.create', 'customer.update', 'customer.delete']) expect((await auditOf(w, a)).map((e) => e.customerId), a).toEqual([betaId]);
     expect(await auditOf(w, 'grant.remove')).toMatchObject([{ customerId: betaId, targetId: w.userId, fromVersion: 'viewer' }]);
+  });
+
+  it('deleting a customer removes the SSO rules for it; re-created, no rule refers to it', async () => {
+    const w = await world();
+    const m = await w.as('maintainer');
+    expect((await m.req('POST', '/api/v1/customers', { slug: 'beta' })).status).toBe(201);
+    const rules = [{ group: 'eg-view', role: 'viewer' }, { group: 'cust-acme', role: 'operator', customer: 'acme' }];
+    const provider = { organizationId: w.org, issuer: 'https://idp.test', clientId: 'c', clientSecretSealed: 'x' };
+    const [p1] = await w.db.insert(ssoProviders).values({ ...provider, slug: 'corp', name: 'Corp', roleMap: [...rules, { group: 'cust-beta', role: 'maintainer', customer: 'beta' }] }).returning({ id: ssoProviders.id });
+    await w.db.insert(ssoProviders).values({ ...provider, slug: 'other', name: 'Other', roleMap: rules });
+    expect((await m.req('DELETE', '/api/v1/customers/beta')).status).toBe(200);
+    const maps = async () => (await w.db.select({ slug: ssoProviders.slug, roleMap: ssoProviders.roleMap }).from(ssoProviders).orderBy(ssoProviders.slug)).map((p) => [p.slug, p.roleMap]);
+    expect(await maps()).toEqual([['corp', rules], ['other', rules]]);
+    expect(await auditOf(w, 'sso.provider.set')).toMatchObject([{ targetId: p1!.id, key: 'corp' }]);
+    expect((await m.req('POST', '/api/v1/customers', { slug: 'beta' })).status).toBe(201);
+    expect(await maps()).toEqual([['corp', rules], ['other', rules]]);
   });
 
   it('project gets and changes its customer; audit stores ids, not slugs', async () => {
