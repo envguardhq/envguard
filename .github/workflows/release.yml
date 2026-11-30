@@ -134,6 +134,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.version.outputs.sha }}
+          fetch-depth: 0 # the release notes list the commits since the previous tag
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -160,8 +161,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           prerelease=""; case "$VERSION" in *-*) prerelease="--prerelease" ;; esac
+          # no pull requests to list (pushes to main): the notes are the commit subjects, grouped (scripts/release-notes.mjs)
+          node scripts/release-notes.mjs "v${VERSION}" > "$RUNNER_TEMP/notes.md"
           gh release create "v${VERSION}" out/* --verify-tag $prerelease \
-            --title "EnvGuard v${VERSION}" --generate-notes
+            --title "EnvGuard v${VERSION}" --notes-file "$RUNNER_TEMP/notes.md"
 
   # npm: @envguardhq/cli – one package, core bundled in (dist/index.js) plus the web UI (dist/web). Trusted publishing
   # (OIDC, no token), provenance is added by npm. Off until the repository variable NPM_PUBLISH is "true" – the package

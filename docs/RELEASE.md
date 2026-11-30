@@ -48,7 +48,10 @@ Zdroj pravdy je `version` v koreňovom `package.json`. `node scripts/bump-versio
    verziu, spustí `typecheck` a `test`. Až potom commitne zdvihnutú verziu, vytvorí tag `vX.Y.Z` a oboje pushne naraz
    (`--atomic`). Ak sa medzitým `main` posunul, nepushne nič a vydanie spraví ďalší beh v poradí.
 2. Joby `image` a `binaries` zostavia z toho commitu image a binárky a vytvoria GitHub Release `vX.Y.Z` (publikovaný,
-   poznámky z commitov).
+   poznámky z commitov). Poznámky skladá `scripts/release-notes.mjs`: predmety commitov od predchádzajúceho tagu,
+   zoskupené podľa prefixu (`web:` → Web UI, `cli:`/`core:` → CLI, `server:`, `ee:` → Enterprise, `docs:`/`site:`), bez
+   `test:`, merge a commitov verzie (`release: vX.Y.Z`). PR nepoužívame, takže `--generate-notes` by dal len odkaz na
+   porovnanie. Pri väčšom vydaní dopíš úvod ručne: `gh release edit vX.Y.Z --notes-file …`.
 
 Commit, ktorý pushne workflow (`GITHUB_TOKEN`), ďalší beh nespustí – nevznikne slučka. Ručné spustenie (napr. po
 zlyhaní buildu): GitHub → Actions → **Release** → Run workflow, alebo opakovanie zlyhaných jobov.
