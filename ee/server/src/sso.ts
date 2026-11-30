@@ -436,6 +436,13 @@ export function ssoRoutes(app: Hono<Env>, ctx: AppCtx, opts: SsoOptions = {}) {
     return c.json({ publicUrl: ctx.publicUrl, enforcedAt: o?.at ?? null, signedInWithSso: u.session.method === 'sso', providers: rows.map((r) => view(r as Provider)) });
   });
 
+  /** 400 when a rule names a client that does not exist (in `q`: the database, or a transaction that holds the provider's lock). */
+  async function customersExist(q: Pick<typeof db, 'select'>, organizationId: string, rules: readonly RoleRule[]) {
+    const named = [...new Set(rules.map((r) => r.customer).filter((x): x is string => !!x))];
+    const known = named.length ? await q.select({ slug: customers.slug }).from(customers).where(and(eq(customers.organizationId, organizationId), inArray(customers.slug, named))) : [];
+    if (known.length < named.length) throw fail(400, 'roleMap: a customer does not exist', { code: 'customer_not_found', field: 'roleMap' });
+  }
+
   /** Validated provider fields from a body; `partial` for PATCH (the client secret may stay as it is). */
   async function fields(organizationId: string, b: Record<string, unknown>, partial: boolean) {
     const out: Partial<typeof ssoProviders.$inferInsert> = {};
@@ -478,9 +485,7 @@ export function ssoRoutes(app: Hono<Env>, ctx: AppCtx, opts: SsoOptions = {}) {
         throw bad('roleMap', `up to 100 rules { group, role: ${GRANT_ROLES.join(' | ')}, customer?: slug }`);
       }
       // the customer by slug, as stored: a rule for a customer deleted later is ignored at sign-in
-      const named = [...new Set(m.map((r: RoleRule) => r.customer).filter((x): x is string => !!x))];
-      const known = named.length ? await db.select({ slug: customers.slug }).from(customers).where(and(eq(customers.organizationId, organizationId), inArray(customers.slug, named))) : [];
-      if (known.length < named.length) throw fail(400, 'roleMap: a customer does not exist', { code: 'customer_not_found', field: 'roleMap' });
+      await customersExist(db, organizationId, m);
       out.roleMap = m.map((r: RoleRule) => ({ group: r.group, role: r.role, ...(r.customer ? { customer: r.customer } : {}) }));
     }
     if (has('defaultRole')) {
@@ -581,6 +586,10 @@ export function ssoRoutes(app: Hono<Env>, ctx: AppCtx, opts: SsoOptions = {}) {
     let gone: Awaited<ReturnType<typeof dropSsoGrants>> = [];
     try {
       row = await db.transaction(async (tx) => {
+        // the provider row first (as a client delete does): a client deleted since the validation above is seen here, and
+        // a delete that comes later waits for this commit and then strips the rule it finds
+        await tx.select({ id: ssoProviders.id }).from(ssoProviders).where(where).for('update');
+        if (out.roleMap) await customersExist(tx, u.organizationId, out.roleMap as RoleRule[]);
         const [updated] = Object.keys(set).length ? await tx.update(ssoProviders).set(set).where(where).returning() : [old];
         if (disabling) gone = await dropSsoGrants(tx, c, u.organizationId, old, at);
         // with the change itself – a failure in the revocations below cannot leave it unaudited

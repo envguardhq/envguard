@@ -720,4 +720,18 @@ describe('SSO groups → customer grants', () => {
     expect(await w.grantsOf()).toEqual([]);
     expect(await w.db.select().from(auditEvents).where(and(eq(auditEvents.action, 'user.update'), eq(auditEvents.targetId, u.id)))).toEqual([]);
   });
+  it('a rule for a client deleted between the PATCH validation and its transaction is not stored', async () => {
+    const w = await world();
+    expect((await w.ab.req('POST', '/api/v1/customers', { slug: 'acme', name: 'ACME' })).status).toBe(201);
+    await w.reauth();
+    // the client goes away after roleMap was validated, before the provider row is locked
+    beforeSync.run = async () => {
+      expect((await w.ab.req('DELETE', '/api/v1/customers/acme')).status).toBe(200);
+    };
+    const r = await w.ab.req('PATCH', `/api/v1/sso/providers/${w.providerId}`, { roleMap: [{ group: 'eg-maint', role: 'maintainer' }, { group: 'cust-acme', role: 'operator', customer: 'acme' }] });
+    expect(beforeSync.run).toBeUndefined(); // the hook fired
+    expect([r.status, r.json.code]).toEqual([400, 'customer_not_found']);
+    const [p] = await w.db.select({ roleMap: ssoProviders.roleMap }).from(ssoProviders).where(eq(ssoProviders.id, w.providerId));
+    expect(JSON.stringify(p?.roleMap)).not.toContain('acme');
+  });
 });
