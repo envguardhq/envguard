@@ -119,18 +119,20 @@ export function ssoRoutes(app: Hono<Env>, ctx: AppCtx, opts: SsoOptions = {}) {
    */
   async function syncFromGroups(c: Ctx, p: Provider, user: { id: string; organizationId: string; role: string }, mapped: ReturnType<typeof mapGroups>) {
     const org = user.organizationId;
-    const role = mapped.anyMatch ? (mapped.role ?? 'none') : user.role;
     const expired = ctx.edition().license?.state === 'expired';
     const want = new Map(mapped.customerGrants.map((g) => [g.customerId, g.role]));
     const at = ctx.now();
     const as = { organizationId: org, occurredAt: at, actorType: 'user', actorId: user.id, targetId: user.id } as const;
     await ctx.prepareAudit(at);
-    const lost = await db.transaction(async (tx) => {
+    const done = await db.transaction(async (tx) => {
       const me = and(eq(users.organizationId, org), eq(users.id, user.id));
-      await tx.select({ id: users.id }).from(users).where(me).for('update'); // parallel sign-ins of one user sync one after the other
-      if (role !== user.role) {
+      // parallel sign-ins of one user sync one after the other; the role is read under the lock (an admin made meanwhile is left alone)
+      const [locked] = await tx.select({ role: users.role }).from(users).where(me).for('update');
+      if (!locked || locked.role === 'admin') return null;
+      const role = mapped.anyMatch ? (mapped.role ?? 'none') : locked.role;
+      if (role !== locked.role) {
         await tx.update(users).set({ role }).where(me);
-        await ctx.audit({ ...as, action: 'user.update', key: 'role', fromVersion: user.role, toVersion: role }, tx);
+        await ctx.audit({ ...as, action: 'user.update', key: 'role', fromVersion: locked.role, toVersion: role }, tx);
       }
       const mine = and(eq(roleGrants.organizationId, org), eq(roleGrants.userId, user.id), eq(roleGrants.source, 'sso'), eq(roleGrants.providerId, p.id));
       const have = await tx.select({ id: roleGrants.id, projectId: roleGrants.projectId, customerId: roleGrants.customerId, env: roleGrants.env, role: roleGrants.role }).from(roleGrants).where(mine);
@@ -157,8 +159,10 @@ export function ssoRoutes(app: Hono<Env>, ctx: AppCtx, opts: SsoOptions = {}) {
           await ctx.audit({ ...as, action: 'grant.set', key: `sso:${p.slug}`, customerId, fromVersion: null, toVersion: r }, tx);
         }
       }
-      return lost;
+      return { lost, role };
     });
+    if (!done) return;
+    const { lost, role } = done;
     const asUser: AppCtx = { ...ctx, actor: () => ({ actorType: 'user', actorId: user.id }) }; // no session yet on the callback
     for (const g of lost) {
       if (g.projectId) await revokeBeyond(asUser, c, org, { id: user.id, role }, g.projectId);
@@ -502,6 +506,28 @@ export function ssoRoutes(app: Hono<Env>, ctx: AppCtx, opts: SsoOptions = {}) {
       .where(and(eq(sessions.organizationId, organizationId), sql`${sessions.revokedAt} is null`, sql`${sessions.identityId} in (select id from identities where organization_id = ${organizationId} and provider_id = ${providerId})`));
   };
 
+  /** Deletes a provider's SSO grants in `tx`, one `grant.remove` audit each (the admin is the actor). Call prepareAudit before the transaction. */
+  const dropSsoGrants = async (tx: Parameters<Parameters<typeof db.transaction>[0]>[0], c: Ctx, organizationId: string, row: { id: string; slug: string }, at: Date) => {
+    const gone = await tx
+      .delete(roleGrants)
+      .where(and(eq(roleGrants.organizationId, organizationId), eq(roleGrants.source, 'sso'), eq(roleGrants.providerId, row.id)))
+      .returning({ userId: roleGrants.userId, projectId: roleGrants.projectId, customerId: roleGrants.customerId, env: roleGrants.env, role: roleGrants.role });
+    for (const g of gone) {
+      await ctx.audit({ organizationId, occurredAt: at, ...ctx.actor(c), action: 'grant.remove', targetId: g.userId, projectId: g.projectId, customerId: g.customerId, env: g.env, fromVersion: g.role, key: `sso:${row.slug}` }, tx);
+    }
+    return gone;
+  };
+  /** After the commit: deploy tokens beyond what the affected users have left are revoked. */
+  const revokeGone = async (c: Ctx, organizationId: string, gone: Awaited<ReturnType<typeof dropSsoGrants>>) => {
+    const people = gone.length ? await db.select({ id: users.id, role: users.role }).from(users).where(and(eq(users.organizationId, organizationId), inArray(users.id, [...new Set(gone.map((g) => g.userId))]))) : [];
+    for (const g of gone) {
+      const who = people.find((x) => x.id === g.userId);
+      if (!who) continue;
+      if (g.projectId) await revokeBeyond(ctx, c, organizationId, who, g.projectId);
+      else await revokeBeyondCustomer(ctx, c, organizationId, who, g.customerId as string);
+    }
+  };
+
   app.post('/api/v1/sso/providers', async (c) => {
     const u = ctx.user(c, 'system:manage');
     requireWritable(ctx);
@@ -539,14 +565,25 @@ export function ssoRoutes(app: Hono<Env>, ctx: AppCtx, opts: SsoOptions = {}) {
       if (linked) throw fail(409, 'Accounts are linked to this provider – add a new provider for another IdP or app', { code: 'sso_provider_in_use' });
     }
     const set = { ...out, ...(secret ? { clientSecretSealed: JSON.stringify(seal(ctx.serverKey, secret, aad(old))) } : {}) };
+    // switching a provider off takes the grants it handed out with it (as deleting it does); re-enabling restores nothing – the next sign-in syncs
+    const disabling = out.enabled === false && old.enabled;
+    const at = ctx.now();
+    if (disabling) await ctx.prepareAudit(at);
     let row: Provider;
+    let gone: Awaited<ReturnType<typeof dropSsoGrants>> = [];
     try {
-      const [updated] = Object.keys(set).length ? await db.update(ssoProviders).set(set).where(where).returning() : [old];
-      row = updated as Provider;
+      row = await db.transaction(async (tx) => {
+        const [updated] = Object.keys(set).length ? await tx.update(ssoProviders).set(set).where(where).returning() : [old];
+        if (disabling) gone = await dropSsoGrants(tx, c, u.organizationId, old, at);
+        return updated as Provider;
+      });
     } catch (e) {
       throw conflict(e);
     }
-    if (out.enabled === false && old.enabled) await endSessions(u.organizationId, old.id);
+    if (disabling) {
+      await endSessions(u.organizationId, old.id);
+      await revokeGone(c, u.organizationId, gone);
+    }
     await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'sso.provider.set', targetId: row.id, key: row.slug });
     return c.json({ provider: view(row) });
   });
@@ -563,23 +600,11 @@ export function ssoRoutes(app: Hono<Env>, ctx: AppCtx, opts: SsoOptions = {}) {
     const gone = await db.transaction(async (tx) => {
       const [row] = UUID.test(id) ? await tx.delete(ssoProviders).where(and(eq(ssoProviders.organizationId, u.organizationId), eq(ssoProviders.id, id))).returning({ id: ssoProviders.id, slug: ssoProviders.slug }) : [];
       if (!row) throw fail(404, 'Provider not found', { code: 'sso_provider_not_found' });
-      const gone = await tx
-        .delete(roleGrants)
-        .where(and(eq(roleGrants.organizationId, u.organizationId), eq(roleGrants.source, 'sso'), eq(roleGrants.providerId, row.id)))
-        .returning({ userId: roleGrants.userId, projectId: roleGrants.projectId, customerId: roleGrants.customerId, env: roleGrants.env, role: roleGrants.role });
-      for (const g of gone) {
-        await ctx.audit({ organizationId: u.organizationId, occurredAt: at, ...ctx.actor(c), action: 'grant.remove', targetId: g.userId, projectId: g.projectId, customerId: g.customerId, env: g.env, fromVersion: g.role, key: `sso:${row.slug}` }, tx);
-      }
+      const gone = await dropSsoGrants(tx, c, u.organizationId, row, at);
       await ctx.audit({ organizationId: u.organizationId, occurredAt: at, ...ctx.actor(c), action: 'sso.provider.remove', targetId: row.id, key: row.slug }, tx);
       return gone;
     });
-    const people = gone.length ? await db.select({ id: users.id, role: users.role }).from(users).where(and(eq(users.organizationId, u.organizationId), inArray(users.id, [...new Set(gone.map((g) => g.userId))]))) : [];
-    for (const g of gone) {
-      const who = people.find((x) => x.id === g.userId);
-      if (!who) continue;
-      if (g.projectId) await revokeBeyond(ctx, c, u.organizationId, who, g.projectId);
-      else await revokeBeyondCustomer(ctx, c, u.organizationId, who, g.customerId as string);
-    }
+    await revokeGone(c, u.organizationId, gone);
     return c.json({ removed: true });
   });
 

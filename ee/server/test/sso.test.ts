@@ -55,12 +55,22 @@ function agent(app: { request: (input: string, init?: RequestInit) => Response |
   };
 }
 
+const beforeSync: { run?: (() => Promise<void>) | undefined } = {};
+
 async function world(opts: { license?: 'valid' | 'expired' | 'none'; provider?: Record<string, unknown>; issuer?: string } = {}) {
   const idp = await fakeIdp(opts.issuer);
   const lic = { state: opts.license ?? 'valid' };
   const ext: ServerExtension = {
     edition: () => ({ edition: lic.state === 'none' ? 'community' : 'enterprise', license: { state: lic.state as 'valid' } }),
     routes(app, ctx) {
+      // a one-shot hook that runs between the sign-in's user lookup and the sync transaction (prepareAudit is called right there)
+      const prepare = ctx.prepareAudit;
+      (ctx as { prepareAudit: typeof prepare }).prepareAudit = async (at) => {
+        const run = beforeSync.run;
+        beforeSync.run = undefined;
+        await run?.();
+        return prepare(at);
+      };
       grantRoutes(app, ctx);
       ssoRoutes(app, ctx, { fetch: idp.fetch });
     },
@@ -629,5 +639,58 @@ describe('SSO groups → customer grants', () => {
     expect(await w.grantsOf()).toEqual([]);
     expect((await w.call('GET', '/api/v1/whoami', deploy.token)).status).toBe(401);
     expect(await w.db.select().from(auditEvents).where(and(eq(auditEvents.action, 'grant.remove'), eq(auditEvents.targetId, u.id)))).toHaveLength(1);
+  });
+
+  it('disabling a provider removes its sso grants and revokes deploy tokens beyond', async () => {
+    const w = await acme();
+    await w.signIn(agent(w.app), inAcme);
+    const u = await w.userOf();
+    const deploy = await w.deploy(u.id);
+    expect((await w.call('GET', '/api/v1/whoami', deploy.token)).status).toBe(200);
+    // an SSO grant of provider B (another customer) and a manual grant (another project) stay; neither reaches shop
+    expect((await w.ab.req('POST', '/api/v1/customers', { slug: 'beta', name: 'Beta' })).status).toBe(201);
+    const [beta] = await w.db.select({ id: customers.id }).from(customers).where(eq(customers.slug, 'beta'));
+    const side = await w.createProject('side', w.org);
+    const other = randomUUID();
+    await w.db.insert(roleGrants).values({ organizationId: w.org, userId: u.id, customerId: beta!.id, role: 'maintainer', source: 'sso', providerId: other });
+    await w.db.insert(roleGrants).values({ organizationId: w.org, userId: u.id, projectId: (side as { id: string }).id, role: 'viewer', source: 'manual' });
+    await w.reauth();
+    expect((await w.ab.req('PATCH', `/api/v1/sso/providers/${w.providerId}`, { enabled: false })).status).toBe(200);
+    expect((await w.grantsOf()).map((g) => [g.source, g.providerId])).toEqual([['manual', null], ['sso', other]]);
+    const removed = await w.db.select().from(auditEvents).where(and(eq(auditEvents.action, 'grant.remove'), eq(auditEvents.targetId, u.id)));
+    expect(removed).toHaveLength(1);
+    expect(removed[0]).toMatchObject({ actorId: (await w.db.select().from(users).where(eq(users.email, w.a.email)))[0]!.id, customerId: w.acmeId, key: 'sso:corp', fromVersion: 'operator' });
+    expect((await w.call('GET', '/api/v1/whoami', deploy.token)).status).toBe(401);
+    // grants of a provider that is switched off with no change (already disabled) stay untouched: nothing more removed
+    expect((await w.ab.req('PATCH', `/api/v1/sso/providers/${w.providerId}`, { enabled: false })).status).toBe(200);
+    expect(await w.db.select().from(auditEvents).where(eq(auditEvents.action, 'grant.remove'))).toHaveLength(1);
+  });
+
+  it('re-enabling and signing in restores sso grants from groups', async () => {
+    const w = await acme();
+    await w.signIn(agent(w.app), inAcme);
+    await w.reauth();
+    expect((await w.ab.req('PATCH', `/api/v1/sso/providers/${w.providerId}`, { enabled: false })).status).toBe(200);
+    expect(await w.grantsOf()).toEqual([]);
+    expect((await w.ab.req('PATCH', `/api/v1/sso/providers/${w.providerId}`, { enabled: true })).status).toBe(200);
+    expect(await w.grantsOf()).toEqual([]); // re-enabling restores nothing by itself
+    expect((await w.signIn(agent(w.app), inAcme)).location).toBe('/');
+    expect(await w.grantsOf()).toEqual([{ source: 'sso', providerId: w.providerId, customerId: w.acmeId, role: 'operator' }]);
+  });
+
+  it('a user promoted to admin is not changed by a concurrent sso sync', async () => {
+    const w = await acme();
+    await w.signIn(agent(w.app), { ...dev, groups: ['eg-view'] });
+    const u = await w.userOf();
+    expect(u.role).toBe('viewer');
+    // promoted after the callback read the user, before the sync transaction takes its lock
+    beforeSync.run = async () => {
+      await w.db.update(users).set({ role: 'admin' }).where(eq(users.id, u.id));
+    };
+    await w.signIn(agent(w.app), inAcme);
+    expect(beforeSync.run).toBeUndefined(); // the hook fired
+    expect((await w.userOf()).role).toBe('admin');
+    expect(await w.grantsOf()).toEqual([]);
+    expect(await w.db.select().from(auditEvents).where(and(eq(auditEvents.action, 'user.update'), eq(auditEvents.targetId, u.id)))).toEqual([]);
   });
 });
