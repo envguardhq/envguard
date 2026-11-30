@@ -23,7 +23,7 @@ In the web UI, as admin: **Users → SSO → Add provider**.
 | Issuer URL | Exactly as the IdP publishes it. Some (authentik, Auth0) end with `/`; it is compared byte for byte. |
 | Client ID, client secret | From the IdP. The secret is stored encrypted and never shown again. |
 | Groups claim | A top-level claim of the ID token with the user's groups or roles (not a nested path such as `resource_access.<client>.roles`, not userinfo only). |
-| Groups → roles | Rules mapping an IdP group to Maintainer, Operator or Viewer. The highest matching role wins. |
+| Groups → roles | Rules mapping an IdP group to Maintainer, Operator or Viewer, optionally for one **client**. Without a client the rule sets the global role (the highest matching role wins); with a client it grants that role on all of the client's projects. |
 | Role without a matching group | Role for new accounts that match no rule, or no access. |
 | Trust the IdP's e-mail | Treat the e-mail as verified even without `email_verified` (Entra ID does not send it; authentik sends `false`). |
 | Link existing accounts by verified e-mail | Off by default. |
@@ -36,12 +36,24 @@ Register the URIs shown in the panel in your IdP:
 ## Accounts and roles
 
 - The first SSO sign-in creates the account (just in time) with the role from the group mapping, or the default role. Without a match and without a default role there is no access. Without a trusted e-mail no account is created.
-- At every SSO sign-in the role follows the matching group. SSO never creates or changes an **admin**: admins are local accounts or accounts linked by the admin. An admin whose e-mail matches the IdP links the account with **Link my account**; the sign-in button answers so even with linking by e-mail off.
+- At every SSO sign-in the role follows the matching group (see [Groups and clients](#groups-and-clients)). SSO never creates or changes an **admin**: admins are local accounts or accounts linked by the admin. An admin whose e-mail matches the IdP links the account with **Link my account**; the sign-in button answers so even with linking by e-mail off.
 - Accounts are identified by provider and subject (`sub`), never by e-mail alone. Linking an existing account by e-mail is off by default and never links into an admin or a disabled account.
 - An admin links their own account to the IdP under **Users → SSO → Link my account** next to the provider. It asks for a fresh second factor and then a sign-in at the IdP, which proves both sides. Other users have no such button in the web UI: an existing local account is linked at its first SSO sign-in when **Link existing accounts by verified e-mail** is on.
 - MFA for SSO sessions is done by the IdP. Signing in to the same account with a password always requires EnvGuard's 2FA.
 - Sensitive actions (showing a vault value, creating tokens) ask the IdP to authenticate again and accept only a fresh sign-in of the same identity.
 - Signing out also signs out of the IdP when it supports it (RP-initiated logout). Google has no such endpoint; then only the EnvGuard session ends.
+
+## Groups and clients
+
+Each rule is `group → role`, optionally with a client. At every SSO sign-in of a non-admin, EnvGuard syncs access from the groups in the ID token:
+
+- **Global role.** A matching global rule sets the highest matching role. If only client rules match, the role becomes **Assigned only** (`none`), also over a role set by hand. If nothing matches, the role stays as it is; the "Role without a matching group" setting applies only when the account is created, so it never raises a restricted person.
+- **Client grants.** The grants this provider gave are replaced by what the current groups give: added and **removed**. Leave the group in the IdP and the grant disappears at the next sign-in (an open session runs out within 12 hours; to cut access at once an admin deletes the grant under Users). Grants set by hand and grants from another provider are never touched; the web UI shows SSO grants with a "from SSO" badge. A rule for a client that was deleted is ignored.
+- **Licence.** After the licence expires, the sync only removes or lowers, never adds.
+- **Admins** are never changed by SSO and get no SSO grants.
+- Deleting **or disabling** a provider removes its SSO grants (audit entry for each, deploy tokens beyond the remaining access are revoked).
+
+**People with an SSO grant sign in only through SSO.** A password or passkey is refused for them (even without "SSO only") so that grants are synced at every sign-in. For the same reason an admin cannot reset the password or 2FA of such an account (`sso_enforced_reset`); disable the account, or remove its SSO grants first. Restrict someone to one client: [SSO with Keycloak](/docs/guides/keycloak-sso/#7-restrict-people-to-one-client).
 
 ## SSO only
 
@@ -53,7 +65,7 @@ After the licence expires, SSO sign-in keeps working and settings are read-only.
 
 ## On the roadmap
 
-SAML 2.0, mapping IdP groups to per-project or per-environment grants, back-channel logout initiated by the IdP.
+SAML 2.0, mapping IdP groups to grants for a single project or environment (client grants work today), back-channel logout initiated by the IdP.
 
 ## Related
 

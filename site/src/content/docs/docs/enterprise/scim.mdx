@@ -21,7 +21,7 @@ Tested with authentik, where the application's policy bindings decide whom SCIM 
 
 | IdP action | In EnvGuard |
 | --- | --- |
-| Create user | Account with role Viewer and a password nobody knows (the user signs in through SSO). An existing e-mail is a conflict (409). |
+| Create user | Account with the role `none` ("Assigned only": no access until the first SSO sign-in gives a role or grants from the IdP groups) and a password nobody knows (the user signs in through SSO). An existing e-mail is a conflict (409). |
 | Deactivate (`active: false`) or delete | The account is disabled; it and its history stay. Sessions end, personal tokens stop working. |
 | Update | Name and active state. The e-mail (`userName`) cannot change. |
 | Groups | Not provisioned through SCIM: roles come from the IdP groups at SSO sign-in ([SSO](/docs/enterprise/sso/#accounts-and-roles)). |

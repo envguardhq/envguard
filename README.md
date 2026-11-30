@@ -160,7 +160,7 @@ EnvGuard follows an **open-core** model. Anything a developer needs to use the t
 | Server, web UI, manifest registry, snapshots | ✓ | ✓ |
 | Vault with versions and rollback, Send | ✓ | ✓ |
 | Local accounts, 2FA (TOTP, passkeys), enforceable 2FA | ✓ | ✓ |
-| Roles: Admin · Maintainer · Operator · Viewer | global | per project & environment |
+| Roles: Admin · Maintainer · Operator · Viewer | global | per client, project & environment |
 | Audit log | last 90 days | unlimited + export to SIEM (signed webhook) |
 | SSO via OIDC (Keycloak, Entra ID, Google, Okta, authentik), group → role mapping, enforced SSO | | ✓ |
 | SCIM 2.0 user provisioning and deprovisioning | | ✓ |

@@ -11,7 +11,7 @@ export const COMPARE: { feature: string; community: Cell; enterprise: Cell }[] =
   { feature: 'Server, web UI, manifest registry, snapshots', community: true, enterprise: true },
   { feature: 'Vault with versions and rollback, Send', community: true, enterprise: true },
   { feature: 'Local accounts, 2FA (TOTP, passkeys), enforceable 2FA', community: true, enterprise: true },
-  { feature: 'Roles: Admin · Maintainer · Operator · Viewer', community: 'global', enterprise: 'per project & environment' },
+  { feature: 'Roles: Admin · Maintainer · Operator · Viewer', community: 'global', enterprise: 'per client, project & environment' },
   { feature: 'Audit log', community: 'last 90 days', enterprise: 'unlimited + export to SIEM (signed webhook)' },
   {
     feature: 'SSO via OIDC (Keycloak, Entra ID, Google, Okta, authentik), group → role mapping, enforced SSO',
@@ -71,7 +71,7 @@ export const PLANS: {
       'Everything in Community',
       'SSO via OIDC and SCIM provisioning',
       'Four-eyes approvals',
-      'Roles per project and environment',
+      'Roles per client, project and environment',
       'Unlimited audit log with SIEM export',
       'Free for development and testing',
       'Trial licence on request',

@@ -90,6 +90,17 @@ From then on you can sign in through Keycloak too, still as admin. Your password
 2. Sign out – Keycloak signs you out too, and the next SSO sign-in asks for the password again.
 3. When both the admin and a user work, you can switch **SSO only** on (from an SSO session). Admins keep local sign-in.
 
+## 7. Restrict people to one client
+
+For a contractor who should see only one customer's projects. Needs a client (for example `acme`, created on the Overview by a Maintainer or Admin) with its projects, and a **Groups** claim (the *Groups* mapper above).
+
+1. In Keycloak create the realm group `customer-acme` and add the contractor. Make sure the *Group Membership* mapper from step 2 puts it in the ID token (claim `groups`, *Full group path* off).
+2. In EnvGuard: **Users → SSO →** your provider **→ Groups → roles → Add rule**: group `customer-acme`, role Maintainer (or Operator, Viewer), client `acme`.
+3. The contractor signs in through Keycloak. The account is created with the role **Assigned only** and a grant on `acme`: they see only ACME's projects, the client picker shows only ACME (or is hidden when there is just one), and other customers' projects do not exist for them.
+4. Remove them from `customer-acme` in Keycloak: the grant is removed at their next sign-in. To cut access immediately, delete the grant under **Users**.
+
+Notes: a person who matches only client rules becomes *Assigned only* (their global role is replaced); a person who also matches a global rule keeps the highest global role and gets the client grants on top. People with an SSO grant sign in only through SSO. They cannot use personal CLI tokens; deploy tokens of ACME's projects (created by a Maintainer) work for CI.
+
 ## When something fails
 
 | What you see | Cause |
