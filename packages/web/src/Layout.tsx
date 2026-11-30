@@ -19,6 +19,8 @@ function Logo() {
   );
 }
 
+const EDITION = { community: 'Community', enterprise: 'Enterprise' } as const;
+
 const i = (d: ReactNode) => (
   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
     {d}
@@ -60,6 +62,8 @@ export function Layout(props: {
   onNavigate?: (href: string) => void;
   top?: ReactNode;
   footer?: ReactNode;
+  /** Team mode: shown as a small badge next to the wordmark. */
+  edition?: 'community' | 'enterprise';
 }) {
   const { t, lang, setLang, page, go } = props;
   const nav: NavItem[] = props.nav ?? [
@@ -96,6 +100,15 @@ export function Layout(props: {
         <div className="flex items-center gap-2.5 px-2">
           <Logo />
           <span className="font-display text-xl font-bold text-white tracking-[-0.01em]">EnvGuard</span>
+          {props.edition && (
+            <span
+              title={`${t('edition')}: ${EDITION[props.edition]}`}
+              className="shrink-0 rounded-full border border-navy-line bg-navy-2 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.06em] text-side-dim"
+            >
+              <span className="sr-only">{t('edition')}: </span>
+              {EDITION[props.edition]}
+            </span>
+          )}
           <button
             ref={toggle}
             type="button"

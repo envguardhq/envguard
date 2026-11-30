@@ -216,35 +216,30 @@ function SignedIn() {
       </button>
     </div>
   );
-  const top = (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-0.5 px-2">
-        <span className="text-[11px] text-side-dim uppercase tracking-[0.06em]">{t('organization')}</span>
-        <span className="text-white text-sm font-semibold">{t(edition === 'enterprise' ? 'enterpriseEdition' : 'communityEdition')}</span>
-      </div>
-      {/* a view filter of the project pages (not Users, Send, System); hidden there and while there is nothing to choose */}
-      {customerPicker && BY_CUSTOMER.has(route) && (
-        <div className="flex flex-col gap-1.5">
-          <span className="px-2 text-[11px] text-side-dim uppercase tracking-[0.06em]" aria-hidden="true">{t('customer')}</span>
-          <Select
-            label={t('customer')}
-            value={customer}
-            onChange={setCustomer}
-            options={[
-              { value: ALL_CUSTOMERS, label: t('allCustomers') },
-              ...[...customers].sort((a, b) => a.name.localeCompare(b.name)).map((c) => ({ value: c.slug, label: c.name })),
-              ...(loose ? [{ value: NO_CUSTOMER, label: t('noCustomer') }] : []),
-            ]}
-            className="w-full min-h-11 px-3 rounded-[10px] bg-navy-2 border border-navy-line text-white text-sm font-semibold hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-2"
-          />
-        </div>
-      )}
+  // a view filter of the project pages (not Users, Send, System); hidden there and while there is nothing to choose.
+  // An empty fragment, not null: Layout would put its local-mode project box in place of null.
+  const top = customerPicker && BY_CUSTOMER.has(route) ? (
+    <div className="flex flex-col gap-1.5">
+      <span className="px-2 text-[11px] text-side-dim uppercase tracking-[0.06em]" aria-hidden="true">{t('customer')}</span>
+      <Select
+        label={t('customer')}
+        value={customer}
+        onChange={setCustomer}
+        options={[
+          { value: ALL_CUSTOMERS, label: t('allCustomers') },
+          ...[...customers].sort((a, b) => a.name.localeCompare(b.name)).map((c) => ({ value: c.slug, label: c.name })),
+          ...(loose ? [{ value: NO_CUSTOMER, label: t('noCustomer') }] : []),
+        ]}
+        className="w-full min-h-11 px-3 rounded-[10px] bg-navy-2 border border-navy-line text-white text-sm font-semibold hover:bg-navy-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-2"
+      />
     </div>
+  ) : (
+    <></>
   );
 
   return (
     <>
-      <Layout t={t} lang={lang} setLang={setLang} page="diff" go={() => {}} project={null} nav={nav} active={route} onNavigate={go} footer={footer} top={top}>
+      <Layout t={t} lang={lang} setLang={setLang} page="diff" go={() => {}} project={null} nav={nav} active={route} onNavigate={go} footer={footer} top={top} edition={edition}>
         {ssoError && <div role="alert" className="mb-5 rounded-xl border border-[#FDA29B] bg-removed-bg px-4 py-3 text-sm text-removed">{codeText(lang, { code: ssoError }, t('code_sso_failed'))}</div>}
         {notice && <NoticeBar notice={notice} t={t} onClose={() => setNotice(null)} />}
         {content}

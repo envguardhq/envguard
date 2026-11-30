@@ -417,7 +417,6 @@
   "noTokens": "No tokens.",
   "ok": "OK",
   "openReleaseDiff": "Open Release Diff",
-  "organization": "Organization",
   "password": "Password",
   "passwordRule": "At least 12 characters.",
   "passwordTotp": "Password + 2FA",
