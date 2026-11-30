@@ -70,5 +70,9 @@ describe('audit target', () => {
     expect(auditTarget(del('grant.remove', 'acme', 'bob@x.sk'), sk)).toBe('bob@x.sk · Zákazník: acme');
     expect(auditTarget(del('grant.remove', 'sso:corp', 'bob@x.sk'), sk)).toBe('bob@x.sk');
     expect(auditTarget(del('customer.delete', null), sk)).toBe('');
+    // a re-created client with the same slug must not lend its name to the rows of the deleted one
+    expect(auditTarget(del('customer.delete', 'acme'), sk, CUSTOMERS)).toBe('Zákazník: acme');
+    expect(auditTarget(del('grant.remove', 'acme', 'bob@x.sk'), sk, CUSTOMERS)).toBe('bob@x.sk · Zákazník: acme');
+    expect(auditTarget({ ...tg('grant.set', null, null, null, 'bob@x.sk'), customer: 'acme' }, sk, CUSTOMERS)).toBe('bob@x.sk · Zákazník: ACME Corp');
   });
 });

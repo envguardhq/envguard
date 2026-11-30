@@ -30,7 +30,8 @@ const clientSlug = (e: Pick<AuditEvent, 'action' | 'project' | 'key'> & { custom
 /** What an audit row is about: user (grants), project / environment – or the client when there is no project. */
 export function auditTarget(e: Pick<AuditEvent, 'action' | 'project' | 'env' | 'targetLabel'> & { key?: string | null; customer?: string | null }, t: T, customers: CustomerNames = []): string {
   const client = clientSlug({ key: null, ...e });
-  const scope = e.project ?? (client ? `${t('customer')}: ${clientName(client, customers)}` : null);
+  // a slug that came from `key` belongs to a deleted client: never a current client's name (a re-created slug would lend it)
+  const scope = e.project ?? (client ? `${t('customer')}: ${e.customer ? clientName(client, customers) : client}` : null);
   const where = [scope, e.env].filter(Boolean).join(' / ');
   return [e.action.startsWith('grant.') ? e.targetLabel : null, where].filter(Boolean).join(' · ') || (e.targetLabel ?? '');
 }
