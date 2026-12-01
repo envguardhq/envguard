@@ -288,10 +288,10 @@ describe('existence oracles', () => {
     return { ...t, nb, otherClientGetsX, reauth };
   }
 
-  // FINDING (Low, NS-1): a grantee of client acme learns that ANOTHER client (one they cannot see) has a project with
-  // the same slug as one of theirs: the bare name of their own project answers 200 while it is unique and 403 once
-  // globex/x exists. The spec's anti-goal is "the error must not name projects or clients the user cannot see".
-  it.fails('a grantee of acme cannot tell, by the bare name of its own project, whether another client has the same slug', async () => {
+  // NS-1 (fixed): a grantee of client acme must not learn that ANOTHER client (one they cannot see) has a project with
+  // the same slug as one of theirs. A grant-only caller gets no bare-name alias, so the answer is the same before and
+  // after globex/x exists. The spec's anti-goal is "the error must not name projects or clients the user cannot see".
+  it('a grantee of acme cannot tell, by the bare name of its own project, whether another client has the same slug', async () => {
     const w = await small();
     const before = await w.nb.req('GET', '/api/v1/projects/x/manifests');
     await w.otherClientGetsX();
@@ -299,8 +299,8 @@ describe('existence oracles', () => {
     expect(after.status).toBe(before.status);
   });
 
-  // FINDING (Low, NS-1 via POST /api/v1/tokens): the same oracle through deploy-token creation by a grantee.
-  it.fails('a grantee of acme cannot tell, through deploy-token creation by bare name, whether another client has the same slug', async () => {
+  // NS-1 (fixed) via POST /api/v1/tokens: the same oracle through deploy-token creation by a grantee.
+  it('a grantee of acme cannot tell, through deploy-token creation by bare name, whether another client has the same slug', async () => {
     const w = await small();
     await w.reauth();
     const before = await w.nb.req('POST', '/api/v1/tokens', { type: 'deploy', project: 'x', env: 'prod', scopes: ['manifest:read'] });

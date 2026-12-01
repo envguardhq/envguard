@@ -48,10 +48,10 @@ describe('customer grants', () => {
   it('customer grant gives access to every project of the customer, also one added later', async () => {
     const w = await world();
     await w.grant('viewer');
-    expect((await w.b.req('GET', '/api/v1/projects/shop/manifests')).status).toBe(200);
+    expect((await w.b.req('GET', '/api/v1/projects/acme%2Fshop/manifests')).status).toBe(200);
     expect((await w.b.req('GET', '/api/v1/projects/blog/manifests')).status).toBe(403);
     await w.db.update(projects).set({ customerId: w.customerId }).where(and(eq(projects.organizationId, w.org), eq(projects.slug, 'blog')));
-    expect((await w.b.req('GET', '/api/v1/projects/blog/manifests')).status).toBe(200);
+    expect((await w.b.req('GET', '/api/v1/projects/acme%2Fblog/manifests')).status).toBe(200);
   });
 
   it('foreign project and missing project answer the same 403', async () => {
@@ -68,8 +68,8 @@ describe('customer grants', () => {
   it('customer grant for one env', async () => {
     const w = await world();
     await w.grant('operator', 'prod');
-    expect((await w.b.req('GET', '/api/v1/projects/shop/envs/prod/snapshots/latest')).status).toBe(404); // past the permission check: no snapshot yet
-    expect((await w.b.req('GET', '/api/v1/projects/shop/envs/staging/snapshots/latest')).status).toBe(403);
+    expect((await w.b.req('GET', '/api/v1/projects/acme%2Fshop/envs/prod/snapshots/latest')).status).toBe(404); // past the permission check: no snapshot yet
+    expect((await w.b.req('GET', '/api/v1/projects/acme%2Fshop/envs/staging/snapshots/latest')).status).toBe(403);
   });
 
   it('community ignores customer grants and role none sees nothing', async () => {
@@ -95,7 +95,7 @@ describe('customer grants', () => {
   it('a project removed from the customer is out of reach of the customer grant', async () => {
     const w = await world();
     await w.grant('viewer');
-    expect((await w.b.req('GET', '/api/v1/projects/shop/manifests')).status).toBe(200);
+    expect((await w.b.req('GET', '/api/v1/projects/acme%2Fshop/manifests')).status).toBe(200);
     await w.db.update(projects).set({ customerId: null }).where(eq(projects.id, w.shop.id));
     expect((await w.b.req('GET', '/api/v1/projects/shop/manifests')).status).toBe(403);
   });
@@ -106,7 +106,7 @@ describe('customer grants', () => {
     await w.grant('operator', null, { projectId: w.shop.id });
     expect((await loadGrants(w.db, w.org, w.userId)).map((g) => [g.role, g.customerId])).toEqual(expect.arrayContaining([['viewer', w.customerId], ['operator', null]]));
     await w.db.delete(roleGrants).where(eq(roleGrants.customerId, w.customerId));
-    expect((await w.b.req('GET', '/api/v1/projects/shop/manifests')).status).toBe(200);
+    expect((await w.b.req('GET', '/api/v1/projects/acme%2Fshop/manifests')).status).toBe(200);
   });
 });
 

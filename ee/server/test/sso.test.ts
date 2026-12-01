@@ -493,7 +493,7 @@ describe('SSO groups → customer grants', () => {
     expect((await w.signIn(b, inAcme)).location).toBe('/');
     expect((await b.req('GET', '/api/v1/auth/me')).json.user.role).toBe('none');
     expect(await w.grantsOf()).toEqual([{ source: 'sso', providerId: w.providerId, customerId: w.acmeId, role: 'operator' }]);
-    expect((await b.req('GET', '/api/v1/projects/shop/manifests')).status).toBe(200);
+    expect((await b.req('GET', '/api/v1/projects/acme%2Fshop/manifests')).status).toBe(200);
     const u = await w.userOf();
     const [set] = await w.db.select().from(auditEvents).where(eq(auditEvents.action, 'grant.set'));
     expect(set).toMatchObject({ actorType: 'user', actorId: u.id, targetId: u.id, customerId: w.acmeId, projectId: null, key: 'sso:corp', fromVersion: null, toVersion: 'operator' });

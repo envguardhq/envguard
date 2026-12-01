@@ -65,10 +65,14 @@ export async function resolveProject(db: Db, organizationId: string, ref: string
   return rows.length > 1 ? 'ambiguous' : undefined;
 }
 
-/** resolveProject without a token binding; an ambiguous name is not found. */
-export async function findProject(db: Db, organizationId: string, ref: string): Promise<FoundProject | undefined> {
+/**
+ * resolveProject without a token binding; an ambiguous name is not found. A caller without the global permission
+ * (`global` false: a grant only) must give the full name – a bare-name alias is not found either, so the answer never
+ * depends on projects of other clients.
+ */
+export async function findProject(db: Db, organizationId: string, ref: string, global = true): Promise<FoundProject | undefined> {
   const p = await resolveProject(db, organizationId, ref);
-  return p === 'ambiguous' ? undefined : p;
+  return p === 'ambiguous' || (!global && p?.viaAlias) ? undefined : p;
 }
 
 /** A project without a client may not take a slug client projects use (the bare name is their alias); a moved project does not block itself. */

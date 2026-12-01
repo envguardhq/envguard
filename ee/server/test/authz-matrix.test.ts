@@ -45,6 +45,9 @@ const SECRET = 'sk_live_authz_sentinel_5521';
 const VERSIONS = ['7.1.0', '7.2.0'];
 /** The projects each restricted principal (and the token T) may reach. */
 const OWN: Record<string, string[]> = { acmeOp: ['acme-web', 'acme-api'], acmeMaint: ['acme-web', 'acme-api'], betaViewer: ['beta-app'], nobody: [], tokAcme: ['acme-web'] };
+/** A grant-only principal names a project in full (it gets no bare-name alias): the URL form of each full name. */
+const FULL: Record<string, string> = { 'acme-web': 'acme%2Facme-web', 'acme-api': 'acme%2Facme-api', 'beta-app': 'beta%2Fbeta-app' };
+const url = (slug: string) => FULL[slug] ?? slug;
 
 /** What each restricted principal must never read: names of clients and projects it has no grant for, and everything of organization B. */
 const B_NAMES = ['Acme Org-B Holdings', 'b-admin@b.test', 'b-user@b.test', 'corp-b'];
@@ -164,11 +167,11 @@ async function world(opts: { data?: boolean } = {}) {
     await reauth('maint', 'admin');
     expect((await as.maint({ method: 'PUT', path: '/api/v1/projects/acme-web/vault/value', body: { env: 'prod', path: 'payments/gateway', value: SECRET, force: true } })).status).toBe(202);
     expect((await as.admin({ method: 'PUT', path: '/api/v1/projects/beta-app/vault/value', body: { env: 'prod', path: 'payments/gateway', value: SECRET, force: true } })).status).toBe(202);
-    expect((await as.acmeOp({ method: 'POST', path: '/api/v1/projects/acme-web/releases', body: { version: '7.1.0', env: 'prod' } })).status).toBe(201);
+    expect((await as.acmeOp({ method: 'POST', path: '/api/v1/projects/acme%2Facme-web/releases', body: { version: '7.1.0', env: 'prod' } })).status).toBe(201);
     // deploy tokens: admin's for beta-app, K's own for acme-web (prod)
     await reauth('admin', 'acmeMaint');
     expect((await as.admin({ method: 'POST', path: '/api/v1/tokens', body: { type: 'deploy', project: 'beta-app', env: 'prod', scopes: ['env:report'] } })).status).toBe(201);
-    const mint = await as.acmeMaint({ method: 'POST', path: '/api/v1/tokens', body: { type: 'deploy', project: 'acme-web', env: 'prod', scopes: ['manifest:read', 'env:read', 'env:report', 'vault:read'] } });
+    const mint = await as.acmeMaint({ method: 'POST', path: '/api/v1/tokens', body: { type: 'deploy', project: 'acme/acme-web', env: 'prod', scopes: ['manifest:read', 'env:read', 'env:report', 'vault:read'] } });
     expect(mint.status).toBe(201);
     token = mint.json.token as string;
     await reauth('adminB');
@@ -326,7 +329,7 @@ describe('reading: project routes', () => {
     const own = parse(acmeRow);
     const beta = parse(betaRow);
     for (const [i, n] of COLS.entries()) {
-      const at = (slug: string) => w.as[n]({ method: 'GET', path: `/api/v1/projects/${slug}${route}` });
+      const at = (slug: string) => w.as[n]({ method: 'GET', path: `/api/v1/projects/${url(slug)}${route}` });
       expect((await at('acme-web')).status, `${n} acme-web${route}`).toBe(Number(own[i]));
       expect((await at('beta-app')).status, `${n} beta-app${route}`).toBe(Number(beta[i]));
       const ghost = await at('ghost');
@@ -344,13 +347,13 @@ describe('reading: project routes', () => {
 
   it('own client gives the same on every project of the client, also one added later', async () => {
     const extra = (await createProject(w.db, { slug: 'acme-late', organizationId: w.A, customerId: w.acme })).id;
-    expect((await w.as.acmeOp({ method: 'GET', path: '/api/v1/projects/acme-late/manifests' })).status).toBe(200);
+    expect((await w.as.acmeOp({ method: 'GET', path: '/api/v1/projects/acme%2Facme-late/manifests' })).status).toBe(200);
     expect(slugs(await w.as.acmeOp({ method: 'GET', path: '/api/v1/projects' }), 'projects')).toContain('acme-late');
     await w.db.delete(projects).where(eq(projects.id, extra));
   });
 
   it('data of another organization with the same slugs never shows: B reads its own versions, A its own', async () => {
-    const versions = async (who: 'admin' | 'adminB' | 'acmeOp') => ((await w.as[who]({ method: 'GET', path: '/api/v1/projects/acme-web/manifests' })).json.versions as { version: string }[]).map((v) => v.version);
+    const versions = async (who: 'admin' | 'adminB' | 'acmeOp') => ((await w.as[who]({ method: 'GET', path: '/api/v1/projects/acme%2Facme-web/manifests' })).json.versions as { version: string }[]).map((v) => v.version);
     expect(await versions('adminB')).toEqual(['8.2.0', '8.3.0']);
     expect(await versions('admin')).toEqual(VERSIONS);
     expect(await versions('acmeOp')).toEqual(VERSIONS);
@@ -411,8 +414,8 @@ const MUT: Mut[] = [
     ghost: () => ({ method: 'DELETE', path: `/api/v1/users/${uuid()}/grants/${uuid()}` }) },
   { name: 'PATCH /users/:id (role none)', exp: '200 403 403 403 403 403 403', reauth: true, make: async (n) => ({ method: 'PATCH', path: `/api/v1/users/${await scratchUser(n)}`, body: { role: 'none' } }), ghost: () => ({ method: 'PATCH', path: `/api/v1/users/${uuid()}`, body: { role: 'none' } }) },
   // --- tokens ---
-  { name: 'POST /tokens (deploy, acme-web)', exp: '201 201 403 403 201 403 403', reauth: true, make: () => ({ method: 'POST', path: '/api/v1/tokens', body: { type: 'deploy', project: 'acme-web', env: 'staging', scopes: ['env:report'] } }) },
-  { name: 'POST /tokens (deploy, beta-app)', exp: '201 201 403 403 403 403 403', reauth: true, make: () => ({ method: 'POST', path: '/api/v1/tokens', body: { type: 'deploy', project: 'beta-app', env: 'staging', scopes: ['env:report'] } }), ghost: () => ({ method: 'POST', path: '/api/v1/tokens', body: { type: 'deploy', project: 'ghost-p', env: 'staging', scopes: ['env:report'] } }) },
+  { name: 'POST /tokens (deploy, acme-web)', exp: '201 201 403 403 201 403 403', reauth: true, make: () => ({ method: 'POST', path: '/api/v1/tokens', body: { type: 'deploy', project: 'acme/acme-web', env: 'staging', scopes: ['env:report'] } }) },
+  { name: 'POST /tokens (deploy, beta-app)', exp: '201 201 403 403 403 403 403', reauth: true, make: () => ({ method: 'POST', path: '/api/v1/tokens', body: { type: 'deploy', project: 'beta/beta-app', env: 'staging', scopes: ['env:report'] } }), ghost: () => ({ method: 'POST', path: '/api/v1/tokens', body: { type: 'deploy', project: 'ghost-p', env: 'staging', scopes: ['env:report'] } }) },
   { name: 'POST /tokens (pat; none has no CLI role)', exp: '201 201 403 403 403 403 403', reauth: true, make: () => ({ method: 'POST', path: '/api/v1/tokens', body: { type: 'pat', scopes: ['manifest:read'] } }) },
   { name: 'DELETE /tokens/:id (acme-web)', exp: '200 200 403 403 200 403 403',
     make: async () => ({ method: 'DELETE', path: `/api/v1/tokens/${(await w.token({ organizationId: w.A, projectId: w.pid['acme-web']!, env: 'staging', scopes: ['env:report'] })).id}` }) },
@@ -436,10 +439,10 @@ const MUT: Mut[] = [
     const mine = slug === 'acme-web';
     const ghostSlug = 'ghost-p';
     return [
-      { name: `POST /projects/${slug}/manifests`, exp: mine ? '201 201 403 403 201 403 403' : '201 201 403 403 403 403 403', make: async (n) => ({ method: 'POST', path: `/api/v1/projects/${slug}/manifests`, body: await manifestFor(n, slug) }), ghost: async () => ({ method: 'POST', path: `/api/v1/projects/${ghostSlug}/manifests`, body: await manifestFor(1, slug) }) },
-      { name: `POST /projects/${slug}/envs/staging/snapshots`, exp: mine ? '201 201 403 201 201 403 403' : '201 201 403 403 403 403 403', make: () => ({ method: 'POST', path: `/api/v1/projects/${slug}/envs/staging/snapshots`, body: { items: [{ key: 'APP_KEY', state: 'set' }] } }), ghost: () => ({ method: 'POST', path: `/api/v1/projects/${ghostSlug}/envs/staging/snapshots`, body: { items: [{ key: 'APP_KEY', state: 'set' }] } }) },
-      { name: `PUT /projects/${slug}/vault/value`, exp: mine ? '200 200 403 403 200 403 403' : '200 200 403 403 403 403 403', reauth: true, make: () => ({ method: 'PUT', path: `/api/v1/projects/${slug}/vault/value`, body: { env: 'staging', path: 'authz/secret', value: SECRET, force: true } }), ghost: () => ({ method: 'PUT', path: `/api/v1/projects/${ghostSlug}/vault/value`, body: { env: 'staging', path: 'authz/secret', value: SECRET, force: true } }) },
-      { name: `POST /projects/${slug}/releases`, exp: mine ? '2xx 2xx 403 2xx 2xx 403 403' : '2xx 2xx 403 403 403 403 403', make: () => ({ method: 'POST', path: `/api/v1/projects/${slug}/releases`, body: { version: '7.2.0', env: 'prod' } }), ghost: () => ({ method: 'POST', path: `/api/v1/projects/${ghostSlug}/releases`, body: { version: '7.2.0', env: 'prod' } }) },
+      { name: `POST /projects/${slug}/manifests`, exp: mine ? '201 201 403 403 201 403 403' : '201 201 403 403 403 403 403', make: async (n) => ({ method: 'POST', path: `/api/v1/projects/${url(slug)}/manifests`, body: await manifestFor(n, slug) }), ghost: async () => ({ method: 'POST', path: `/api/v1/projects/${ghostSlug}/manifests`, body: await manifestFor(1, slug) }) },
+      { name: `POST /projects/${slug}/envs/staging/snapshots`, exp: mine ? '201 201 403 201 201 403 403' : '201 201 403 403 403 403 403', make: () => ({ method: 'POST', path: `/api/v1/projects/${url(slug)}/envs/staging/snapshots`, body: { items: [{ key: 'APP_KEY', state: 'set' }] } }), ghost: () => ({ method: 'POST', path: `/api/v1/projects/${ghostSlug}/envs/staging/snapshots`, body: { items: [{ key: 'APP_KEY', state: 'set' }] } }) },
+      { name: `PUT /projects/${slug}/vault/value`, exp: mine ? '200 200 403 403 200 403 403' : '200 200 403 403 403 403 403', reauth: true, make: () => ({ method: 'PUT', path: `/api/v1/projects/${url(slug)}/vault/value`, body: { env: 'staging', path: 'authz/secret', value: SECRET, force: true } }), ghost: () => ({ method: 'PUT', path: `/api/v1/projects/${ghostSlug}/vault/value`, body: { env: 'staging', path: 'authz/secret', value: SECRET, force: true } }) },
+      { name: `POST /projects/${slug}/releases`, exp: mine ? '2xx 2xx 403 2xx 2xx 403 403' : '2xx 2xx 403 403 403 403 403', make: () => ({ method: 'POST', path: `/api/v1/projects/${url(slug)}/releases`, body: { version: '7.2.0', env: 'prod' } }), ghost: () => ({ method: 'POST', path: `/api/v1/projects/${ghostSlug}/releases`, body: { version: '7.2.0', env: 'prod' } }) },
     ];
   }),
   // system:manage is global only: not even a maintainer grant on the project's client enables its vault
@@ -643,8 +646,8 @@ describe('organization B never sees or touches organization A (same slugs on bot
     // (the scratch projects of the write tests above sit in acme too)
     expect((await get(ua, '/api/v1/projects')).projects.map((p: { slug: string }) => p.slug).filter((s: string) => !s.startsWith('scr-'))).toEqual(['acme-api', 'acme-web']);
     expect((await get(ub, '/api/v1/projects')).projects.map((p: { slug: string }) => p.slug)).toEqual(['acme-web']);
-    expect((await get(ua, '/api/v1/projects/acme-web/manifests')).versions.map((v: { version: string }) => v.version).filter((v: string) => !v.startsWith('9.'))).toEqual(VERSIONS); // 9.x: the write tests above
-    expect((await get(ub, '/api/v1/projects/acme-web/manifests')).versions.map((v: { version: string }) => v.version)).toEqual(['8.2.0', '8.3.0']);
+    expect((await get(ua, '/api/v1/projects/acme%2Facme-web/manifests')).versions.map((v: { version: string }) => v.version).filter((v: string) => !v.startsWith('9.'))).toEqual(VERSIONS); // 9.x: the write tests above
+    expect((await get(ub, '/api/v1/projects/acme%2Facme-web/manifests')).versions.map((v: { version: string }) => v.version)).toEqual(['8.2.0', '8.3.0']);
     expect((await ua.req('GET', '/api/v1/projects/beta-app/manifests')).status).toBe(403);
     expect((await ub.req('GET', '/api/v1/projects/beta-app/manifests')).status).toBe(403);
   });
@@ -688,7 +691,7 @@ describe('without a licence the grants stop counting – role none then sees not
     } finally {
       w.lic.state = 'valid';
     }
-    expect((await w.as.acmeOp({ method: 'GET', path: '/api/v1/projects/acme-web/manifests' })).status).toBe(200); // grants count again
+    expect((await w.as.acmeOp({ method: 'GET', path: '/api/v1/projects/acme%2Facme-web/manifests' })).status).toBe(200); // grants count again
   });
 });
 
@@ -721,8 +724,8 @@ describe('losing client access ends the deploy tokens beyond it', () => {
 
   it('a project moved from client acme to client beta: K’s tokens for it stop, its tokens for acme’s other projects stay', async () => {
     const x = await world({ data: false });
-    const web = await mint(x, { project: 'acme-web', scopes: ['env:report', 'vault:read'] });
-    const api = await mint(x, { project: 'acme-api', scopes: ['env:report'] });
+    const web = await mint(x, { project: 'acme/acme-web', scopes: ['env:report', 'vault:read'] });
+    const api = await mint(x, { project: 'acme/acme-api', scopes: ['env:report'] });
     const own = (await x.token({ organizationId: x.A, projectId: x.pid['acme-web']!, env: 'prod', scopes: ['env:report'], createdByUserId: x.users.admin.id })).token; // admin's: its access is global
     expect([await alive(x, web), await alive(x, api), await alive(x, own)]).toEqual([200, 200, 200]);
     await x.reauth('admin');
@@ -735,9 +738,9 @@ describe('losing client access ends the deploy tokens beyond it', () => {
 
   it('a client grant lowered with PUT: tokens needing more than the new role stop at once, the rest stays', async () => {
     const x = await world({ data: false });
-    const write = await mint(x, { project: 'acme-web', scopes: ['env:report', 'vault:read'] });
-    const write2 = await mint(x, { project: 'acme-api', scopes: ['env:report'] });
-    const read = await mint(x, { project: 'acme-web', scopes: ['env:read'] });
+    const write = await mint(x, { project: 'acme/acme-web', scopes: ['env:report', 'vault:read'] });
+    const write2 = await mint(x, { project: 'acme/acme-api', scopes: ['env:report'] });
+    const read = await mint(x, { project: 'acme/acme-web', scopes: ['env:read'] });
     await x.reauth('admin');
     const down = await x.as.admin({ method: 'PUT', path: `/api/v1/users/${x.users.acmeMaint.id}/grants`, body: { customer: 'acme', role: 'viewer' } });
     expect([down.status, down.json.changed, down.json.revokedTokens]).toEqual([200, true, 2]);

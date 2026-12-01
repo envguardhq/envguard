@@ -126,11 +126,14 @@ export function createApp(opts: AppOptions) {
       const grantsApply = principal.kind === 'user' && ctx.edition().edition === 'enterprise';
       if (!global && !grantsApply) throw refuse();
       const ref = c.req.param('p') ?? '';
-      const p = await resolveProject(db, principal.organizationId, ref, principal.projectId);
+      const found = await resolveProject(db, principal.organizationId, ref, principal.projectId);
+      // a grant-only caller names the project in full: a bare-name alias (or its ambiguity) would tell whether another
+      // client, one they may not see, uses the same slug
+      const p = !global && (found === 'ambiguous' || found?.viaAlias) ? undefined : found;
       // no project names to probe without access: a project-bound token meets the same 403 for another project and for a missing one
       const wrongProject = () => fail(403, 'Token is not valid for this project', { code: 'token_wrong_project' });
-      // ambiguous is only a bare name (valid slug); the clients are never named
-      if (p === 'ambiguous') throw principal.projectId ? wrongProject() : global ? fail(409, `Project ${ref} exists for several clients; use <client>/${ref}`, { code: 'project_ambiguous' }) : refuse();
+      // ambiguous is only a bare name (valid slug) of a global caller; the clients are never named
+      if (p === 'ambiguous') throw principal.projectId ? wrongProject() : fail(409, `Project ${ref} exists for several clients; use <client>/${ref}`, { code: 'project_ambiguous' });
       if (!p) throw principal.projectId ? wrongProject() : global ? fail(404, 'Project not found', { code: 'project_not_found' }) : refuse();
       if (principal.projectId && principal.projectId !== p.id) throw wrongProject();
       const grants: Grant[] = grantsApply ? await loadGrants(db, principal.organizationId, principal.id, p.id) : [];

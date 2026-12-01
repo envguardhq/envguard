@@ -230,14 +230,14 @@ describe('customer grants and role none', () => {
     expect(set.status).toBe(200);
     expect(set.json).toEqual({ id: expect.any(String), customer: 'acme', env: null, role: 'viewer', changed: true, revokedTokens: 0 });
     expect((await w.vb.req('GET', '/api/v1/projects')).json.projects.map((p: { slug: string }) => p.slug)).toEqual(['shop']);
-    expect((await w.vb.req('GET', '/api/v1/projects/shop/manifests')).status).toBe(200);
+    expect((await w.vb.req('GET', '/api/v1/projects/acme%2Fshop/manifests')).status).toBe(200);
     expect((await w.vb.req('GET', '/api/v1/projects/blog/manifests')).status).toBe(403);
     expect((await w.vb.req('GET', '/api/v1/auth/me')).json.grants).toEqual([{ project: 'acme/shop', customer: 'acme', env: null, role: 'viewer', permissions: expect.arrayContaining(['manifest:read']) }]);
     const list = await w.ab.req('GET', `/api/v1/users/${w.viewerId}/grants`);
     expect(list.json.grants).toEqual([{ id: set.json.id, project: null, customer: 'acme', env: null, role: 'viewer', source: 'manual' }]);
     await w.reauth(w.ab, w.a.secret);
     expect((await w.ab.req('DELETE', `/api/v1/users/${w.viewerId}/grants/${set.json.id}`)).json).toEqual({ removed: true, revokedTokens: 0 });
-    expect((await w.vb.req('GET', '/api/v1/projects/shop/manifests')).status).toBe(403);
+    expect((await w.vb.req('GET', '/api/v1/projects/acme%2Fshop/manifests')).status).toBe(403);
     const audit = (await w.db.select().from(auditEvents).where(eq(auditEvents.targetId, w.viewerId))).filter((e) => e.action.startsWith('grant.'));
     expect(audit.map((e) => [e.action, e.projectId, e.customerId !== null, e.fromVersion, e.toVersion])).toEqual([['grant.set', null, true, null, 'viewer'], ['grant.remove', null, true, 'viewer', null]]);
   });
@@ -262,7 +262,7 @@ describe('customer grants and role none', () => {
     await w.acme();
     await w.ssoGrant('maintainer', { customerId: (await w.db.select({ id: customers.id }).from(customers))[0]!.id });
     await w.reauth(w.vb, w.v.secret);
-    const minted = await w.vb.req('POST', '/api/v1/tokens', { type: 'deploy', project: 'shop', env: 'prod', scopes: ['vault:read', 'env:report'] });
+    const minted = await w.vb.req('POST', '/api/v1/tokens', { type: 'deploy', project: 'acme/shop', env: 'prod', scopes: ['vault:read', 'env:report'] });
     expect(minted.status).toBe(201);
     const [g] = (await w.ab.req('GET', `/api/v1/users/${w.viewerId}/grants`)).json.grants;
     expect(g).toMatchObject({ customer: 'acme', source: 'sso' });
@@ -281,7 +281,7 @@ describe('customer grants and role none', () => {
     await w.grant({ customer: 'acme', role: 'maintainer' });
     await w.grant({ project: 'blog', role: 'maintainer' });
     await w.reauth(w.vb, w.v.secret);
-    const shop = await w.vb.req('POST', '/api/v1/tokens', { type: 'deploy', project: 'shop', env: 'prod', scopes: ['env:report'] });
+    const shop = await w.vb.req('POST', '/api/v1/tokens', { type: 'deploy', project: 'acme/shop', env: 'prod', scopes: ['env:report'] });
     const blog = await w.vb.req('POST', '/api/v1/tokens', { type: 'deploy', project: 'blog', env: 'prod', scopes: ['env:report'] });
     // a foreign project and an unknown one answer alike (no probing of names)
     await w.createProject('beta', w.org);

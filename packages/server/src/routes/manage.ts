@@ -446,7 +446,7 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     if ((scopes as string[]).includes('vault:read') && !env) throw fail(400, 'A token with vault:read must be bound to one environment', { code: 'vault_read_needs_env' });
     const slug = b.project === undefined || b.project === null || b.project === '' ? undefined : str(b.project, 'project');
     if (type === 'deploy' && !slug) throw fail(400, 'A deploy token needs a project', { code: 'deploy_token_needs_project' });
-    const p = slug ? await findProject(db, u.organizationId, slug) : undefined;
+    const p = slug ? await findProject(db, u.organizationId, slug, global) : undefined;
     if (slug && !p && global) throw fail(404, 'Project not found', { code: 'project_not_found' });
     // a grant manages deploy tokens of its own project / environment; personal tokens follow the global role (SEC-01 cuts them to it)
     if (!global && (type !== 'deploy' || !p || !manages(p.id, env ?? null))) throw fail(403, 'Your role does not allow tokens:manage here', { code: 'forbidden_permission', permission: 'tokens:manage' });
