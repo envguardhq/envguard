@@ -95,7 +95,7 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
 
   app.get('/api/v1/projects/:p/audit', async (c) => {
     const p = await ctx.project(c, 'audit:read');
-    return c.json({ project: p.slug, events: await listAudit(c, p.organizationId, false, eq(auditEvents.projectId, p.id)) });
+    return c.json({ project: p.ref, events: await listAudit(c, p.organizationId, false, eq(auditEvents.projectId, p.id)) });
   });
 
   app.get('/api/v1/audit', async (c) => {
@@ -177,7 +177,7 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
       ...(await db.selectDistinct({ env: vaultValues.env }).from(vaultValues).where(of(vaultValues))),
       ...(await db.selectDistinct({ env: tokens.env }).from(tokens).where(of(tokens))),
     ];
-    return c.json({ project: p.slug, envs: [...new Set(rows.map((r) => r.env).filter((e): e is string => !!e))].sort() });
+    return c.json({ project: p.ref, envs: [...new Set(rows.map((r) => r.env).filter((e): e is string => !!e))].sort() });
   });
 
   app.post('/api/v1/projects', async (c) => {

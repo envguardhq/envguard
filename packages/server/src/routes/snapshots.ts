@@ -184,7 +184,7 @@ export function snapshotRoutes(app: Hono<Env>, ctx: AppCtx) {
       .orderBy(snapshots.env, desc(snapshots.createdAt));
     const visible = rows.filter((r) => (!p.principal.env || r.env === p.principal.env) && p.can('env:read', r.env));
     return c.json({
-      project: p.slug,
+      project: p.ref,
       envs: visible.map((r) => {
         const items = r.items as SnapshotItem[];
         return { env: r.env, version: r.version, host: r.host, reportedAt: r.createdAt, keys: items.length, missing: items.filter((i) => i.state === 'missing').map((i) => i.key) };

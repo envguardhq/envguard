@@ -285,15 +285,21 @@ describe('the full name in outputs, project creation and the move', () => {
     await w.b.req('PATCH', '/api/v1/projects/acme%2Fshop', { name: 'Shop' });
     const events = (await w.b.req('GET', '/api/v1/audit?action=project.update')).json.events as { project: string }[];
     expect(events.map((e) => e.project)).toEqual(['acme/shop']);
-    expect((await w.b.req('GET', '/api/v1/projects/acme%2Fshop/audit')).json.events.map((e: { project: string }) => e.project)).toEqual(['acme/shop']);
+    const own = (await w.b.req('GET', '/api/v1/projects/acme%2Fshop/audit')).json;
+    expect(own.project).toBe('acme/shop');
+    expect(own.events.map((e: { project: string }) => e.project)).toEqual(['acme/shop']);
+    // the other project routes answer with the full name too
+    for (const path of ['environments', 'envs', 'vault']) expect((await w.b.req('GET', `/api/v1/projects/acme%2Fshop/${path}`)).json.project, path).toBe('acme/shop');
   });
 
   it('a manifest is published under the full or the bare name of its :p project, never another client one', async () => {
     const w = await world();
-    const token = (await w.token({ organizationId: w.org, projectId: w.shop, scopes: ['manifest:publish'] })).token;
+    const token = (await w.token({ organizationId: w.org, projectId: w.shop, scopes: ['manifest:publish', 'manifest:read'] })).token;
     const publish = async (version: string, project: string) => w.call('POST', '/api/v1/projects/acme%2Fshop/manifests', token, await manifestJson(version, project));
-    expect((await publish('1.0.0', 'acme/shop')).status).toBe(201);
-    expect((await publish('1.1.0', 'shop')).status).toBe(201);
+    expect(await publish('1.0.0', 'acme/shop')).toMatchObject({ status: 201, json: { project: 'acme/shop', created: true } });
+    expect(await publish('1.1.0', 'shop')).toMatchObject({ status: 201, json: { project: 'acme/shop' } });
+    expect(await publish('1.1.0', 'shop')).toMatchObject({ status: 200, json: { project: 'acme/shop', created: false } });
+    expect((await w.call('GET', '/api/v1/projects/acme%2Fshop/manifests', token)).json.project).toBe('acme/shop');
     const wrong = await publish('1.2.0', 'globex/shop');
     expect(wrong.status).toBe(400);
     expect(wrong.json).toMatchObject({ code: 'manifest_wrong_project' });

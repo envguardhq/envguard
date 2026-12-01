@@ -157,7 +157,7 @@ export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
       .orderBy(snapshots.env, desc(snapshots.createdAt));
     const [proj] = await db.select({ enabledAt: projects.vaultEnabledAt }).from(projects).where(and(eq(projects.organizationId, p.organizationId), eq(projects.id, p.id)));
     return c.json({
-      project: p.slug,
+      project: p.ref,
       enabled: proj?.enabledAt != null,
       manifestVersion: newest?.version ?? null,
       unused: [...usedBy.keys()].filter((path) => !latest.some((r) => r.path === path)).map((path) => ({ path, usedBy: usedBy.get(path) })),

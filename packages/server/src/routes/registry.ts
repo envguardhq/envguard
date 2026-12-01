@@ -61,9 +61,9 @@ export function registryRoutes(app: Hono<Env>, ctx: AppCtx) {
         .from(manifests)
         .where(and(eq(manifests.organizationId, p.organizationId), eq(manifests.projectId, p.id), eq(manifests.version, m.version)));
       if (existing?.sha256 !== m.sha256) throw fail(409, `Version ${m.version} is already published with different content – manifests are immutable, publish a new version`, { code: 'manifest_conflict' });
-      return c.json({ project: p.slug, version: m.version, sha256: m.sha256, created: false }, 200);
+      return c.json({ project: p.ref, version: m.version, sha256: m.sha256, created: false }, 200);
     }
-    return c.json({ project: p.slug, version: m.version, sha256: m.sha256, created: true }, 201);
+    return c.json({ project: p.ref, version: m.version, sha256: m.sha256, created: true }, 201);
   });
 
   app.get('/api/v1/projects/:p/manifests', async (c) => {
@@ -74,7 +74,7 @@ export function registryRoutes(app: Hono<Env>, ctx: AppCtx) {
       .where(and(eq(manifests.organizationId, p.organizationId), eq(manifests.projectId, p.id)));
     // ponytail: sorted in memory; add a semver sort-key column when lists need paging
     rows.sort((a, b) => compareVersions(a.version, b.version));
-    return c.json({ project: p.slug, versions: rows });
+    return c.json({ project: p.ref, versions: rows });
   });
 
   app.get('/api/v1/projects/:p/manifests/:version', async (c) => {
