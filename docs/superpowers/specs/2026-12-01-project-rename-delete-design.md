@@ -1,6 +1,6 @@
 # Premenovanie a zmazanie projektu – návrh
 
-Dátum: 1. 12. 2026 · Stav: na schválenie (po kontrole stavbárom)
+Dátum: 1. 12. 2026 · Stav: implementované
 
 ## Zámer
 Projekt sa dnes dá len založiť a presunúť k inému zákazníkovi. Admin (globálne `project:create`) potrebuje vo webe aj **premenovať** projekt (zmeniť jeho meno, teda slug) a **zmazať** projekt, ktorý sa už nepoužíva. Pred oboma akciami musí jasne vidieť, čo sa stane, a zmazanie musí potvrdiť napísaním mena projektu.
@@ -59,7 +59,7 @@ Menu Spravovať ▾ namiesto troch tlačidiel: tri tlačidlá sa do úzkej karty
 ### Zmazanie
 - `GET /api/v1/projects/:p/delete-preview` (globálne `project:create`, len relácia, nič nezapisuje) → `{ ref, manifests, snapshots, vaultValues, deployTokens, personalTokens, grants, approvals, oldNameGoesTo }` – počty a `oldNameGoesTo` podľa rovnakého pravidla ako pri premenovaní. `vaultValues` = počet rôznych (prostredie, cesta), nie verzií; tokeny len nezrušené a neexpirované; schválenia len čakajúce. Zvyšok (zrušené tokeny, staré verzie, vybavené schválenia) sa zmaže tiež, len sa nepočíta.
 - `DELETE /api/v1/projects/:p` s telom `{ confirm: "<plné meno>" }`:
-  - `ctx.user(c, 'project:create')`, potom `ctx.requireReauth(c)`.
+  - Poradie (ako postavené): `ctx.user(c, 'project:create')`, potom kontrola `confirm`, až potom `ctx.requireReauth(c)` – preklep v mene nikdy nežiada kód z 2FA.
   - `confirm` sa musí presne rovnať `p.ref` (nie alias, nie holý slug projektu zákazníka) – inak 400 `confirm_mismatch`. Projekt nájdený cez alias holého mena sa nezmaže, kým `confirm` nie je plné meno.
   - V jednej transakcii zmaže riadky s `project_id` projektu: `vault_values`, `vault_keys`, `snapshots`, `manifests`, `approval_requests`, `role_grants`, `tokens` (všetky typy viazané na projekt, aj zrušené), potom `projects`. `audit_events` sa nemaže (nemá cudzí kľúč).
   - Audit `project.delete` (nová akcia), `projectId` = id zmazaného projektu, `key` = plné meno, `customerId` = jeho zákazník (ak bol). Zapíše sa v tej istej transakcii.
