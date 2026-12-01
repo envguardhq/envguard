@@ -336,7 +336,7 @@ describe('four-eyes: customers', () => {
     for (const p of [shop, betaApp]) {
       await t.db.insert(approvalRequests).values({ organizationId: org, kind: 'release', projectId: p.id, env: 'prod', target: '1.0.0', requestedByUserId: (au as { id: string }).id, expiresAt });
     }
-    return { b: { a: await login(a), n: await login(n) } };
+    return { t, org, shop, beta, nId: (nu as { id: string }).id, expiresAt, b: { a: await login(a), n: await login(n) } };
   }
   const projectsOf = (r: { json: { approvals: { project: string }[] } }) => r.json.approvals.map((x) => x.project);
 
@@ -356,5 +356,16 @@ describe('four-eyes: customers', () => {
     expect(projectsOf(await w.b.a.req('GET', '/api/v1/approvals?customer=beta'))).toEqual(['beta/beta-app']);
     // an unknown customer is an empty list, not a 404: no probing for customer names
     expect(await w.b.a.req('GET', '/api/v1/approvals?customer=nope')).toMatchObject({ status: 200, json: { approvals: [] } });
+  });
+
+  it('a requester who lost the project (moved to another client) sees the short slug, never the new client', async () => {
+    const w = await clients();
+    await w.t.db.insert(approvalRequests).values({ organizationId: w.org, kind: 'release', projectId: w.shop.id, env: 'staging', target: '2.0.0', requestedByUserId: w.nId, expiresAt: w.expiresAt });
+    await w.t.db.update(projects).set({ customerId: w.beta }).where(eq(projects.id, w.shop.id)); // the ACME grant no longer covers it
+    const r = await w.b.n.req('GET', '/api/v1/approvals');
+    expect(r.json.approvals.map((x: { project: string; own: boolean }) => [x.project, x.own])).toEqual([['shop', true]]);
+    expect(JSON.stringify(r.json)).not.toContain('beta');
+    // the client filter does not tell where it went either
+    expect(projectsOf(await w.b.n.req('GET', '/api/v1/approvals?customer=beta'))).toEqual([]);
   });
 });

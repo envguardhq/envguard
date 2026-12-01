@@ -9,7 +9,7 @@ import { and, desc, eq, gt, isNotNull, lte, or, sql } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { isVersion, parseManifest } from '@envguardhq/core';
 import {
-  ENV, ROLE_PERMISSIONS, UUID, approvalRequests, customers, fail, grantAllows, loadGrants, manifests, organizations, projectRefSql, projects, tokens, users, uuidv7,
+  ENV, ROLE_PERMISSIONS, UUID, approvalRequests, customers, fail, grantAllows, loadGrants, manifests, organizations, projectRefSql, projects, tokens, users, uuidv7, visibleProjectIds,
   type AppCtx, type Ctx, type Env, type Intercepted,
 } from '@envguardhq/server';
 import { requireEnterprise, requireWritable } from './guard.js';
@@ -282,7 +282,7 @@ export function approvalRoutes(app: Hono<Env>, ctx: AppCtx) {
     await purgeExpired(ctx, u.organizationId);
     const customer = c.req.query('customer');
     const rows = await db
-      .select({ r: approvalRequests, project: projectRefSql, requester: users.email, token: tokens.name })
+      .select({ r: approvalRequests, project: projectRefSql, slug: projects.slug, requester: users.email, token: tokens.name })
       .from(approvalRequests)
       .leftJoin(projects, and(eq(projects.organizationId, approvalRequests.organizationId), eq(projects.id, approvalRequests.projectId)))
       .leftJoin(users, and(eq(users.organizationId, approvalRequests.organizationId), eq(users.id, approvalRequests.requestedByUserId)))
@@ -299,14 +299,18 @@ export function approvalRoutes(app: Hono<Env>, ctx: AppCtx) {
       .orderBy(desc(approvalRequests.createdAt))
       .limit(200);
     const out = [];
-    for (const { r, project, requester, token } of rows) {
+    const visible = await visibleProjectIds(db, u, true);
+    for (const { r, project, slug, requester, token } of rows) {
       const own = r.requestedByUserId === u.id;
+      // a requester keeps seeing their own request after losing the project (e.g. moved to another client): the short slug, not where it went
+      const hidden = r.projectId !== null && visible !== 'all' && !visible.has(r.projectId);
+      if (hidden && customer) continue;
       const canDecide = await mayDecide(u, r);
       const canBreakGlass = own && r.kind !== 'settings' && (await hasDeciderPermission(u, r));
       const canRevoke = r.kind === 'release' && r.status === 'approved' && Boolean(r.validUntil && r.validUntil > now) && (own || (await hasDeciderPermission(u, r)));
       if (!own && !canDecide && !u.permissions.has('system:manage')) continue;
       out.push({
-        id: r.id, kind: r.kind, project, env: r.env, target: r.target, fingerprint: r.fingerprint, reason: r.reason, settings: r.kind === 'settings' ? (r.payload as { next: ApprovalSettings }).next : null,
+        id: r.id, kind: r.kind, project: hidden ? slug : project, env: r.env, target: r.target, fingerprint: r.fingerprint, reason: r.reason, settings: r.kind === 'settings' ? (r.payload as { next: ApprovalSettings }).next : null,
         requestedBy: requester ?? (token ? `token ${token}` : null), own, canDecide: canDecide && statusOf(r, now) === 'pending', canBreakGlass: canBreakGlass && statusOf(r, now) === 'pending', canRevoke,
         status: statusOf(r, now), createdAt: r.createdAt, expiresAt: r.expiresAt, decidedAt: r.decidedAt, validUntil: r.validUntil, breakGlass: r.breakGlass,
       });
