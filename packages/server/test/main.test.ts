@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { freshPg } from './helpers.js';
+import { advisoryLocksIn, freshPg } from './helpers.js';
 import type { Db } from '../src/db/client.js';
 import * as schema from '../src/db/schema.js';
 import { main, type ServerIo } from '../src/main.js';
@@ -207,6 +207,16 @@ describe('envguard-server', () => {
     expect(h.out.join('') + h.err.join('')).not.toContain(Buffer.from(keyB64, 'base64').toString('hex'));
     expect(await h.run('reset-2fa', '--email', 'nobody@example.com')).toBe(2);
     expect(await h.run('reset-2fa')).toBe(2);
+  });
+
+  it('M4: create-project checks the bare-name rule and writes under the project-names lock', async () => {
+    const h = await harness();
+    await h.run('migrate');
+    const locked = advisoryLocksIn(h.db);
+    expect(await h.run('create-project', 'shop')).toBe(0);
+    expect(locked).toEqual([true]);
+    expect(await h.run('create-project', 'shop')).toBe(2); // a UsageError from inside the transaction is still exit 2
+    expect(h.err.join('')).toContain('Project shop already exists');
   });
 
   it('seed-demo with a client/project name is a usage error, not a CHECK failure; nothing is written', async () => {

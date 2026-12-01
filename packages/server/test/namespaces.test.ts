@@ -5,7 +5,7 @@ import { grantRows, grantsWithSlugs } from '../src/access.js';
 import { assertBareNameFree, resolveProject, type FoundProject } from '../src/admin.js';
 import { customers, projects, roleGrants, users } from '../src/db/schema.js';
 import type { ServerExtension } from '../src/edition.js';
-import { manifestJson, setup } from './helpers.js';
+import { advisoryLocksIn, manifestJson, setup } from './helpers.js';
 import { admin, browser, code } from './session.js';
 
 const KEY = 'a'.repeat(64);
@@ -205,6 +205,22 @@ describe('the full name in outputs, project creation and the move', () => {
     expect(await w.b.req('POST', '/api/v1/projects', { slug: 'blog' })).toMatchObject({ status: 409, json: { code: 'project_exists' } });
     expect(await w.b.req('POST', '/api/v1/projects', { slug: 'blog', customer: 'acme' })).toMatchObject({ status: 201, json: { ref: 'acme/blog' } });
     expect(await w.b.req('POST', '/api/v1/projects', { slug: 'new' })).toMatchObject({ status: 201, json: { slug: 'new', ref: 'new', customer: null } });
+  });
+
+  it('M4: create and move check the bare-name rule and write under the per-organization project-names lock', async () => {
+    const w = await world();
+    const locked = advisoryLocksIn(w.db);
+    expect((await w.b.req('POST', '/api/v1/projects', { slug: 'x' })).status).toBe(201);
+    expect(locked).toEqual([true]);
+    expect((await w.b.req('POST', '/api/v1/projects', { slug: 'y', customer: 'acme' })).status).toBe(201);
+    expect(locked).toEqual([true, true]);
+    // the rule's errors still come out with their codes
+    expect(await w.b.req('POST', '/api/v1/projects', { slug: 'shop' })).toMatchObject({ status: 409, json: { code: 'project_name_taken_by_alias' } });
+    expect(await w.b.req('POST', '/api/v1/projects', { slug: 'y', customer: 'acme' })).toMatchObject({ status: 409, json: { code: 'project_exists' } });
+    locked.length = 0;
+    await w.reauth();
+    expect((await w.b.req('PATCH', '/api/v1/projects/acme%2Fshop', { customer: 'globex' })).status).toBe(200);
+    expect(locked).toEqual([true]);
   });
 
   it('move preview and PATCH: newRef, project_exists in the target client, project_name_taken_by_alias for no client', async () => {

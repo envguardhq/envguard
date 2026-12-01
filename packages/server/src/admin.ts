@@ -14,6 +14,14 @@ export async function lockClientsSso(tx: Pick<Db, 'execute'>, organizationId: st
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`envguard:clients-sso:${organizationId}`}))`);
 }
 
+/**
+ * Serializes the bare-name rule per organization: creating or moving a project checks `assertBareNameFree` / the target
+ * name and writes under this lock, so a client project `acme/x` cannot appear between the check and the write of a bare `x`.
+ */
+export async function lockProjectNames(tx: Pick<Db, 'execute'>, organizationId: string): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`envguard:project-names:${organizationId}`}))`);
+}
+
 /** The single organization of a self-hosted install (the data model already allows more). */
 export async function defaultOrganization(db: Db): Promise<string> {
   const [org] = await db.select({ id: organizations.id }).from(organizations).orderBy(asc(organizations.id)).limit(1);

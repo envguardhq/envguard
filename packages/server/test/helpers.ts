@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { FileKeyProvider } from '../src/vault/keys.js';
 import { newKey, ready } from '../src/vault/crypto.js';
 import { PGlite } from '@electric-sql/pglite';
-import { afterAll, beforeAll, onTestFinished } from 'vitest';
+import { afterAll, beforeAll, onTestFinished, vi } from 'vitest';
+import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/pglite';
 import { compileManifest, loadSchema, manifestHash } from '@envguardhq/core';
 import { createApp, type AppOptions } from '../src/app.js';
@@ -93,4 +94,21 @@ export async function setup(start = new Date('2026-11-26T07:00:00Z'), keyFile = 
   }
 
   return { pg, db, app, clock, logs, responses, sendBlobs, serverKey, call, token, org, keyFile, keyProvider, createProject: (slug: string, organizationId: string) => createProject(db, { slug, organizationId }) };
+}
+
+/**
+ * Records, for every `db.transaction`, whether it held an advisory lock when its callback finished (pg_locks, same tx).
+ * PGlite is one connection, so a real race cannot be staged: this checks the check-then-write runs under the lock.
+ */
+export function advisoryLocksIn(db: Db): boolean[] {
+  const seen: boolean[] = [];
+  const original = db.transaction.bind(db);
+  vi.spyOn(db, 'transaction').mockImplementation(((fn: (tx: Db) => Promise<unknown>, cfg?: unknown) =>
+    original(async (tx) => {
+      const out = await fn(tx as unknown as Db);
+      const locks = await tx.execute(sql`select 1 from pg_locks where locktype = 'advisory'`);
+      seen.push(((locks as { rows?: unknown[] }).rows ?? (locks as unknown as unknown[])).length > 0);
+      return out;
+    }, cfg as never)) as typeof db.transaction);
+  return seen;
 }

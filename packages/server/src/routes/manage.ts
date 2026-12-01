@@ -2,10 +2,11 @@
 import { and, count, desc, eq, gte, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { ROLE_PERMISSIONS, hashPassword, removePasskeys, revokeSessions, ssoEnforced, ssoRequired, temporaryPassword } from '../auth.js';
-import { assertBareNameFree, createProject, findCustomer, findProject, projectRefSql, resolveProject } from '../admin.js';
+import { assertBareNameFree, createProject, findCustomer, findProject, lockProjectNames, projectRefSql, resolveProject } from '../admin.js';
 import { AUDIT_ACTIONS, ROLES, SCOPES, auditEvents, customers, manifests, passkeys, projects, sessions, snapshots, tokens, users, vaultValues, type Role, type Scope } from '../db/schema.js';
 import { ENV, UUID, fail, isUniqueViolation, type AppCtx, type Ctx, type Env } from '../http.js';
 import { createToken, type TokenType } from '../tokens.js';
+import type { Db } from '../db/client.js';
 import { compareVersions, formatProjectRef } from '@envguardhq/core';
 import { VERSION } from '../version.js';
 import { auditRetentionDays } from '../edition.js';
@@ -188,10 +189,15 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     const name = b.name === undefined ? slug : str(b.name, 'name');
     const customer = b.customer === undefined ? undefined : await customerOf(u.organizationId, b.customer);
     const ref = formatProjectRef(customer?.slug ?? null, slug);
-    if (!customer) await assertBareNameFree(db, u.organizationId, slug);
-    const p = await createProject(db, { slug, name, organizationId: u.organizationId, ...(customer ? { customerId: customer.id } : {}) }).catch((e: unknown) => {
-      throw isUniqueViolation(e) ? fail(409, `Project ${ref} already exists`, { code: 'project_exists' }) : e;
-    });
+    const p = await db
+      .transaction(async (tx) => {
+        await lockProjectNames(tx, u.organizationId);
+        if (!customer) await assertBareNameFree(tx, u.organizationId, slug);
+        return createProject(tx, { slug, name, organizationId: u.organizationId, ...(customer ? { customerId: customer.id } : {}) });
+      })
+      .catch((e: unknown) => {
+        throw isUniqueViolation(e) ? fail(409, `Project ${ref} already exists`, { code: 'project_exists' }) : e;
+      });
     await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'project.create', projectId: p.id, customerId: customer?.id ?? null });
     return c.json({ slug, ref, name, customer: customer ? { slug: customer.slug, name: customer.name } : null }, 201);
   });
@@ -216,11 +222,11 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
   };
 
   /** The name a project would have under another customer (or none) – 409 when it is taken there. */
-  const assertMoveFree = async (organizationId: string, p: { id: string; slug: string }, to: { slug: string } | null) => {
+  const assertMoveFree = async (q: Db, organizationId: string, p: { id: string; slug: string }, to: { slug: string } | null) => {
     const newRef = formatProjectRef(to?.slug ?? null, p.slug);
-    const there = await resolveProject(db, organizationId, newRef);
+    const there = await resolveProject(q, organizationId, newRef);
     if (there && there !== 'ambiguous' && !there.viaAlias && there.id !== p.id) throw fail(409, `Project ${newRef} already exists`, { code: 'project_exists' });
-    if (!to) await assertBareNameFree(db, organizationId, p.slug, p.id);
+    if (!to) await assertBareNameFree(q, organizationId, p.slug, p.id);
     return newRef;
   };
 
@@ -233,7 +239,7 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     const p = await projectOf(c, u.organizationId);
     const to = await customerOf(u.organizationId, c.req.query('customer') || null);
     if ((to?.id ?? null) === p.customerId) return c.json({ gain: 0, lose: 0, tokens: 0, newRef: p.ref });
-    const newRef = await assertMoveFree(u.organizationId, p, to);
+    const newRef = await assertMoveFree(db, u.organizationId, p, to);
     return c.json({ ...(await ctx.previewProjectMove(u.organizationId, p.id, to?.id ?? null)), newRef });
   });
 
@@ -245,14 +251,16 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     const name = b.name === undefined ? p.name : str(b.name, 'name');
     const to = b.customer === undefined ? undefined : await customerOf(u.organizationId, b.customer);
     const customerId = to === undefined ? p.customerId : (to?.id ?? null);
-    if (customerId !== p.customerId) {
-      ctx.requireReauth(c);
-      await assertMoveFree(u.organizationId, p, to ?? null);
-    }
+    const moved = customerId !== p.customerId;
+    if (moved) ctx.requireReauth(c);
     await db
-      .update(projects)
-      .set({ name, customerId })
-      .where(and(eq(projects.organizationId, u.organizationId), eq(projects.id, p.id)))
+      .transaction(async (tx) => {
+        if (moved) {
+          await lockProjectNames(tx, u.organizationId);
+          await assertMoveFree(tx, u.organizationId, p, to ?? null);
+        }
+        await tx.update(projects).set({ name, customerId }).where(and(eq(projects.organizationId, u.organizationId), eq(projects.id, p.id)));
+      })
       .catch((e: unknown) => {
         throw isUniqueViolation(e) ? fail(409, `Project ${p.slug} already exists in the target client`, { code: 'project_exists' }) : e;
       });

@@ -14,7 +14,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
-import { assertBareNameFree, createProject, defaultOrganization, findCustomer, resolveProject } from './admin.js';
+import { assertBareNameFree, createProject, defaultOrganization, findCustomer, lockProjectNames, resolveProject } from './admin.js';
 import { PROJECT_SLUG, parseProjectRef } from '@envguardhq/core';
 import { ApiError } from './http.js';
 import { createApp } from './app.js';
@@ -114,13 +114,16 @@ export async function main(argv: string[], io: ServerIo, extension?: ServerExten
       const conn = await io.connect(url);
       try {
         const organizationId = await defaultOrganization(conn.db);
-        // exactly this name – a bare name resolving as an alias to a client project is not "the same project"
-        const found = await resolveProject(conn.db, organizationId, ref);
-        if (found && found !== 'ambiguous' && !found.viaAlias) throw new UsageError(`Project ${ref} already exists`);
-        const customer = parsed.customer === null ? undefined : await findCustomer(conn.db, organizationId, parsed.customer);
-        if (parsed.customer !== null && !customer) throw new UsageError(`Client ${parsed.customer} does not exist`);
-        if (!customer) await assertBareNameFree(conn.db, organizationId, parsed.slug).catch(apiToUsage);
-        const p = await createProject(conn.db, { slug: parsed.slug, organizationId, ...(customer ? { customerId: customer.id } : {}), ...(values.name ? { name: values.name } : {}) });
+        const p = await conn.db.transaction(async (tx) => {
+          await lockProjectNames(tx, organizationId);
+          // exactly this name – a bare name resolving as an alias to a client project is not "the same project"
+          const found = await resolveProject(tx, organizationId, ref);
+          if (found && found !== 'ambiguous' && !found.viaAlias) throw new UsageError(`Project ${ref} already exists`);
+          const customer = parsed.customer === null ? undefined : await findCustomer(tx, organizationId, parsed.customer);
+          if (parsed.customer !== null && !customer) throw new UsageError(`Client ${parsed.customer} does not exist`);
+          if (!customer) await assertBareNameFree(tx, organizationId, parsed.slug).catch(apiToUsage);
+          return createProject(tx, { slug: parsed.slug, organizationId, ...(customer ? { customerId: customer.id } : {}), ...(values.name ? { name: values.name } : {}) });
+        });
         io.stdout(`Created project ${ref} (${p.id})\n`);
       } finally {
         await conn.close();
