@@ -1092,8 +1092,8 @@
     "other": "{n} grants"
   },
   "deleteApprovals": {
-    "one": "{n} approval",
-    "other": "{n} approvals"
+    "one": "{n} pending approval",
+    "other": "{n} pending approvals"
   },
   "deleteVaultWarning": "Vault values cannot be recovered – unless you have them elsewhere, they are lost.",
   "deleteText": "Deploy tokens stop working at once, and CI using this project fails. The audit log stays.",

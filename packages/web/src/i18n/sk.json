@@ -1115,9 +1115,9 @@
     "other": "{n} prístupov"
   },
   "deleteApprovals": {
-    "one": "{n} schvaľovanie",
-    "few": "{n} schvaľovania",
-    "other": "{n} schvaľovaní"
+    "one": "{n} čakajúce schválenie",
+    "few": "{n} čakajúce schválenia",
+    "other": "{n} čakajúcich schválení"
   },
   "deleteVaultWarning": "Hodnoty vo vaulte sa nedajú obnoviť – ak ich nemáte inde, stratíte ich.",
   "deleteText": "Deploy tokeny prestanú fungovať hneď, CI s týmto projektom zlyhá. Audit log zostane.",

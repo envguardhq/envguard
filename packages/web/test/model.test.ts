@@ -187,7 +187,7 @@ describe('renaming and deleting a project', () => {
 
   it('deleteImpactLine: every counted item with its plural, in both languages', () => {
     const counts = { manifests: 1, snapshots: 3, vaultValues: 5, deployTokens: 2, personalTokens: 0, grants: 1, approvals: 4 };
-    expect(deleteImpactLine(counts, (k, p) => translate('sk', k, p))).toBe('Zanikne: 1 verzia · 3 snímky · 5 hodnôt vo vaulte · 2 deploy tokeny · 0 osobných tokenov · 1 prístup · 4 schvaľovania');
-    expect(deleteImpactLine(counts, (k, p) => translate('en', k, p))).toBe('Removed: 1 version · 3 snapshots · 5 vault values · 2 deploy tokens · 0 personal tokens · 1 grant · 4 approvals');
+    expect(deleteImpactLine(counts, (k, p) => translate('sk', k, p))).toBe('Zanikne: 1 verzia · 3 snímky · 5 hodnôt vo vaulte · 2 deploy tokeny · 0 osobných tokenov · 1 prístup · 4 čakajúce schválenia');
+    expect(deleteImpactLine(counts, (k, p) => translate('en', k, p))).toBe('Removed: 1 version · 3 snapshots · 5 vault values · 2 deploy tokens · 0 personal tokens · 1 grant · 4 pending approvals');
   });
 });

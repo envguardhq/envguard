@@ -403,6 +403,8 @@ function RenameProject({ s, project, onCancel, onDone }: { s: Screen; project: P
   /** the preview's error (a taken or invalid name) gates Rename; a failed submit (cancelled 2FA too) does not – a retry stays possible */
   const [error, setError] = useState<Error | null>(null);
   const [submitError, setSubmitError] = useState<Error | null>(null);
+  /** a request in flight: a double-click sends one */
+  const [busy, setBusy] = useState(false);
   const path = `/api/v1/projects/${encodeURIComponent(project.ref)}`;
   const changedSlug = slug !== project.slug;
   useEffect(() => {
@@ -426,8 +428,9 @@ function RenameProject({ s, project, onCancel, onDone }: { s: Screen; project: P
       className="flex flex-col gap-2.5 bg-changed-bg border border-[#FEDF89] rounded-[10px] p-3 text-sm text-ink"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!ready) return;
+        if (!ready || busy) return;
         setSubmitError(null);
+        setBusy(true);
         s.run(() => api.patch<{ ref: string }>(path, { slug })).then((r) => {
           try {
             const next = rememberedAfterRename(localStorage.getItem(PROJECT_KEY), project.ref, r.ref);
@@ -436,7 +439,7 @@ function RenameProject({ s, project, onCancel, onDone }: { s: Screen; project: P
             // no storage (private mode): nothing remembered to follow
           }
           onDone();
-        }, (err: Error) => setSubmitError(err));
+        }, (err: Error) => setSubmitError(err)).finally(() => setBusy(false));
       }}
     >
       <strong className="font-semibold">{label}</strong>
@@ -454,7 +457,7 @@ function RenameProject({ s, project, onCancel, onDone }: { s: Screen; project: P
       <div className="flex justify-end gap-2">
         {/* focus lands on the safe choice */}
         <button type="button" className={btn.secondary} autoFocus onClick={onCancel}>{t('cancel')}</button>
-        <button type="submit" className={btn.dangerFill} disabled={!ready}>{t('renameConfirm')}</button>
+        <button type="submit" className={btn.dangerFill} disabled={!ready || busy}>{t('renameConfirm')}</button>
       </div>
       <ErrorText error={error ?? submitError} />
     </form>
@@ -470,6 +473,8 @@ function DeleteProject({ s, project, onCancel, onDone }: { s: Screen; project: P
   const [preview, setPreview] = useState<DeletePreview | null>(null);
   const [typed, setTyped] = useState('');
   const [error, setError] = useState<Error | null>(null);
+  /** a request in flight: a double-click sends one */
+  const [busy, setBusy] = useState(false);
   const path = `/api/v1/projects/${encodeURIComponent(project.ref)}`;
   const typeId = useId();
   useEffect(() => {
@@ -487,8 +492,9 @@ function DeleteProject({ s, project, onCancel, onDone }: { s: Screen; project: P
       className="flex flex-col gap-2.5 bg-removed-bg border border-removed rounded-[10px] p-3 text-sm text-ink"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!ready) return;
+        if (!ready || busy) return;
         setError(null);
+        setBusy(true);
         s.run(() => api.call('DELETE', path, { confirm: typed })).then(() => {
           // a remembered deleted project is dropped: its bare name could now lead to another project (chooseProject)
           try {
@@ -497,7 +503,7 @@ function DeleteProject({ s, project, onCancel, onDone }: { s: Screen; project: P
             // no storage: nothing remembered
           }
           onDone();
-        }, (err: Error) => setError(err));
+        }, (err: Error) => setError(err)).finally(() => setBusy(false));
       }}
     >
       <strong className="font-semibold text-removed">{label}</strong>
@@ -510,7 +516,7 @@ function DeleteProject({ s, project, onCancel, onDone }: { s: Screen; project: P
       <div className="flex justify-end gap-2">
         {/* focus lands on the safe choice */}
         <button type="button" className={btn.secondary} autoFocus onClick={onCancel}>{t('cancel')}</button>
-        <button type="submit" className={btn.dangerFill} disabled={!ready}>{t('deleteConfirm')}</button>
+        <button type="submit" className={btn.dangerFill} disabled={!ready || busy}>{t('deleteConfirm')}</button>
       </div>
       <ErrorText error={error} />
     </form>
