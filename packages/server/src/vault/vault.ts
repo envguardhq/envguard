@@ -41,7 +41,20 @@ const SETUP_ATTEMPTS = 5;
 const KMS_RETRY_MS = 30_000;
 type Method = 'bundle' | 'shamir' | 'kms';
 type Config = typeof vaultConfig.$inferSelect;
-type Unwrap = { at: number; problem?: string | undefined; pending?: Promise<void> | undefined };
+/** Why a KMS vault is locked – a machine reason for the web (not secret, unlike `problem`). */
+export type LockReason = 'kms_unavailable' | 'kms_provider_mismatch' | 'kms_not_configured' | 'kms_misconfigured' | 'kms_key_mismatch';
+type KmsFailure = { problem?: string | undefined; reason?: LockReason | undefined };
+type Unwrap = KmsFailure & { at: number; pending?: Promise<void> | undefined };
+export interface StateInfo {
+  state: VaultState;
+  config?: Config;
+  /** Admin-only text: why the vault is locked. */
+  problem?: string;
+  lockReason?: LockReason;
+  /** KMS vault, unlocked: through the KMS or from the key file / ENVGUARD_ROOT_KEY (then kmsProblem says why not the KMS). */
+  unlockedFrom?: 'kms' | 'file';
+  kmsProblem?: string | null;
+}
 export const PATH = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
 
 interface Pending {
@@ -62,6 +75,9 @@ export class Vault {
   // ponytail: pending setups live in this process – with several server instances, finish the setup on the same one
   private pending = new Map<string, Pending>();
   private root: Uint8Array | null = null;
+  /** How this.root was unlocked, and the KMS failure at that moment (a snapshot – a later retry does not change it). */
+  private unlockedFrom: 'kms' | 'file' = 'file';
+  private kmsProblem: string | null = null;
   /** Per organization: the last KMS unwrap attempt, its failure and the attempt in flight (shared by concurrent calls). */
   private unwraps = new Map<string, Unwrap>();
 
@@ -71,74 +87,96 @@ export class Vault {
     private readonly now: () => Date,
     /** Backup C (Enterprise): wraps the root key with an external KMS. */
     readonly wrapper: KeyWrapper | null = null,
+    private readonly log: (line: string) => void = () => {},
   ) {}
 
-  private async config(organizationId: string) {
+  private unlock(key: Uint8Array, from: 'kms' | 'file', kmsProblem: string | null = null) {
+    this.root = key;
+    this.unlockedFrom = from;
+    this.kmsProblem = kmsProblem;
+  }
+
+  private readyState(config: Config): StateInfo {
+    return { state: 'ready', config, ...(config.backupMethod === 'kms' ? { unlockedFrom: this.unlockedFrom, kmsProblem: this.kmsProblem } : {}) };
+  }
+
+  async config(organizationId: string) {
     const [row] = await this.db.select().from(vaultConfig).where(eq(vaultConfig.organizationId, organizationId)).limit(1);
     return row;
   }
 
   /** Re-reads the provider while locked, so `envguard-server recover` takes effect without a restart. */
-  async state(organizationId: string): Promise<{ state: VaultState; config?: Awaited<ReturnType<Vault['config']>>; problem?: string }> {
+  async state(organizationId: string): Promise<StateInfo> {
     await ready;
     const config = await this.config(organizationId);
     if (!config) return { state: 'disabled' };
-    if (this.root && keyCheck(this.root) === config.keyCheck) return { state: 'ready', config };
+    if (this.root && keyCheck(this.root) === config.keyCheck) return this.readyState(config);
     // backup C: the KMS first; its failure is the reason shown, unless the file/env fallback below unlocks
-    let kmsProblem: string | undefined;
-    if (config.backupMethod === 'kms') {
-      kmsProblem = await this.unwrapRoot(config);
-      if (this.root && keyCheck(this.root) === config.keyCheck) return { state: 'ready', config };
-    }
+    const kms = config.backupMethod === 'kms';
+    const failure: KmsFailure = kms ? await this.unwrapRoot(config) : {};
+    if (this.root && keyCheck(this.root) === config.keyCheck) return this.readyState(config);
+    const locked = (problem: string): StateInfo => ({ state: 'locked', config, problem: failure.problem ?? problem, ...(failure.reason ? { lockReason: failure.reason } : {}) });
     let key: Uint8Array | null;
     try {
       key = this.provider.read();
     } catch (e) {
-      return { state: 'locked', config, problem: kmsProblem ?? (e as Error).message };
+      return locked((e as Error).message);
     }
     if (!key) {
-      const hint =
-        config.backupMethod === 'kms'
+      return locked(
+        kms
           ? `This vault's root key is wrapped by KMS (${config.kmsProvider}) – it needs the Enterprise server with ENVGUARD_KMS, or envguard-server recover with the emergency bundle`
-          : `Root key not found (${this.provider.describe()}) – run envguard-server recover`;
-      return { state: 'locked', config, problem: kmsProblem ?? hint };
+          : `Root key not found (${this.provider.describe()}) – run envguard-server recover`,
+      );
     }
-    if (keyCheck(key) !== config.keyCheck) return { state: 'locked', config, problem: kmsProblem ?? 'The root key does not match this database – never used; run envguard-server recover with the right key' };
-    this.root = key;
-    return { state: 'ready', config };
+    if (keyCheck(key) !== config.keyCheck) return locked('The root key does not match this database – never used; run envguard-server recover with the right key');
+    this.unlock(key, 'file', failure.problem ?? null);
+    // I3: the operator may believe the KMS is the only way in – say once that it is not
+    if (kms) this.log(`envguard-server: the KMS vault unlocked from ${this.provider.describe()}, not through the KMS${failure.problem ? `: ${failure.problem}` : ''}`);
+    return this.readyState(config);
   }
 
-  /** Tries the KMS (at most once per KMS_RETRY_MS while locked); sets this.root on success, returns the reason otherwise. */
-  private async unwrapRoot(config: Config): Promise<string | undefined> {
+  /**
+   * Tries the KMS (at most once per KMS_RETRY_MS while locked, one attempt in flight per organization); sets this.root
+   * on success, returns the failure otherwise. Only the very first attempt is awaited: later retries run in the
+   * background and callers get the last failure at once, so a hanging KMS never holds every vault request.
+   */
+  private async unwrapRoot(config: Config): Promise<KmsFailure> {
     const w = this.wrapper;
-    if (!w) return undefined;
-    if (w.provider !== config.kmsProvider) return `This vault is wrapped by ${config.kmsProvider}, the server is set up for ${w.provider} – run envguard-server recover with the emergency bundle`;
+    if (!w) return { reason: 'kms_not_configured' };
+    // a misconfigured wrapper's provider is a guess (an unknown ENVGUARD_KMS value) – its own reason wins over a mismatch
+    if (!w.misconfigured && w.provider !== config.kmsProvider) {
+      return { problem: `This vault is wrapped by ${config.kmsProvider}, the server is set up for ${w.provider} – run envguard-server recover with the emergency bundle`, reason: 'kms_provider_mismatch' };
+    }
     const org = config.organizationId;
     let u = this.unwraps.get(org);
     if (!u?.pending && (!u || this.now().getTime() - u.at >= KMS_RETRY_MS)) {
-      const next: Unwrap = { at: this.now().getTime(), problem: u?.problem };
+      const next: Unwrap = { at: this.now().getTime(), problem: u?.problem, reason: u?.reason };
       this.unwraps.set(org, next);
       // .finally runs after the assignment, even when unwrap throws synchronously
       next.pending = (async () => {
         try {
           const key = await w.unwrap(config.wrappedRootKey as string, config.kmsKeyRef as string, { organizationId: org });
           if (keyCheck(key) === config.keyCheck) {
-            this.root = key;
-            next.problem = undefined;
+            this.unlock(key, 'kms');
+            next.problem = next.reason = undefined;
           } else {
             wipe(key);
             next.problem = 'The KMS-wrapped root key does not match this database';
+            next.reason = 'kms_key_mismatch';
           }
         } catch (e) {
           next.problem = kmsMessage(e, w.provider);
+          next.reason = w.misconfigured ? 'kms_misconfigured' : 'kms_unavailable';
         }
       })().finally(() => {
         next.pending = undefined;
       });
       u = next;
     }
-    await u?.pending;
-    return u?.problem;
+    // no earlier failure = the first attempt since start: wait for it; otherwise answer with the last failure now
+    if (u.problem === undefined) await u.pending;
+    return { problem: u.problem, reason: u.reason };
   }
 
   /** wrap → unwrap → compare: the only way a KMS-wrapped root key reaches the database. */
@@ -235,7 +273,7 @@ export class Vault {
         createdByUserId: userId,
       });
       this.pending.delete(setupId);
-      this.root = p.key;
+      this.unlock(p.key, 'kms');
       return;
     }
     const provider = this.provider;
@@ -248,7 +286,7 @@ export class Vault {
       throw e;
     }
     this.pending.delete(setupId);
-    this.root = p.key;
+    this.unlock(p.key, 'file');
   }
 
   /** Checks a bundle against the check value without changing anything (the regular recovery drill). */
@@ -288,7 +326,7 @@ export class Vault {
     }
     if (!this.provider.create) throw new VaultError(409, `${this.provider.describe()} is read-only – put the key there yourself`, 'key_provider_read_only');
     this.provider.create(key);
-    this.root = key;
+    this.unlock(key, 'file');
     return 'written';
   }
 
@@ -301,7 +339,7 @@ export class Vault {
     if (!w) throw notConfigured();
     const root = await this.rootKey(organizationId).catch((e: unknown) => {
       throw e instanceof VaultError && e.status === 423
-        ? new VaultError(423, 'unlock it first: run envguard-server recover with the emergency bundle (a vault without one cannot change its KMS provider)', 'vault_locked')
+        ? new VaultError(423, 'The vault is locked – unlock it first with envguard-server recover and the recovery key or emergency bundle (a KMS vault without a bundle cannot change its KMS provider)', 'vault_locked')
         : e;
     });
     const config = (await this.config(organizationId)) as Config;

@@ -117,12 +117,14 @@ export function advisoryLocksIn(db: Db): boolean[] {
 let fakeKmsKey: Uint8Array | undefined;
 /**
  * A KMS stand-in: libsodium seal/open with a fixed random key, aad = kms:<org>:<keyRef> (another org or key ref fails).
- * fail() = the KmsError text the fake KMS fails with right now (null = works); throwPlain() = an unexpected library error.
+ * fail() = the KmsError text the fake KMS fails with right now (null = works); throwPlain() = an unexpected library error;
+ * wrongKey() = unwrap returns another 32-byte key; every key unwrap returns is kept in `returned` (to check it was wiped).
  */
-export function fakeWrapper(opts: { provider?: KmsProvider; keyRef?: string; fail?: () => string | null; throwPlain?: () => string | null; delay?: () => Promise<void> } = {}): KeyWrapper & { calls: { wrap: number; unwrap: number } } {
+export function fakeWrapper(opts: { provider?: KmsProvider; keyRef?: string; fail?: () => string | null; throwPlain?: () => string | null; delay?: () => Promise<void>; wrongKey?: () => boolean } = {}): KeyWrapper & { calls: { wrap: number; unwrap: number }; returned: Uint8Array[] } {
   const provider = opts.provider ?? 'aws';
   const keyRef = opts.keyRef ?? 'fake-key-1';
   const calls = { wrap: 0, unwrap: 0 };
+  const returned: Uint8Array[] = [];
   const check = () => {
     const plain = opts.throwPlain?.();
     if (plain) throw new Error(plain);
@@ -133,6 +135,7 @@ export function fakeWrapper(opts: { provider?: KmsProvider; keyRef?: string; fai
     provider,
     keyRef,
     calls,
+    returned,
     async wrap(key, ctx) {
       calls.wrap += 1;
       check();
@@ -146,7 +149,10 @@ export function fakeWrapper(opts: { provider?: KmsProvider; keyRef?: string; fai
       check();
       await ready;
       fakeKmsKey ??= newKey();
-      return open(fakeKmsKey, JSON.parse(wrapped), `kms:${ctx.organizationId}:${ref}`);
+      const key = open(fakeKmsKey, JSON.parse(wrapped), `kms:${ctx.organizationId}:${ref}`);
+      const out = opts.wrongKey?.() ? newKey() : key;
+      returned.push(out);
+      return out;
     },
     describe: () => `fake ${provider} key ${keyRef}`,
   };

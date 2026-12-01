@@ -262,7 +262,7 @@ export async function main(argv: string[], io: ServerIo, extension?: ServerExten
         await ensureAuditPartitions(conn.sql, io.now());
         await conn.db.insert(auditEvents).values({ organizationId, occurredAt: io.now(), actorType: 'system', action: 'vault.recover' });
         io.stdout(r === 'written' ? `Root key verified and written to ${vault.provider.describe()}. The vault unlocks on the next request.\n` : 'The root key in place already matches this database.\n');
-        if ((await vault.state(organizationId)).config?.backupMethod === 'kms') io.stdout('The vault now unlocks from the key file; run envguard-server kms-wrap to wrap it with KMS again.\n');
+        if ((await vault.config(organizationId))?.backupMethod === 'kms') io.stdout('The vault now unlocks from the key file; run envguard-server kms-wrap to wrap it with KMS again.\n');
       } finally {
         await conn.close();
       }
@@ -283,13 +283,14 @@ export async function main(argv: string[], io: ServerIo, extension?: ServerExten
         try {
           r = await vault.kmsWrap(organizationId);
         } catch (e) {
-          if (e instanceof VaultError) throw new UsageError(e.status === 423 ? `The vault is locked: ${e.message}` : e.message);
+          if (e instanceof VaultError) throw new UsageError(e.message);
           throw e;
         }
         await ensureAuditPartitions(conn.sql, io.now());
         await conn.db.insert(auditEvents).values({ organizationId, occurredAt: io.now(), actorType: 'system', action: 'vault.kms_wrap', key: `${r.provider} ${r.keyRef}` });
         io.stdout(`Root key wrapped with ${wrapper.describe()}.\n`);
-        if (r.from !== 'kms' && provider instanceof FileKeyProvider) io.stdout(`The key file ${provider.path} is no longer needed – keep or delete it; EnvGuard never deletes it.\n`);
+        io.stdout(`Organization ID: ${organizationId} (AWS IAM condition kms:EncryptionContext:organization_id)\n`);
+        if (r.from !== 'kms' && provider instanceof FileKeyProvider) io.stdout(`The key file ${provider.path} is no longer needed – delete it so the KMS is the only way to unlock; EnvGuard never deletes it.\n`);
       } finally {
         await conn.close();
       }
@@ -386,7 +387,8 @@ export async function main(argv: string[], io: ServerIo, extension?: ServerExten
         const app = createApp({ db: conn.db, sql: conn.sql, now: io.now, log: (l) => io.stderr(`${l}\n`), keyProvider, sendBlobs, serverKey: serverKey.key, ...(webDir ? { webDir } : {}), ...(io.env.ENVGUARD_PUBLIC_URL ? { publicUrl: io.env.ENVGUARD_PUBLIC_URL } : {}), trustProxy: /^(1|true|yes)$/i.test(io.env.ENVGUARD_TRUST_PROXY ?? ''), ...(extension ? { extension, background: true } : {}) });
         io.stderr(`Edition: ${editionLine(extension?.edition(io.now()) ?? COMMUNITY)}\n`);
         const kms = extension?.keyWrapper?.();
-        io.stderr(`Vault root key: ${keyProvider.describe()}${kms ? `; KMS: ${kms.describe()}` : ''}\n`);
+        // the organization ID is what an AWS IAM condition on kms:EncryptionContext:organization_id needs
+        io.stderr(`Vault root key: ${keyProvider.describe()}${kms ? `; KMS: ${kms.describe()}, organization ID ${await defaultOrganization(conn.db)}` : ''}\n`);
         io.stderr(`Server key: ${serverKey.describe}\n`);
         await io.listen(app, port, host, (u) => io.stdout(`envguard-server listening on ${u}\n`));
         clearInterval(timer);

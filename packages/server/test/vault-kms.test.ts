@@ -1,6 +1,6 @@
 import { existsSync, unlinkSync } from 'node:fs';
 import { eq } from 'drizzle-orm';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.js';
 import { enterpriseWritable, type EditionInfo, type ServerExtension } from '../src/edition.js';
 import { auditEvents, vaultConfig } from '../src/db/schema.js';
@@ -44,7 +44,7 @@ const USER = '00000000-0000-4000-8000-000000000001';
 const SECRET = 'sk_live_kms_sentinel_456';
 type T = Awaited<ReturnType<typeof setup>>;
 const later = (t: T, s: number) => (t.clock.now = new Date(t.clock.now.getTime() + s * 1000));
-const vaultOf = (t: T, wrapper: KeyWrapper | null = null, provider: KeyProvider = t.keyProvider) => new Vault(t.db, provider, () => t.clock.now, wrapper);
+const vaultOf = (t: T, wrapper: KeyWrapper | null = null, provider: KeyProvider = t.keyProvider) => new Vault(t.db, provider, () => t.clock.now, wrapper, (l) => t.logs.push(l));
 /** The right answers for a setup that shows a bundle (none without one). */
 const answersFor = (s: object) => {
   const { bundle, ask } = s as { bundle?: string; ask?: number[] };
@@ -145,7 +145,33 @@ describe('vault with a KMS key wrapper (backup C)', () => {
     expect(w.calls.unwrap).toBe(calls);
     down = false;
     later(t, 20);
-    expect((await v.state(org)).state).toBe('ready');
+    // the due call starts the retry in the background and answers with the last failure at once (I1)
+    expect(await v.state(org)).toMatchObject({ state: 'locked', problem: 'AccessDenied' });
+    await vi.waitFor(async () => expect((await v.state(org)).state).toBe('ready'));
+    expect(w.calls.unwrap).toBe(calls + 1);
+  });
+
+  it('a due retry runs in the background: callers get locked at once while the KMS hangs, ready once it answers', async () => {
+    const t = await setup();
+    const org = await t.org('A');
+    let down = false;
+    let gate: Promise<void> | null = null;
+    let open = () => {};
+    const w = fakeWrapper({ fail: () => (down ? 'TimeoutError' : null), delay: () => gate ?? Promise.resolve() });
+    await kmsVault(t, org, w);
+    down = true;
+    const v = vaultOf(t, w);
+    expect(await v.state(org)).toMatchObject({ state: 'locked', problem: 'TimeoutError', lockReason: 'kms_unavailable' });
+    gate = new Promise<void>((r) => (open = r));
+    later(t, 30);
+    const calls = w.calls.unwrap;
+    // both answer while the unwrap is still held at the gate (before I1 they waited for it)
+    const answers = await Promise.race([Promise.all([v.state(org), v.state(org)]), new Promise<'hung'>((r) => setTimeout(() => r('hung'), 1000))]);
+    expect(answers === 'hung' ? 'hung' : answers.map((s) => [s.state, s.problem])).toEqual([['locked', 'TimeoutError'], ['locked', 'TimeoutError']]);
+    expect(w.calls.unwrap).toBe(calls + 1); // one attempt in flight
+    down = false;
+    open();
+    await vi.waitFor(async () => expect((await v.state(org)).state).toBe('ready'));
     expect(w.calls.unwrap).toBe(calls + 1);
   });
 
@@ -168,6 +194,20 @@ describe('vault with a KMS key wrapper (backup C)', () => {
     expect(await vaultOf(t, w).state(org)).toMatchObject({ state: 'locked', problem: 'The KMS-wrapped root key does not match this database' });
   });
 
+  it('a KMS that returns a different 32-byte key: locked with the mismatch reason, the returned key is wiped', async () => {
+    const t = await setup();
+    const org = await t.org('A');
+    let wrong = false;
+    const w = fakeWrapper({ wrongKey: () => wrong });
+    await kmsVault(t, org, w);
+    wrong = true;
+    const before = w.returned.length;
+    expect(await vaultOf(t, w).state(org)).toMatchObject({ state: 'locked', problem: 'The KMS-wrapped root key does not match this database', lockReason: 'kms_key_mismatch' });
+    const got = w.returned.slice(before);
+    expect(got).toHaveLength(1);
+    expect([...(got[0] as Uint8Array)]).toEqual(new Array(32).fill(0));
+  });
+
   it('a different kms_key_ref in the database locks the vault', async () => {
     const t = await setup();
     const org = await t.org('A');
@@ -183,8 +223,18 @@ describe('vault with a KMS key wrapper (backup C)', () => {
     await kmsVault(t, org, fakeWrapper({ provider: 'transit' }));
     const aws = fakeWrapper({ provider: 'aws' });
     const s = await vaultOf(t, aws).state(org);
-    expect(s).toMatchObject({ state: 'locked', problem: 'This vault is wrapped by transit, the server is set up for aws – run envguard-server recover with the emergency bundle' });
+    expect(s).toMatchObject({ state: 'locked', problem: 'This vault is wrapped by transit, the server is set up for aws – run envguard-server recover with the emergency bundle', lockReason: 'kms_provider_mismatch' });
     expect(aws.calls.unwrap).toBe(0);
+  });
+
+  it('a misconfigured wrapper shows its reason, never a provider mismatch (M7)', async () => {
+    const t = await setup();
+    const org = await t.org('A');
+    await kmsVault(t, org, fakeWrapper({ provider: 'aws' }));
+    // kmsFromEnv labels an unknown ENVGUARD_KMS value as transit
+    const reason = 'KMS misconfigured: unknown provider "gcp"';
+    const bad: KeyWrapper = { provider: 'transit', keyRef: '', misconfigured: true, describe: () => reason, wrap: () => Promise.reject(new KmsError('transit', reason)), unwrap: () => Promise.reject(new KmsError('transit', reason)) };
+    expect(await vaultOf(t, bad).state(org)).toMatchObject({ state: 'locked', problem: reason, lockReason: 'kms_misconfigured' });
   });
 
   it('concurrent state() calls at start share one unwrap', async () => {
@@ -221,7 +271,8 @@ describe('vault with a KMS key wrapper (backup C)', () => {
     expect(await v.state(org)).toMatchObject({ state: 'locked', problem: 'Down' });
     throws = false;
     later(t, 30);
-    expect((await v.state(org)).state).toBe('ready');
+    expect((await v.state(org)).state).toBe('locked'); // the retry runs in the background (I1)
+    await vi.waitFor(async () => expect((await v.state(org)).state).toBe('ready'));
   });
 
   it('an unexpected wrapper error is reported as a generic KMS failure', async () => {
@@ -254,10 +305,28 @@ describe('vault with a KMS key wrapper (backup C)', () => {
     expect(await v.state(org)).toMatchObject({
       state: 'locked',
       problem: "This vault's root key is wrapped by KMS (aws) – it needs the Enterprise server with ENVGUARD_KMS, or envguard-server recover with the emergency bundle",
+      lockReason: 'kms_not_configured',
     });
     expect(await vaultOf(t).recover(org, bundle)).toBe('written');
     expect(existsSync(t.keyFile)).toBe(true);
     expect((await v.state(org)).state).toBe('ready');
+  });
+
+  it('unlockedFrom: kms normally; file with the KMS problem when a leftover root.key unlocks (I3), logged once', async () => {
+    const t = await setup();
+    const org = await t.org('A');
+    let down = false;
+    const w = fakeWrapper({ fail: () => (down ? 'AccessDenied' : null) });
+    const { bundle } = await kmsVault(t, org, w);
+    expect(await vaultOf(t, w).state(org)).toMatchObject({ state: 'ready', unlockedFrom: 'kms', kmsProblem: null });
+    expect(await vaultOf(t).recover(org, bundle)).toBe('written');
+    down = true;
+    const v = vaultOf(t, w);
+    expect(await v.state(org)).toMatchObject({ state: 'ready', unlockedFrom: 'file', kmsProblem: 'AccessDenied' });
+    expect(await v.state(org)).toMatchObject({ state: 'ready', unlockedFrom: 'file', kmsProblem: 'AccessDenied' });
+    expect(t.logs.filter((l) => l.includes('not through the KMS'))).toEqual([`envguard-server: the KMS vault unlocked from ${t.keyProvider.describe()}, not through the KMS: AccessDenied`]);
+    // a provider mismatch falls back to the file too
+    expect(await vaultOf(t, fakeWrapper({ provider: 'transit' })).state(org)).toMatchObject({ state: 'ready', unlockedFrom: 'file', kmsProblem: expect.stringContaining('wrapped by aws') });
   });
 
   it('revoking KMS access while running keeps the vault unlocked until restart', async () => {
@@ -302,7 +371,7 @@ describe('vault with a KMS key wrapper (backup C)', () => {
     expect((await vaultOf(t, fakeWrapper({ keyRef: 'unrelated' })).state(org)).state).toBe('ready'); // unwraps with the ref from the database
     // another provider cannot unwrap the old blob: unlock first
     expect(await codeOf(vaultOf(t, fakeWrapper({ provider: 'transit' })).kmsWrap(org))).toBe(
-      '423 vault_locked: unlock it first: run envguard-server recover with the emergency bundle (a vault without one cannot change its KMS provider)',
+      '423 vault_locked: The vault is locked – unlock it first with envguard-server recover and the recovery key or emergency bundle (a KMS vault without a bundle cannot change its KMS provider)',
     );
   });
 });
@@ -391,6 +460,42 @@ describe('vault KMS over HTTP', () => {
     const bad = { ...fakeWrapper(), misconfigured: true, describe: () => 'ENVGUARD_KMS_KEY is missing' } as KeyWrapper;
     const t = await world(bad);
     expect((await t.b.req('GET', '/api/v1/vault')).json.kmsSetup).toEqual({ available: false, reason: 'kms_misconfigured', describe: 'ENVGUARD_KMS_KEY is missing' });
+  });
+
+  it('GET /api/v1/vault: unlockedFrom and kmsProblem only for admins, lockReason for everyone; nothing secret leaks', async () => {
+    const t = await world();
+    await t.reauth();
+    const s = await t.b.req('POST', '/api/v1/vault/setup/start', { method: 'kms' });
+    const key = Buffer.from(decodeBundle(s.json.bundle)).toString('base64');
+    const answers = Object.fromEntries((s.json.ask as number[]).map((i) => [String(i), bundleGroups(s.json.bundle)[i - 1]]));
+    await t.b.req('POST', '/api/v1/vault/setup/confirm', { setupId: s.json.setupId, answers });
+    expect((await t.b.req('GET', '/api/v1/vault')).json).toMatchObject({ state: 'ready', unlockedFrom: 'kms', kmsProblem: null, lockReason: null });
+    const wrapped = ((await configOf(t, t.orgId)) as typeof vaultConfig.$inferSelect).wrappedRootKey as string;
+    const mu = await admin(t, t.orgId, { role: 'maintainer', email: 'm@example.com' });
+    // a leftover root.key (after recover) and a fresh server whose KMS throws an unexpected error
+    expect(await vaultOf(t).recover(t.orgId, s.json.bundle)).toBe('written');
+    const mk = (w: KeyWrapper) =>
+      createApp({ db: t.db, sql: t.pg, now: () => t.clock.now, log: (l) => t.logs.push(l), keyProvider: t.keyProvider, sendBlobs: t.sendBlobs, serverKey: t.serverKey, extension: { ...t.extension, keyWrapper: () => w } });
+    const seen: string[] = [];
+    const as = async (app: ReturnType<typeof mk>, u: { email: string; password: string; secret: string }) => {
+      const b = browser({ app });
+      later(t, 31);
+      await b.login(u.email, u.password, code(u.secret, t.clock.now));
+      const r = (await b.req('GET', '/api/v1/vault')).json;
+      seen.push(...b.seen);
+      return r;
+    };
+    let app = mk(fakeWrapper({ throwPlain: () => 'SENTINEL' }));
+    expect(await as(app, t.a)).toMatchObject({ state: 'ready', unlockedFrom: 'file', kmsProblem: 'KMS (aws) failed', lockReason: null });
+    expect(await as(app, mu)).toMatchObject({ state: 'ready', unlockedFrom: null, kmsProblem: null });
+    expect(t.logs.filter((l) => l.includes('not through the KMS'))).toEqual([`envguard-server: the KMS vault unlocked from ${t.keyProvider.describe()}, not through the KMS: KMS (aws) failed`]);
+    // locked: the machine reason is not secret, the text stays admin-only
+    unlinkSync(t.keyFile);
+    app = mk(fakeWrapper({ fail: () => 'AccessDenied' }));
+    expect(await as(app, mu)).toMatchObject({ state: 'locked', problem: null, lockReason: 'kms_unavailable', unlockedFrom: null });
+    expect(await as(app, t.a)).toMatchObject({ state: 'locked', problem: 'AccessDenied', lockReason: 'kms_unavailable' });
+    const everything = JSON.stringify([t.responses, t.b.seen, seen, t.logs, await t.db.select().from(auditEvents)]);
+    for (const secret of [key, wrapped, 'SENTINEL']) expect(everything).not.toContain(secret);
   });
 
   it('a failing KMS during confirm answers 502 kms_unavailable with the KmsError text in error', async () => {

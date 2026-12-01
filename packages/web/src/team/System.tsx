@@ -86,6 +86,9 @@ export interface VaultInfo {
   lastRecoveryTestAt: string | null;
   /** backup C only (admin) */
   emergencyBundle: boolean | null;
+  /** backup C, unlocked (admin): through the KMS or from the key file – then kmsProblem says why not the KMS */
+  unlockedFrom: 'kms' | 'file' | null;
+  kmsProblem: string | null;
   /** can backup C be set up now (admin; otherwise available false, reason null) */
   kmsSetup: { available: boolean; reason: null | 'enterprise_required' | 'license_expired' | 'kms_not_configured' | 'kms_misconfigured'; describe: string | null };
   projects: { ref: string; enabled: boolean }[];
@@ -186,6 +189,7 @@ function VaultCard({ s }: { s: Screen }) {
           </div>
         )}
         {v.state === 'locked' && <p className="m-0 mt-3 text-sm text-removed">{v.problem}</p>}
+        {v.backupMethod === 'kms' && v.unlockedFrom === 'file' && <p className="m-0 mt-3 text-sm text-changed">{v.kmsProblem ? t('vaultFromFile', { problem: v.kmsProblem }) : t('vaultFromFileNoReason')}</p>}
         {v.state !== 'disabled' && !kmsOnly && (
           <form
             className="mt-3 flex flex-col gap-2"

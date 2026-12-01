@@ -274,7 +274,7 @@ describe('envguard-server', () => {
 
   it('kms-wrap moves a bundle vault to KMS, audits vault.kms_wrap and never prints the key', async () => {
     const h = await harness();
-    const { bundle, keyFile } = await bundleVault(h);
+    const { bundle, keyFile, org } = await bundleVault(h);
     const blobs: string[] = [];
     const w = fakeWrapper();
     const wrap = w.wrap.bind(w);
@@ -286,7 +286,8 @@ describe('envguard-server', () => {
     h.setExtension(enterprise(w));
     expect(await h.run('kms-wrap')).toBe(0);
     expect(h.out.join('')).toContain('Root key wrapped with fake aws key fake-key-1.');
-    expect(h.out.join('')).toContain(`The key file ${keyFile} is no longer needed – keep or delete it; EnvGuard never deletes it.`);
+    expect(h.out.join('')).toContain(`Organization ID: ${org} (AWS IAM condition kms:EncryptionContext:organization_id)`);
+    expect(h.out.join('')).toContain(`The key file ${keyFile} is no longer needed – delete it so the KMS is the only way to unlock; EnvGuard never deletes it.`);
     expect(existsSync(keyFile)).toBe(true);
     const [c] = (await h.pg.query<{ backup_method: string; kms_provider: string; kms_key_ref: string }>('select backup_method, kms_provider, kms_key_ref from vault_config')).rows;
     expect(c).toEqual({ backup_method: 'kms', kms_provider: 'aws', kms_key_ref: 'fake-key-1' });
@@ -322,7 +323,8 @@ describe('envguard-server', () => {
     unlinkSync(keyFile);
     h.setExtension(enterprise(fakeWrapper()));
     expect(await h.run('kms-wrap')).toBe(2);
-    expect(h.err.join('')).toMatch(/vault is locked: unlock it first: run envguard-server recover/);
+    expect(h.err.join('')).toContain('The vault is locked – unlock it first with envguard-server recover and the recovery key or emergency bundle');
+    expect(h.err.join('')).not.toMatch(/locked: unlock/);
   });
 
   it('kms-wrap: a failing database update prints at most the driver error, never the wrapped key', async () => {
@@ -358,13 +360,21 @@ describe('envguard-server', () => {
     expect(h.out.join('')).toContain('Root key verified and written');
     expect(h.out.join('')).toContain('The vault now unlocks from the key file; run envguard-server kms-wrap to wrap it with KMS again.');
     expect(h.out.join('') + h.err.join('')).not.toContain(bundle);
+    // a second recover finds the key in place: the same note, read from the database – the KMS is not called (M3)
+    const calls = w.calls.unwrap;
+    h.setStdin(bundle);
+    expect(await h.run('recover')).toBe(0);
+    expect(h.out.join('')).toContain('The root key in place already matches this database.');
+    expect(h.out.join('')).toContain('The vault now unlocks from the key file; run envguard-server kms-wrap to wrap it with KMS again.');
+    expect(w.calls.unwrap).toBe(calls);
   });
 
   it('serve names the KMS next to the vault root key', async () => {
     const h = await harness();
     h.setExtension(enterprise(fakeWrapper()));
     expect(await h.run('serve', '--port', '0')).toBe(0);
-    expect(h.err.join('')).toMatch(/Vault root key: file .*root\.key \(0400\); KMS: fake aws key fake-key-1\n/);
+    const [org] = (await h.pg.query<{ id: string }>('select id from organizations')).rows;
+    expect(h.err.join('')).toMatch(new RegExp(`Vault root key: file .*root\\.key \\(0400\\); KMS: fake aws key fake-key-1, organization ID ${org?.id}\n`));
     h.setExtension(undefined);
     expect(await h.run('serve', '--port', '0')).toBe(0);
     expect(h.err.join('')).not.toContain('KMS:');

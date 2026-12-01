@@ -91,6 +91,9 @@ export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
     return c.json({
       state: s.state,
       problem: admin ? (s.problem ?? null) : null,
+      lockReason: s.lockReason ?? null, // a machine reason, not secret: the web picks the right advice
+      unlockedFrom: admin ? (s.unlockedFrom ?? null) : null,
+      kmsProblem: admin ? (s.kmsProblem ?? null) : null,
       provider: admin ? (s.config?.backupMethod === 'kms' ? `${s.config.kmsProvider} KMS · ${s.config.kmsKeyRef}` : vault.provider.describe()) : null,
       backupMethod: s.config?.backupMethod ?? null,
       confirmedAt: s.config?.confirmedAt ?? null,

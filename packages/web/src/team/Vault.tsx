@@ -22,8 +22,18 @@ interface VaultStatus {
   backupMethod: 'bundle' | 'shamir' | 'kms' | null;
   /** backup C: null without system:manage */
   emergencyBundle: boolean | null;
+  /** why a KMS vault is locked (for everyone; the text in `problem` is admin-only) */
+  lockReason: keyof typeof KMS_LOCK | null;
   projects: { slug: string; ref: string; enabled: boolean; customer: string | null }[];
 }
+/** The advice for each reason a KMS vault is locked – "unlocks when the KMS is back" fits only an unreachable KMS. */
+const KMS_LOCK = {
+  kms_unavailable: 'vaultLockedKms',
+  kms_key_mismatch: 'vaultLockedKmsKey',
+  kms_provider_mismatch: 'vaultLockedKmsProvider',
+  kms_misconfigured: 'vaultLockedKmsMisconfigured',
+  kms_not_configured: 'vaultLockedKmsNotConfigured',
+} as const;
 interface Item {
   env: string;
   path: string;
@@ -129,7 +139,7 @@ export function Vault({ s }: { s: Screen }) {
       </>
     );
   }
-  if (status.state === 'locked') return <>{header}<Message title={t('vaultLocked')} text={[status.problem, ...(status.backupMethod === 'kms' ? [t('vaultLockedKms'), status.emergencyBundle ? t('vaultLockedKmsBundle') : ''] : [t('vaultLockedText')])].filter(Boolean).join(' ')} /></>;
+  if (status.state === 'locked') return <>{header}<Message title={t('vaultLocked')} text={[status.problem, ...(status.backupMethod === 'kms' ? [status.lockReason ? t(KMS_LOCK[status.lockReason]) : '', status.emergencyBundle ? t('vaultLockedKmsBundle') : ''] : [t('vaultLockedText')])].filter(Boolean).join(' ')} /></>;
   if (visible && !visible.length) return <>{header}<NoProjects t={t} any={!!readable?.length} /></>;
   const enabled = status.projects.find((p) => p.ref === project)?.enabled;
 
