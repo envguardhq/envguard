@@ -448,6 +448,7 @@
   "resetTotp": "Resetovať 2FA",
   "revoke": "Odvolať",
   "revoked": "odvolaný",
+  "showRevoked": "Zobraziť odvolané ({n})",
   "scopeAuditRead": "čítať audit",
   "scopeEnvRead": "čítať snapshoty",
   "scopeEnvReport": "posielať snapshoty po sync",

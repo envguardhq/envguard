@@ -444,6 +444,7 @@
   "resetTotp": "Reset 2FA",
   "revoke": "Revoke",
   "revoked": "revoked",
+  "showRevoked": "Show revoked ({n})",
   "scopeAuditRead": "read the audit log",
   "scopeEnvRead": "read snapshots",
   "scopeEnvReport": "send snapshots after sync",

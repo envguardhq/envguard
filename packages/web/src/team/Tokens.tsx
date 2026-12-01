@@ -45,7 +45,10 @@ export function Tokens({ s }: { s: Screen }) {
   // the menu's customer: tokens of its projects (and those for no single project)
   const [customer] = useCustomer();
   const ofCustomer = customer === ALL_CUSTOMERS ? null : projectRefs(filterByCustomer(projects ?? [], customer));
+  const [showRevoked, setShowRevoked] = useState(false);
   const mine = (r: TokenRow) => !ofCustomer || !r.project || inProjects(ofCustomer, r.project);
+  const revokedCount = rows?.filter((r) => r.revokedAt && mine(r)).length ?? 0;
+  const shown = (type: TokenRow['type']) => (rows ?? []).filter((r) => r.type === type && mine(r) && (showRevoked || !r.revokedAt));
 
   useEffect(() => {
     api.get<{ tokens: TokenRow[] }>('/api/v1/tokens').then((r) => setRows(r.tokens), (e: Error) => setError(e));
@@ -91,15 +94,22 @@ export function Tokens({ s }: { s: Screen }) {
   if (error && !rows) return <Message title={t('errorTitle')} text={error.message} />;
   return (
     <>
-      <PageHeader crumb={t('navTokens')} title={t('tokensTitle')} />
+      <PageHeader crumb={t('navTokens')} title={t('tokensTitle')}>
+        {revokedCount > 0 && (
+          <label className="flex items-center gap-2 text-sm min-h-11">
+            <input type="checkbox" className="accent-accent w-4 h-4" checked={showRevoked} onChange={(e) => setShowRevoked(e.target.checked)} />
+            {t('showRevoked', { n: revokedCount })}
+          </label>
+        )}
+      </PageHeader>
       <div className="grid grid-cols-[minmax(0,1fr)_360px] max-[1100px]:grid-cols-1 gap-5 items-start">
         <div className="flex flex-col gap-5 min-w-0">
           <ErrorText error={rows && error} />
-          <Panel title={t('deployTokens')} subtitle={t('deployTokensText')}>{rows ? table(rows.filter((r) => r.type === 'deploy' && mine(r))) : <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} className="p-5" />}</Panel>
+          <Panel title={t('deployTokens')} subtitle={t('deployTokensText')}>{rows ? table(shown('deploy')) : <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} className="p-5" />}</Panel>
           <Panel title={t('personalTokens')} subtitle={t('personalTokensText')}>
             {/* personal tokens follow the global role only (SEC-01) – none gives them nothing */}
             {me.user.role === 'none' && <div className="px-5 pb-4 text-sm text-ink-2">{t('code_cli_role_none')}</div>}
-            {rows ? table(rows.filter((r) => r.type === 'pat' && mine(r))) : null}
+            {rows ? table(shown('pat')) : null}
           </Panel>
         </div>
         <div className="flex flex-col gap-4">
