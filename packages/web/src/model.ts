@@ -99,14 +99,16 @@ export function withQuery(search: string, patch: Record<string, string | null>):
 /**
  * The project (its full name, `client/project` or a bare slug) to show: the first wanted one (picked, URL, remembered)
  * that still exists, else the first with data, else the first. An old bare `shop` opens `acme/shop` while it is the only
- * one; with several it is not guessed (the next wanted one, then the default, is used).
+ * one; with several it is not guessed (the next wanted one, then the default, is used). `projects` is the list shown (the
+ * client filter applied), `all` the unfiltered one – a bare slug is judged against `all`.
  */
-export function chooseProject(projects: { ref: string; hasData: boolean }[], wanted: (string | null | undefined)[]): string | null {
+export function chooseProject(projects: { ref: string; hasData: boolean }[], wanted: (string | null | undefined)[], all: { ref: string }[] = projects): string | null {
   for (const w of wanted) {
     if (!w) continue;
     if (projects.some((p) => p.ref === w)) return w;
-    const same = projects.filter((p) => p.ref.endsWith(`/${w}`));
-    if (same.length === 1) return same[0]!.ref;
+    // a bare slug is unique or not org-wide (`all`, before the client filter), as on the server – then it must be shown
+    const same = all.filter((p) => p.ref.endsWith(`/${w}`));
+    if (same.length === 1 && projects.some((p) => p.ref === same[0]!.ref)) return same[0]!.ref;
   }
   return (projects.find((p) => p.hasData) ?? projects[0])?.ref ?? null;
 }

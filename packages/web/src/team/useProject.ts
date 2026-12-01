@@ -40,7 +40,7 @@ export function useProject<P extends { ref: string; customer: string | { slug: s
     setChecked(true);
   }, [checked, ready, projects, switchTo, setCustomer]);
   const visible = useMemo(() => (ready && projects ? filterByCustomer(projects, shown) : null), [ready, projects, shown]);
-  const project = visible ? chooseProject(visible.map((p) => ({ ref: p.ref, hasData: hasData(p) })), [picked, ...initial]) : null;
+  const project = visible && projects ? chooseProject(visible.map((p) => ({ ref: p.ref, hasData: hasData(p) })), [picked, ...initial], projects) : null;
   const prev = useRef<string | null>(null);
   const switched = useRef(onSwitch);
   switched.current = onSwitch;

@@ -149,6 +149,14 @@ describe('URL state', () => {
     expect(chooseProject(ps, ['shop', 'blog'])).toBe('blog');
     expect(chooseProject(ps, ['globex/shop', 'acme/shop'])).toBe('globex/shop');
   });
+  it('the client filter does not make an ambiguous bare slug unique: uniqueness is decided org-wide', () => {
+    const all = [{ ref: 'acme/shop' }, { ref: 'globex/api' }, { ref: 'globex/shop' }, { ref: 'globex/blog' }];
+    const globex = [{ ref: 'globex/api', hasData: true }, { ref: 'globex/shop', hasData: false }, { ref: 'globex/blog', hasData: false }];
+    expect(chooseProject(globex, ['shop'], all)).toBe('globex/api'); // not globex/shop – the server would refuse to guess too
+    expect(chooseProject(globex, ['blog'], all)).toBe('globex/blog'); // unique org-wide and inside the filter
+    // unique org-wide but outside the filter: not shown, the default choice
+    expect(chooseProject([{ ref: 'globex/blog', hasData: true }], ['shop'], [{ ref: 'acme/shop' }, { ref: 'globex/blog' }])).toBe('globex/blog');
+  });
 });
 
 describe('searchFocusOnOpen (UX-17)', () => {
