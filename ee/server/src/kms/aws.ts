@@ -18,15 +18,20 @@ const TIMEOUT_MS = 10_000;
 /** Region of a key ARN, used only when the environment has none. */
 const arnRegion = (keyId: string) => /^arn:aws[a-z-]*:kms:([a-z0-9-]+):/.exec(keyId)?.[1];
 
-/** Only a plain exception name is kept: anything else could carry text from the SDK. */
+/** Only a plain exception name is kept: anything else could carry text from the SDK. A bare Error (e.g. no region) gets a fixed hint. */
 const errorName = (e: unknown) => {
   const name = (e as { name?: unknown } | null)?.name;
-  return typeof name === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(name) ? name : 'Error';
+  const safe = typeof name === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(name) ? name : 'Error';
+  return safe === 'Error' ? 'Error (check AWS region and credentials)' : safe;
 };
+
+/** alias/… or an alias ARN: Decrypt then finds the key from the ciphertext, so a re-pointed alias still unwraps old blobs. */
+const isAlias = (ref: string) => ref.startsWith('alias/') || ref.includes(':alias/');
 
 export function awsKms(o: AwsOptions): KeyWrapper {
   const region = process.env.AWS_REGION ? undefined : arnRegion(o.keyId);
-  const client = o.client ?? new KMSClient({ ...(region ? { region } : {}), requestHandler: { requestTimeout: TIMEOUT_MS, connectionTimeout: TIMEOUT_MS } });
+  // maxAttempts 1: the SDK's default 3 attempts × 10 s timeout would hold a locked vault's first request for ~30 s in an outage; the vault retries itself
+  const client = o.client ?? new KMSClient({ ...(region ? { region } : {}), maxAttempts: 1, requestHandler: { requestTimeout: TIMEOUT_MS, connectionTimeout: TIMEOUT_MS } });
 
   async function send<T>(op: 'encrypt' | 'decrypt', run: () => Promise<T>): Promise<T> {
     try {
@@ -47,7 +52,9 @@ export function awsKms(o: AwsOptions): KeyWrapper {
       return Buffer.from(r.CiphertextBlob).toString('base64'); // the blob is not secret
     },
     async unwrap(wrapped, keyRef, ctx) {
-      const r = await send('decrypt', () => client.send(new DecryptCommand({ CiphertextBlob: Buffer.from(wrapped, 'base64'), KeyId: keyRef, EncryptionContext: { organization_id: ctx.organizationId } })));
+      // the encryption context still binds the organization and key_check guards against a swapped blob
+      const keyId = isAlias(keyRef) ? {} : { KeyId: keyRef };
+      const r = await send('decrypt', () => client.send(new DecryptCommand({ CiphertextBlob: Buffer.from(wrapped, 'base64'), ...keyId, EncryptionContext: { organization_id: ctx.organizationId } })));
       const plain = r.Plaintext;
       if (!plain) throw new KmsError('aws', 'AWS KMS decrypt failed: unexpected response');
       const key = new Uint8Array(plain); // a copy: the SDK's buffer may be pooled

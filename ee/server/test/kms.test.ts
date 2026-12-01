@@ -174,6 +174,19 @@ describe('aws kms', () => {
     expect(Buffer.from(dec.CiphertextBlob as Uint8Array).toString()).toBe('sealed');
   });
 
+  it('aws unwrap with an alias leaves KeyId out (a re-pointed alias still unwraps); with a key ARN or id it sends KeyId', async () => {
+    const client = new KMSClient({ region: 'eu-west-1' });
+    const mock = mockClient(client);
+    mock.on(DecryptCommand).callsFake(() => ({ Plaintext: KEY.slice() }));
+    const w = awsKms({ keyId: 'alias/envguard', client });
+    const refs = ['alias/envguard', 'arn:aws:kms:eu-west-1:111122223333:alias/envguard', KEY_ID, 'abcd-1234'];
+    for (const ref of refs) await w.unwrap('c2VhbGVk', ref, { organizationId: ORG });
+    const inputs = mock.commandCalls(DecryptCommand).map((c) => c.args[0].input);
+    expect(inputs.map((i) => 'KeyId' in i)).toEqual([false, false, true, true]);
+    expect(inputs.slice(2).map((i) => i.KeyId)).toEqual([KEY_ID, 'abcd-1234']);
+    for (const i of inputs) expect(i.EncryptionContext).toEqual({ organization_id: ORG });
+  });
+
   it('aws unwrap returns a fresh array, zeroes the SDK buffer and insists on 32 bytes', async () => {
     const client = new KMSClient({ region: 'eu-west-1' });
     const mock = mockClient(client);
@@ -198,7 +211,7 @@ describe('aws kms', () => {
     const e1 = await w.wrap(KEY, { organizationId: ORG }).catch((e: unknown) => e);
     expect(e1).toEqual(new KmsError('aws', 'AWS KMS encrypt failed: AccessDeniedException'));
     const e2 = await w.unwrap('c2VhbGVk', KEY_ID, { organizationId: ORG }).catch((e: unknown) => e);
-    expect(e2).toEqual(new KmsError('aws', 'AWS KMS decrypt failed: Error'));
+    expect(e2).toEqual(new KmsError('aws', 'AWS KMS decrypt failed: Error (check AWS region and credentials)'));
     for (const e of [e1, e2]) expect(JSON.stringify([(e as Error).message, (e as Error).stack?.split('\n')[0]])).not.toContain('SENTINEL');
   });
 
@@ -210,6 +223,7 @@ describe('aws kms', () => {
     await awsKms({ keyId: 'arn:aws:kms:ap-south-1:111122223333:key/abcd' }).wrap(KEY, { organizationId: ORG });
     const used = mock.send.thisValues[0] as KMSClient;
     expect(await used.config.region()).toBe('ap-south-1');
+    expect(await used.config.maxAttempts()).toBe(1); // no SDK retries: a locked vault must not wait 3 × 10 s (I1)
     mock.restore();
   });
 
