@@ -446,7 +446,7 @@ const MUT: Mut[] = [
     ];
   }),
   // system:manage is global only: not even a maintainer grant on the project's client enables its vault
-  { name: 'POST /projects/:p/vault/enable', exp: '200 403 403 403 403 403 403', reauth: true, make: async (n) => ({ method: 'POST', path: `/api/v1/projects/${await scratchProject(n, 'acme')}/vault/enable` }), ghost: () => ({ method: 'POST', path: '/api/v1/projects/ghost-p/vault/enable' }) },
+  { name: 'POST /projects/:p/vault/enable', exp: '200 403 403 403 403 403 403', reauth: true, make: async (n) => ({ method: 'POST', path: `/api/v1/projects/acme%2F${await scratchProject(n, 'acme')}/vault/enable` }), ghost: () => ({ method: 'POST', path: '/api/v1/projects/ghost-p/vault/enable' }) },
 ];
 
 describe('writing: only the intended roles succeed, everybody else is refused without any change', () => {
@@ -648,7 +648,7 @@ describe('organization B never sees or touches organization A (same slugs on bot
     expect((await get(ub, '/api/v1/projects')).projects.map((p: { slug: string }) => p.slug)).toEqual(['acme-web']);
     expect((await get(ua, '/api/v1/projects/acme%2Facme-web/manifests')).versions.map((v: { version: string }) => v.version).filter((v: string) => !v.startsWith('9.'))).toEqual(VERSIONS); // 9.x: the write tests above
     expect((await get(ub, '/api/v1/projects/acme%2Facme-web/manifests')).versions.map((v: { version: string }) => v.version)).toEqual(['8.2.0', '8.3.0']);
-    expect((await ua.req('GET', '/api/v1/projects/beta-app/manifests')).status).toBe(403);
+    expect((await ua.req('GET', '/api/v1/projects/beta%2Fbeta-app/manifests')).status).toBe(403);
     expect((await ub.req('GET', '/api/v1/projects/beta-app/manifests')).status).toBe(403);
   });
 });
@@ -731,7 +731,7 @@ describe('losing client access ends the deploy tokens beyond it', () => {
     await x.reauth('admin');
     expect((await x.as.admin({ method: 'PATCH', path: '/api/v1/projects/acme-web', body: { customer: 'beta' } })).status).toBe(200);
     expect([await alive(x, web), await alive(x, api), await alive(x, own)]).toEqual([401, 200, 200]);
-    expect((await x.as.acmeMaint({ method: 'GET', path: '/api/v1/projects/acme-web/manifests' })).status).toBe(403);
+    expect((await x.as.acmeMaint({ method: 'GET', path: '/api/v1/projects/beta%2Facme-web/manifests' })).status).toBe(403); // the old client grant does not reach it under its new client
     // the audit row names the tokens' revocation as caused by the grant
     expect((await x.db.select({ k: auditEvents.key }).from(auditEvents).where(eq(auditEvents.action, 'token.revoke'))).map((e) => e.k)).toEqual(['grant']);
   });
