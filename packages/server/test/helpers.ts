@@ -1,8 +1,8 @@
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FileKeyProvider } from '../src/vault/keys.js';
-import { newKey, ready } from '../src/vault/crypto.js';
+import { FileKeyProvider, KmsError, type KeyWrapper, type KmsProvider } from '../src/vault/keys.js';
+import { newKey, open, ready, seal } from '../src/vault/crypto.js';
 import { PGlite } from '@electric-sql/pglite';
 import { afterAll, beforeAll, onTestFinished, vi } from 'vitest';
 import { sql } from 'drizzle-orm';
@@ -111,4 +111,42 @@ export function advisoryLocksIn(db: Db): boolean[] {
       return out;
     }, cfg as never)) as typeof db.transaction);
   return seen;
+}
+
+// one fake KMS key for all fake wrappers, so a wrapper with another keyRef can still unwrap an older blob
+let fakeKmsKey: Uint8Array | undefined;
+/**
+ * A KMS stand-in: libsodium seal/open with a fixed random key, aad = kms:<org>:<keyRef> (another org or key ref fails).
+ * fail() = the KmsError text the fake KMS fails with right now (null = works); throwPlain() = an unexpected library error.
+ */
+export function fakeWrapper(opts: { provider?: KmsProvider; keyRef?: string; fail?: () => string | null; throwPlain?: () => string | null } = {}): KeyWrapper & { calls: { wrap: number; unwrap: number } } {
+  const provider = opts.provider ?? 'aws';
+  const keyRef = opts.keyRef ?? 'fake-key-1';
+  const calls = { wrap: 0, unwrap: 0 };
+  const check = () => {
+    const plain = opts.throwPlain?.();
+    if (plain) throw new Error(plain);
+    const failure = opts.fail?.();
+    if (failure) throw new KmsError(provider, failure);
+  };
+  return {
+    provider,
+    keyRef,
+    calls,
+    async wrap(key, ctx) {
+      calls.wrap += 1;
+      check();
+      await ready;
+      fakeKmsKey ??= newKey();
+      return JSON.stringify(seal(fakeKmsKey, key, `kms:${ctx.organizationId}:${keyRef}`));
+    },
+    async unwrap(wrapped, ref, ctx) {
+      calls.unwrap += 1;
+      check();
+      await ready;
+      fakeKmsKey ??= newKey();
+      return open(fakeKmsKey, JSON.parse(wrapped), `kms:${ctx.organizationId}:${ref}`);
+    },
+    describe: () => `fake ${provider} key ${keyRef}`,
+  };
 }

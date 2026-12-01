@@ -10,7 +10,7 @@ import type { Db } from '../db/client.js';
 import { projects, vaultConfig, vaultKeys, vaultValues } from '../db/schema.js';
 import { aad, bundleGroups, encodeBundle, keyCheck, keyFromRecoveryText, newKey, open, ready, seal, splitKey, THRESHOLD, wipe } from './crypto.js';
 import { ENV } from '../http.js';
-import type { KeyProvider } from './keys.js';
+import { KmsError, type KeyProvider, type KeyWrapper, type KmsProvider } from './keys.js';
 
 /**
  * SEC-06: one fingerprint key per environment, derived from the project's fingerprint_key (hex-decoded, 32 bytes):
@@ -23,7 +23,7 @@ export function envFingerprintKey(projectKeyHex: string, env: string): Buffer {
 
 export class VaultError extends Error {
   constructor(
-    readonly status: 400 | 404 | 409 | 410 | 423,
+    readonly status: 400 | 404 | 409 | 410 | 423 | 502,
     message: string,
     /** Machine-readable, for the web (see http.ts STATUS_CODES for the fallback). */
     readonly code?: string,
@@ -37,13 +37,20 @@ export class VaultError extends Error {
 export type VaultState = 'disabled' | 'locked' | 'ready';
 const SETUP_TTL_MS = 15 * 60_000;
 const SETUP_ATTEMPTS = 5;
+// ponytail: a locked KMS vault retries the unwrap at most once per 30 s (fixed, no backoff) – after a KMS outage it stays locked up to 30 s longer; make it configurable if that or a KMS rate limit ever matters
+const KMS_RETRY_MS = 30_000;
+type Method = 'bundle' | 'shamir' | 'kms';
+type Config = typeof vaultConfig.$inferSelect;
+type Unwrap = { at: number; problem?: string | undefined; pending?: Promise<void> | undefined };
 export const PATH = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
 
 interface Pending {
   organizationId: string;
   userId: string;
   key: Uint8Array;
-  method: 'bundle' | 'shamir';
+  method: Method;
+  /** Option A always; with C only when the admin keeps an emergency bundle (then confirmed like A). */
+  emergencyBundle: boolean;
   bundle: string;
   shares: string[];
   ask: number[];
@@ -55,11 +62,15 @@ export class Vault {
   // ponytail: pending setups live in this process – with several server instances, finish the setup on the same one
   private pending = new Map<string, Pending>();
   private root: Uint8Array | null = null;
+  /** Per organization: the last KMS unwrap attempt, its failure and the attempt in flight (shared by concurrent calls). */
+  private unwraps = new Map<string, Unwrap>();
 
   constructor(
     private readonly db: Db,
     readonly provider: KeyProvider,
     private readonly now: () => Date,
+    /** Backup C (Enterprise): wraps the root key with an external KMS. */
+    readonly wrapper: KeyWrapper | null = null,
   ) {}
 
   private async config(organizationId: string) {
@@ -73,16 +84,76 @@ export class Vault {
     const config = await this.config(organizationId);
     if (!config) return { state: 'disabled' };
     if (this.root && keyCheck(this.root) === config.keyCheck) return { state: 'ready', config };
+    // backup C: the KMS first; its failure is the reason shown, unless the file/env fallback below unlocks
+    let kmsProblem: string | undefined;
+    if (config.backupMethod === 'kms') {
+      kmsProblem = await this.unwrapRoot(config);
+      if (this.root && keyCheck(this.root) === config.keyCheck) return { state: 'ready', config };
+    }
     let key: Uint8Array | null;
     try {
       key = this.provider.read();
     } catch (e) {
-      return { state: 'locked', config, problem: (e as Error).message };
+      return { state: 'locked', config, problem: kmsProblem ?? (e as Error).message };
     }
-    if (!key) return { state: 'locked', config, problem: `Root key not found (${this.provider.describe()}) – run envguard-server recover` };
-    if (keyCheck(key) !== config.keyCheck) return { state: 'locked', config, problem: 'The root key does not match this database – never used; run envguard-server recover with the right key' };
+    if (!key) {
+      const hint =
+        config.backupMethod === 'kms'
+          ? `This vault's root key is wrapped by KMS (${config.kmsProvider}) – it needs the Enterprise server with ENVGUARD_KMS, or envguard-server recover with the emergency bundle`
+          : `Root key not found (${this.provider.describe()}) – run envguard-server recover`;
+      return { state: 'locked', config, problem: kmsProblem ?? hint };
+    }
+    if (keyCheck(key) !== config.keyCheck) return { state: 'locked', config, problem: kmsProblem ?? 'The root key does not match this database – never used; run envguard-server recover with the right key' };
     this.root = key;
     return { state: 'ready', config };
+  }
+
+  /** Tries the KMS (at most once per KMS_RETRY_MS while locked); sets this.root on success, returns the reason otherwise. */
+  private async unwrapRoot(config: Config): Promise<string | undefined> {
+    const w = this.wrapper;
+    if (!w) return undefined;
+    if (w.provider !== config.kmsProvider) return `This vault is wrapped by ${config.kmsProvider}, the server is set up for ${w.provider} – run envguard-server recover with the emergency bundle`;
+    const org = config.organizationId;
+    let u = this.unwraps.get(org);
+    if (!u?.pending && (!u || this.now().getTime() - u.at >= KMS_RETRY_MS)) {
+      const next: Unwrap = { at: this.now().getTime(), problem: u?.problem };
+      this.unwraps.set(org, next);
+      next.pending = (async () => {
+        try {
+          const key = await w.unwrap(config.wrappedRootKey as string, config.kmsKeyRef as string, { organizationId: org });
+          if (keyCheck(key) === config.keyCheck) {
+            this.root = key;
+            next.problem = undefined;
+          } else {
+            wipe(key);
+            next.problem = 'The KMS-wrapped root key does not match this database';
+          }
+        } catch (e) {
+          next.problem = kmsMessage(e, w.provider);
+        } finally {
+          next.pending = undefined;
+        }
+      })();
+      u = next;
+    }
+    await u?.pending;
+    return u?.problem;
+  }
+
+  /** wrap → unwrap → compare: the only way a KMS-wrapped root key reaches the database. */
+  private async wrapVerified(w: KeyWrapper, key: Uint8Array, organizationId: string): Promise<string> {
+    let match: boolean;
+    let wrapped: string;
+    try {
+      wrapped = await w.wrap(key, { organizationId });
+      const back = await w.unwrap(wrapped, w.keyRef, { organizationId });
+      match = keyCheck(back) === keyCheck(key);
+      wipe(back);
+    } catch (e) {
+      throw new VaultError(502, kmsMessage(e, w.provider), 'kms_unavailable');
+    }
+    if (!match) throw new VaultError(409, `The KMS (${w.provider}) did not return the key it wrapped – nothing was stored`, 'kms_roundtrip_mismatch');
+    return wrapped;
   }
 
   private async rootKey(organizationId: string): Promise<Uint8Array> {
@@ -92,12 +163,16 @@ export class Vault {
     return this.root;
   }
 
-  // --- setup: A = recovery bundle, B = 5 Shamir shares (any 3 rebuild the key) -------------------------------------
-  async startSetup(organizationId: string, userId: string, method: 'bundle' | 'shamir' = 'bundle') {
+  // --- setup: A = recovery bundle, B = 5 Shamir shares (any 3 rebuild the key), C = KMS (+ optional emergency bundle) ---
+  async startSetup(organizationId: string, userId: string, method: Method = 'bundle', opts: { emergencyBundle?: boolean } = {}) {
     await ready;
     if (await this.config(organizationId)) throw new VaultError(409, 'The vault is already set up – a root key is never replaced', 'vault_already_set_up');
-    if (this.provider.kind !== 'file' || !this.provider.create) throw new VaultError(409, `Setup needs a key file; ${this.provider.describe()} is read-only`, 'key_provider_read_only');
-    if (this.provider.read()) throw new VaultError(409, `A root key file already exists (${this.provider.describe()}) – it is never overwritten; use envguard-server recover`, 'key_file_exists');
+    if (method === 'kms') {
+      if (!this.wrapper) throw notConfigured();
+    } else {
+      if (this.provider.kind !== 'file' || !this.provider.create) throw new VaultError(409, `Setup needs a key file; ${this.provider.describe()} is read-only`, 'key_provider_read_only');
+      if (this.provider.read()) throw new VaultError(409, `A root key file already exists (${this.provider.describe()}) – it is never overwritten; use envguard-server recover`, 'key_file_exists');
+    }
     for (const [id, p] of this.pending) if (p.organizationId === organizationId) this.pending.delete(id);
     const key = newKey();
     const bundle = encodeBundle(key);
@@ -108,13 +183,16 @@ export class Vault {
     const setupId = randomBytes(18).toString('base64url');
     const ask = [a, b].sort((x, y) => x - y);
     const shares = method === 'shamir' ? await splitKey(key) : [];
-    this.pending.set(setupId, { organizationId, userId, key, method, bundle, shares, ask, expires: this.now().getTime() + SETUP_TTL_MS, attempts: 0 });
+    const emergencyBundle = method === 'kms' ? (opts.emergencyBundle ?? true) : method === 'bundle';
+    this.pending.set(setupId, { organizationId, userId, key, method, emergencyBundle, bundle, shares, ask, expires: this.now().getTime() + SETUP_TTL_MS, attempts: 0 });
+    if (method === 'kms') return { setupId, method, kms: this.wrapper?.describe() as string, emergencyBundle, ...(emergencyBundle ? { bundle, ask } : {}) };
     return method === 'shamir' ? { setupId, method, shares, threshold: THRESHOLD } : { setupId, method, bundle, ask };
   }
 
   /**
    * Proof that the backup exists, only then the key is stored and used:
-   * A – the admin retypes two groups of the bundle; B – three of the five shares are entered back.
+   * A – the admin retypes two groups of the bundle; B – three of the five shares are entered back;
+   * C – a wrap → unwrap round trip through the KMS (plus the groups when an emergency bundle is kept).
    */
   async confirmSetup(organizationId: string, userId: string, setupId: string, answers: Record<string, string>, sharesText?: string) {
     const p = this.pending.get(setupId);
@@ -122,10 +200,10 @@ export class Vault {
       this.pending.delete(setupId);
       throw new VaultError(410, 'This setup expired – start again (a new key will be generated)', 'setup_expired');
     }
-    let ok: boolean;
+    let ok = true;
     if (p.method === 'shamir') {
       ok = await keyFromRecoveryText(sharesText ?? '').then((k) => keyCheck(k) === keyCheck(p.key), () => false);
-    } else {
+    } else if (p.emergencyBundle) {
       const groups = bundleGroups(p.bundle);
       ok = p.ask.every((i) => (answers[String(i)] ?? '').toUpperCase().replace(/\s/g, '') === groups[i - 1]);
     }
@@ -140,6 +218,25 @@ export class Vault {
       throw new VaultError(400, `The groups ${p.ask.join(' and ')} do not match the recovery key`, 'setup_answer_mismatch', { groups: p.ask });
     }
     if (await this.config(organizationId)) throw new VaultError(409, 'The vault is already set up', 'vault_already_set_up');
+    if (p.method === 'kms') {
+      // nothing goes to a file; a failure keeps the pending setup, so the admin can retry with the same key
+      if (!this.wrapper) throw notConfigured();
+      const wrappedRootKey = await this.wrapVerified(this.wrapper, p.key, organizationId);
+      await this.db.insert(vaultConfig).values({
+        organizationId,
+        backupMethod: 'kms',
+        keyCheck: keyCheck(p.key),
+        kmsProvider: this.wrapper.provider,
+        kmsKeyRef: this.wrapper.keyRef,
+        wrappedRootKey,
+        emergencyBundle: p.emergencyBundle,
+        confirmedAt: this.now(),
+        createdByUserId: userId,
+      });
+      this.pending.delete(setupId);
+      this.root = p.key;
+      return;
+    }
     const provider = this.provider;
     if (!provider.create || !provider.remove) throw new VaultError(409, 'This key provider cannot store keys', 'key_provider_read_only');
     provider.create(p.key);
@@ -158,6 +255,7 @@ export class Vault {
     await ready;
     const config = await this.config(organizationId);
     if (!config) throw new VaultError(409, 'The vault is not set up yet', 'vault_not_set_up');
+    if (config.backupMethod === 'kms' && !config.emergencyBundle) throw new VaultError(409, 'This vault has no emergency bundle – its backup is the KMS', 'no_emergency_bundle');
     let key: Uint8Array;
     try {
       key = await keyFromRecoveryText(bundle);
@@ -191,6 +289,28 @@ export class Vault {
     this.provider.create(key);
     this.root = key;
     return 'written';
+  }
+
+  /**
+   * envguard-server kms-wrap: A/B → C, or a new key (same provider) for a KMS vault. The root key comes from any unlock
+   * path; values are not re-encrypted. root.key is never deleted here – that is up to the operator.
+   */
+  async kmsWrap(organizationId: string): Promise<{ from: Method; provider: KmsProvider; keyRef: string }> {
+    const w = this.wrapper;
+    if (!w) throw notConfigured();
+    const root = await this.rootKey(organizationId).catch((e: unknown) => {
+      throw e instanceof VaultError && e.status === 423
+        ? new VaultError(423, 'unlock it first: run envguard-server recover with the emergency bundle (a vault without one cannot change its KMS provider)', 'vault_locked')
+        : e;
+    });
+    const config = (await this.config(organizationId)) as Config;
+    const from = config.backupMethod as Method;
+    const wrappedRootKey = await this.wrapVerified(w, root, organizationId);
+    await this.db
+      .update(vaultConfig)
+      .set({ backupMethod: 'kms', kmsProvider: w.provider, kmsKeyRef: w.keyRef, wrappedRootKey, emergencyBundle: from === 'kms' ? config.emergencyBundle : true })
+      .where(eq(vaultConfig.organizationId, organizationId));
+    return { from, provider: w.provider, keyRef: w.keyRef };
   }
 
   // --- project keys and values ---------------------------------------------------------------------------------------
@@ -303,3 +423,7 @@ export class Vault {
     return { value: new TextDecoder().decode(plain), version: row.version };
   }
 }
+
+/** Admins see only a KmsError's own message; anything else from a wrapper may carry provider internals. */
+const kmsMessage = (e: unknown, provider: KmsProvider) => (e instanceof KmsError ? e.message : `KMS (${provider}) failed`);
+const notConfigured = () => new VaultError(409, 'This server has no KMS set up (ENVGUARD_KMS)', 'kms_not_configured');
