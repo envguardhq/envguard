@@ -7,7 +7,7 @@
  */
 import { and, desc, eq, gt, isNotNull, lte, or, sql } from 'drizzle-orm';
 import type { Hono } from 'hono';
-import { isVersion, parseManifest } from '@envguardhq/core';
+import { PROJECT_SLUG, isVersion, parseManifest } from '@envguardhq/core';
 import {
   ENV, ROLE_PERMISSIONS, UUID, approvalRequests, customers, fail, grantAllows, loadGrants, manifests, organizations, projectRefSql, projects, tokens, users, uuidv7, visibleProjectIds,
   type AppCtx, type Ctx, type Env, type Intercepted,
@@ -292,8 +292,9 @@ export function approvalRoutes(app: Hono<Env>, ctx: AppCtx) {
         and(
           eq(approvalRequests.organizationId, u.organizationId),
           c.req.query('status') === 'pending' ? and(eq(approvalRequests.status, 'pending'), gt(approvalRequests.expiresAt, now)) : sql`true`,
-          // an unknown customer is an empty list, not a 404 – nobody probes for customer names
-          customer ? eq(customers.slug, customer) : sql`true`,
+          // an unknown customer is an empty list, not a 404 – nobody probes for customer names; an invalid slug (a NUL
+          // too) never reaches SQL
+          customer ? (PROJECT_SLUG.test(customer) ? eq(customers.slug, customer) : sql`false`) : sql`true`,
         ),
       )
       .orderBy(desc(approvalRequests.createdAt))

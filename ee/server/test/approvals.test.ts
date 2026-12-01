@@ -356,6 +356,7 @@ describe('four-eyes: customers', () => {
     expect(projectsOf(await w.b.a.req('GET', '/api/v1/approvals?customer=beta'))).toEqual(['beta/beta-app']);
     // an unknown customer is an empty list, not a 404: no probing for customer names
     expect(await w.b.a.req('GET', '/api/v1/approvals?customer=nope')).toMatchObject({ status: 200, json: { approvals: [] } });
+    expect(await w.b.a.req('GET', '/api/v1/approvals?customer=a%00b')).toMatchObject({ status: 200, json: { approvals: [] } }); // never reaches SQL as a NUL
   });
 
   it('a requester who lost the project (moved to another client) sees the short slug, never the new client', async () => {
