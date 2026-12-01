@@ -1,9 +1,9 @@
 /**
  * envguard-server <command>
  *   migrate [--dry-run]                       apply pending migrations (or list them)
- *   create-project <slug> [--name N]          first steps before users exist
+ *   create-project <client>/<slug> [--name N]  first steps before users exist (the client must exist; bare <slug> = no client)
  *   create-admin --email E [--name N]          the first admin (temporary password, printed once)
- *   create-token --project <slug> --scopes a,b [--type deploy|pat --user E] [--env E] [--name N] [--expires-days 90]
+ *   create-token --project <client>/<slug> --scopes a,b [--type deploy|pat --user E] [--env E] [--name N] [--expires-days 90]
  *   seed-demo [--manifest f.json]…            empty database only: admin, project, manifests, tokens (printed once)
  *   recover < recovery-key.txt              writes a verified vault root key (never overwrites another)
  *   reset-2fa --email E                     clears the user's TOTP, passkeys and sessions (lost phone, lost server key); new enrollment at the next login
@@ -14,7 +14,9 @@
  */
 import { readFileSync } from 'node:fs';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
-import { createProject, defaultOrganization, findProject } from './admin.js';
+import { assertBareNameFree, createProject, defaultOrganization, findCustomer, resolveProject } from './admin.js';
+import { parseProjectRef } from '@envguardhq/core';
+import { ApiError } from './http.js';
 import { createApp } from './app.js';
 import { FileBlobStore } from './blobstore.js';
 import { dropAuditPartitionsBefore, ensureAuditPartitions } from './db/audit-partitions.js';
@@ -58,6 +60,10 @@ export interface ServerIo {
 
 type Options = NonNullable<ParseArgsConfig['options']>;
 class UsageError extends Error {}
+/** An admin-API refusal (409 …) is a usage error on the command line. */
+const apiToUsage = (e: unknown): never => {
+  throw e instanceof ApiError ? new UsageError(e.message) : e;
+};
 /** One startup line – no customer name in logs, just what the admin needs to act on. */
 const editionLine = (e: ReturnType<ServerExtension['edition']>) => {
   const l = e.license;
@@ -71,7 +77,7 @@ export async function main(argv: string[], io: ServerIo, extension?: ServerExten
   const [command, ...rest] = argv;
   try {
     if (!command || command === '--help' || command === 'help') {
-      io.stdout('Usage: envguard-server migrate [--dry-run] | create-admin --email E | create-project <slug> | create-token --project <slug> --scopes a,b | seed-demo | serve [--port 8080]\n');
+      io.stdout('Usage: envguard-server migrate [--dry-run] | create-admin --email E | create-project <client>/<slug> | create-token --project <client>/<slug> --scopes a,b | seed-demo | serve [--port 8080]\n');
       return command ? 0 : 2;
     }
     const url = io.env.DATABASE_URL;
@@ -101,14 +107,21 @@ export async function main(argv: string[], io: ServerIo, extension?: ServerExten
 
     if (command === 'create-project') {
       const { values, positionals } = parse({ name: { type: 'string' } }, true);
-      const slug = positionals[0];
-      if (!slug || positionals.length > 1) throw new UsageError('Usage: envguard-server create-project <slug> [--name "Shop backend"]');
-      if (!/^[a-z0-9][a-z0-9._-]{0,99}$/.test(slug)) throw new UsageError('Project slug: lowercase letters, digits, . _ - (as in env.schema.yaml project)');
+      const ref = positionals[0];
+      if (!ref || positionals.length > 1) throw new UsageError('Usage: envguard-server create-project <client>/<slug> [--name "Shop backend"]');
+      const parsed = parseProjectRef(ref);
+      if (!parsed) throw new UsageError('Project name: [<client>/]<slug>, lowercase letters, digits, . _ - (as in env.schema.yaml project)');
       const conn = await io.connect(url);
       try {
-        if (await findProject(conn.db, await defaultOrganization(conn.db), slug)) throw new UsageError(`Project ${slug} already exists`);
-        const p = await createProject(conn.db, { slug, ...(values.name ? { name: values.name } : {}) });
-        io.stdout(`Created project ${slug} (${p.id})\n`);
+        const organizationId = await defaultOrganization(conn.db);
+        // exactly this name – a bare name resolving as an alias to a client project is not "the same project"
+        const found = await resolveProject(conn.db, organizationId, ref);
+        if (found && found !== 'ambiguous' && !found.viaAlias) throw new UsageError(`Project ${ref} already exists`);
+        const customer = parsed.customer === null ? undefined : await findCustomer(conn.db, organizationId, parsed.customer);
+        if (parsed.customer !== null && !customer) throw new UsageError(`Client ${parsed.customer} does not exist`);
+        if (!customer) await assertBareNameFree(conn.db, organizationId, parsed.slug).catch(apiToUsage);
+        const p = await createProject(conn.db, { slug: parsed.slug, organizationId, ...(customer ? { customerId: customer.id } : {}), ...(values.name ? { name: values.name } : {}) });
+        io.stdout(`Created project ${ref} (${p.id})\n`);
       } finally {
         await conn.close();
       }
@@ -274,7 +287,9 @@ export async function main(argv: string[], io: ServerIo, extension?: ServerExten
       const conn = await io.connect(url);
       try {
         const organizationId = await defaultOrganization(conn.db);
-        const project = values.project ? await findProject(conn.db, organizationId, values.project) : undefined;
+        const found = values.project ? await resolveProject(conn.db, organizationId, values.project) : undefined;
+        if (found === 'ambiguous') throw new UsageError(`Project ${values.project} exists for several clients; use <client>/<slug>`);
+        const project = found;
         if (values.project && !project) throw new UsageError(`Project ${values.project} not found (envguard-server create-project ${values.project})`);
         const [owner] = type === 'pat' ? await conn.db.select({ id: users.id }).from(users).where(and(eq(users.organizationId, organizationId), eq(users.email, (values.user ?? '').trim().toLowerCase()))) : [];
         if (type === 'pat' && !owner) throw new UsageError(`No user ${values.user}`);

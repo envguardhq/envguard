@@ -10,6 +10,7 @@ import { main, type ServerIo } from '../src/main.js';
 import { ensureAuditPartitions } from '../src/db/audit-partitions.js';
 import { migrate } from '../src/db/migrate.js';
 import { authenticate } from '../src/tokens.js';
+import { defaultOrganization } from '../src/admin.js';
 
 async function harness() {
   const pg = await freshPg();
@@ -69,6 +70,39 @@ describe('envguard-server', () => {
     const [tokenRow] = (await h.pg.query<{ id: string }>('select id from tokens')).rows;
     expect(audit.rows).toEqual([{ action: 'token.create', actor_type: 'system', actor_id: null, target_id: tokenRow?.id }]);
     expect(JSON.stringify((await h.pg.query('select * from audit_events')).rows)).not.toContain(token);
+  });
+
+  it('create-project and create-token take client/project', async () => {
+    const h = await harness();
+    await h.run('migrate');
+    const org = await defaultOrganization(h.db);
+    const mk = async (slug: string) => void (await h.db.insert(schema.customers).values({ organizationId: org, slug, name: slug }));
+    await mk('acme');
+    await mk('globex');
+    expect(await h.run('create-project', 'acme/shop')).toBe(0);
+    expect(h.out.join('')).toMatch(/^Created project acme\/shop /);
+    const rows = (await h.pg.query<{ slug: string; customer: string | null }>('select p.slug, c.slug as customer from projects p left join customers c on c.id = p.customer_id')).rows;
+    expect(rows).toEqual([{ slug: 'shop', customer: 'acme' }]);
+    expect(await h.run('create-project', 'acme/shop')).toBe(2);
+    expect(h.err.join('')).toMatch(/already exists/);
+    // the same slug under another client is a different project; a bare name is refused while client projects use it
+    expect(await h.run('create-project', 'globex/shop')).toBe(0);
+    expect(await h.run('create-project', 'shop')).toBe(2);
+    expect(h.err.join('')).toMatch(/shop is used by client projects/);
+    expect(await h.run('create-project', 'nope/shop')).toBe(2);
+    expect(h.err.join('')).toMatch(/Client nope does not exist/);
+    expect(await h.run('create-project', 'Acme/Shop')).toBe(2);
+    expect(await h.run('create-project', 'a/b/c')).toBe(2);
+
+    expect(await h.run('create-token', '--project', 'acme/shop', '--scopes', 'manifest:read')).toBe(0);
+    const token = h.out.join('').trim();
+    const auth = await authenticate(h.db, `Bearer ${token}`, h.now);
+    const [acmeShop] = (await h.pg.query<{ id: string }>("select p.id from projects p join customers c on c.id = p.customer_id where c.slug = 'acme'")).rows;
+    expect(auth).toMatchObject({ type: 'deploy', projectId: acmeShop?.id });
+    // a bare name that several clients use is ambiguous
+    expect(await h.run('create-token', '--project', 'shop', '--scopes', 'manifest:read')).toBe(2);
+    expect(h.err.join('')).toMatch(/several clients; use <client>\/<slug>/);
+    expect(await h.run('create-token', '--project', 'globex/nope', '--scopes', 'manifest:read')).toBe(2);
   });
 
   it('serve migrates an empty database, prepares audit partitions and listens on 127.0.0.1 by default', async () => {
