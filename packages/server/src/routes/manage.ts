@@ -245,13 +245,17 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
   app.get('/api/v1/projects/:p/move-preview', async (c) => {
     const u = ctx.user(c, 'project:create');
     const p = await projectOf(c, u.organizationId);
-    const to = await customerOf(u.organizationId, c.req.query('customer') || null);
     const slugQ = c.req.query('slug');
+    // ?slug= alone is a rename in place (keeps the client); no parameter at all keeps its old meaning: no client
+    const to = slugQ !== undefined && c.req.query('customer') === undefined ? (p.customerSlug === null ? null : { id: p.customerId as string, slug: p.customerSlug }) : await customerOf(u.organizationId, c.req.query('customer') || null);
     const slug = slugQ === undefined ? p.slug : slugOf(slugQ);
-    if ((to?.id ?? null) === p.customerId && slug === p.slug) return c.json({ gain: 0, lose: 0, tokens: 0, newRef: p.ref, oldNameGoesTo: null });
+    const moved = (to?.id ?? null) !== p.customerId;
+    if (!moved && slug === p.slug) return c.json({ gain: 0, lose: 0, tokens: 0, newRef: p.ref, oldNameGoesTo: null });
     const newRef = await assertMoveFree(db, u.organizationId, p, to, slug);
+    // a rename in place changes nobody's access: the extension counts only a change of client
+    const counts = moved ? await ctx.previewProjectMove(u.organizationId, p.id, to?.id ?? null) : { gain: 0, lose: 0, tokens: 0 };
     const oldNameGoesTo = slug !== p.slug ? await bareNameHeir(db, u.organizationId, p) : null;
-    return c.json({ ...(await ctx.previewProjectMove(u.organizationId, p.id, to?.id ?? null)), newRef, oldNameGoesTo });
+    return c.json({ ...counts, newRef, oldNameGoesTo });
   });
 
   /** Rename a project (name, slug) or move it to another customer (or none) – a new slug or a move changes who sees what: fresh 2FA first. */

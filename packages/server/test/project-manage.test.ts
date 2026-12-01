@@ -9,8 +9,8 @@ import { admin, browser, code } from './session.js';
 const KEY = 'a'.repeat(64);
 
 /** acme/shop, globex/web, blog without a client; a signed-in admin with TOTP (`reauth()` = a fresh 2FA). */
-async function world() {
-  const ext: ServerExtension = { edition: () => ({ edition: 'enterprise', license: { state: 'valid' } }) };
+async function world(extra: Partial<ServerExtension> = {}) {
+  const ext: ServerExtension = { edition: () => ({ edition: 'enterprise', license: { state: 'valid' } }), ...extra };
   const t = await setup(undefined, undefined, { extension: ext });
   const org = await t.org('A');
   const client = async (slug: string) => {
@@ -82,7 +82,7 @@ describe('rename a project', () => {
   it('a taken name is project_exists; a bare name used by client projects is project_name_taken_by_alias', async () => {
     const w = await world();
     await w.add('web', w.acme);
-    expect(await w.b.req('GET', '/api/v1/projects/acme%2Fshop/move-preview?customer=acme&slug=web')).toMatchObject({ status: 409, json: { code: 'project_exists' } });
+    expect(await w.b.req('GET', '/api/v1/projects/acme%2Fshop/move-preview?slug=web')).toMatchObject({ status: 409, json: { code: 'project_exists' } });
     await w.reauth();
     expect(await w.b.req('PATCH', '/api/v1/projects/acme%2Fshop', { slug: 'web' })).toMatchObject({ status: 409, json: { code: 'project_exists' } });
     // globex/web exists, blog has no client: blog cannot become web
@@ -94,12 +94,22 @@ describe('rename a project', () => {
     const w = await world();
     await w.add('blog', w.acme);
     expect(await w.b.req('GET', '/api/v1/projects/blog/move-preview?slug=diary')).toMatchObject({ status: 200, json: { newRef: 'diary', oldNameGoesTo: 'acme/blog' } });
+    // a plain move changes no slug, even when the bare name has an heir
+    expect(await w.b.req('GET', '/api/v1/projects/blog/move-preview?customer=globex')).toMatchObject({ json: { newRef: 'globex/blog', oldNameGoesTo: null } });
+    expect(await w.b.req('GET', '/api/v1/projects/blog/move-preview?customer=')).toMatchObject({ json: { oldNameGoesTo: null } });
     await w.add('blog', w.globex); // two clients: nobody inherits
     expect(await w.b.req('GET', '/api/v1/projects/blog/move-preview?slug=diary')).toMatchObject({ json: { oldNameGoesTo: null } });
     // a client project keeps its full name apart: the bare name is not its to give away
-    expect(await w.b.req('GET', '/api/v1/projects/acme%2Fshop/move-preview?customer=acme&slug=eshop')).toMatchObject({ json: { newRef: 'acme/eshop', oldNameGoesTo: null } });
-    // a plain move changes no slug
+    expect(await w.b.req('GET', '/api/v1/projects/acme%2Fshop/move-preview?slug=eshop')).toMatchObject({ json: { newRef: 'acme/eshop', oldNameGoesTo: null } });
     expect(await w.b.req('GET', '/api/v1/projects/acme%2Fshop/move-preview?customer=globex')).toMatchObject({ json: { newRef: 'globex/shop', oldNameGoesTo: null } });
+  });
+
+  it('a rename-only preview reports zero counts even when the extension counts a move', async () => {
+    const w = await world({ previewProjectMove: async () => ({ gain: 2, lose: 1, tokens: 3 }) });
+    expect(await w.b.req('GET', '/api/v1/projects/acme%2Fshop/move-preview?slug=eshop')).toMatchObject({ status: 200, json: { gain: 0, lose: 0, tokens: 0, newRef: 'acme/eshop' } });
+    expect(await w.b.req('GET', '/api/v1/projects/acme%2Fshop/move-preview?customer=globex')).toMatchObject({ json: { gain: 2, lose: 1, tokens: 3, newRef: 'globex/shop' } });
+    // client and slug together: a move, so counted
+    expect(await w.b.req('GET', '/api/v1/projects/acme%2Fshop/move-preview?customer=globex&slug=eshop')).toMatchObject({ json: { gain: 2, lose: 1, tokens: 3, newRef: 'globex/eshop' } });
   });
 
   it('after renaming the bare project, its old name is an alias of the single client project', async () => {
