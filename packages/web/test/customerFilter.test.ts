@@ -53,6 +53,10 @@ describe('projectOptions', () => {
   it('a client given as a slug (vault) is headed by the slug', () => {
     expect(projectOptions(vault, true, 'none')).toEqual([{ value: 'acme/shop', group: 'acme' }, { value: 'blog', group: 'none' }]);
   });
+  it('no project with a client (an organization without clients): no group at all, even under All', () => {
+    expect(projectOptions([{ ref: 'blog', customer: null }, { ref: 'docs', customer: null }], true, 'none')).toEqual(['blog', 'docs']);
+    expect(projectOptions([], true, 'none')).toEqual([]);
+  });
   it('not grouped: plain full names, no group', () => {
     expect(projectOptions(filterByCustomer(projects, 'acme'), false, 'none')).toEqual(['acme/shop', 'acme/api']);
   });

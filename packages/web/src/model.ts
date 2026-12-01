@@ -219,11 +219,12 @@ export const projectRefs = (projects: { ref: string }[]): Set<string> => new Set
 export const inProjects = (refs: ReadonlySet<string>, project: string | null): boolean => project !== null && refs.has(project);
 
 /**
- * Select options of a project picker (value = the full name). Grouped (all clients): a heading per client – its name,
+ * Select options of a project picker (value = the full name). Grouped (all clients, and some project has one): a heading per client – its name,
  * or the slug when only that is known – then the projects without one, last; the groups are kept together.
  */
 export function projectOptions(projects: { ref: string; customer: string | { slug: string; name: string } | null }[], grouped: boolean, noCustomer: string): Option[] {
-  if (!grouped) return projects.map((p) => p.ref);
+  // no project with a client: nothing to group by – a lone "no client" heading would only be noise (as the Overview)
+  if (!grouped || !projects.some((p) => p.customer)) return projects.map((p) => p.ref);
   const group = (p: (typeof projects)[number]) => (p.customer === null ? noCustomer : typeof p.customer === 'string' ? p.customer : p.customer.name);
   const rank = (p: (typeof projects)[number]) => (p.customer === null ? 1 : 0);
   return [...projects]

@@ -452,7 +452,7 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     const t = await createToken(db, {
       organizationId: u.organizationId,
       type,
-      name: str(b.name || [type, env, slug].filter(Boolean).join('-'), 'name'), // = the web placeholder
+      name: str(b.name || [type, env, p?.slug].filter(Boolean).join('-'), 'name'), // = the web placeholder; the short slug, never client/project
       scopes: scopes as Scope[],
       expiresAt: new Date(now.getTime() + days * 86_400_000),
       createdByUserId: u.id,

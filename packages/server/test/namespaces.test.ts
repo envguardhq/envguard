@@ -256,6 +256,15 @@ describe('the full name in outputs, project creation and the move', () => {
     expect(await w.b.req('GET', '/api/v1/projects/x/move-preview')).toMatchObject({ status: 409, json: { code: 'project_ambiguous' } });
   });
 
+  it('a token created without a name is named after the short project slug, not client/project', async () => {
+    const w = await world();
+    await w.reauth();
+    const created = await w.b.req('POST', '/api/v1/tokens', { type: 'deploy', project: 'acme/shop', env: 'prod', scopes: ['manifest:read'] });
+    expect(created.status).toBe(201);
+    const list = (await w.b.req('GET', '/api/v1/tokens')).json.tokens as { name: string; project: string | null }[];
+    expect(list.map((t) => [t.name, t.project])).toEqual([['deploy-prod-shop', 'acme/shop']]);
+  });
+
   it('whoami, tokens, grants and audit labels name the project by its full name', async () => {
     const w = await world();
     const deploy = (await w.token({ organizationId: w.org, projectId: w.shop, scopes: ['manifest:read'] })).token;
