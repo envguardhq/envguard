@@ -1,9 +1,9 @@
 /** Team web API: audit log, projects, users, tokens, system. Values of secrets never pass through here. */
-import { and, count, desc, eq, gte, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
+import { and, count, desc, eq, gt, gte, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { ROLE_PERMISSIONS, hashPassword, removePasskeys, revokeSessions, ssoEnforced, ssoRequired, temporaryPassword } from '../auth.js';
 import { assertBareNameFree, bareNameHeir, createProject, findCustomer, findProject, lockProjectNames, projectAmbiguous, projectRefSql, resolveProject } from '../admin.js';
-import { AUDIT_ACTIONS, ROLES, SCOPES, auditEvents, customers, manifests, passkeys, projects, sessions, snapshots, tokens, users, vaultValues, type Role, type Scope } from '../db/schema.js';
+import { AUDIT_ACTIONS, ROLES, SCOPES, approvalRequests, auditEvents, customers, manifests, passkeys, projects, roleGrants, sessions, snapshots, tokens, users, vaultKeys, vaultValues, type Role, type Scope } from '../db/schema.js';
 import { ENV, UUID, fail, isUniqueViolation, type AppCtx, type Ctx, type Env } from '../http.js';
 import { createToken, type TokenType } from '../tokens.js';
 import type { Db } from '../db/client.js';
@@ -293,6 +293,43 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     const { slug: s, ref, name: n, customer } = projectView(r as ProjectRow);
     c.header('EnvGuard-Project', ref); // the new name after a move or rename
     return c.json({ slug: s, ref, name: n, customer });
+  });
+
+  /** What a deletion takes with it: counts only (never a value), nothing written. The old bare name goes to oldNameGoesTo, if anywhere. */
+  app.get('/api/v1/projects/:p/delete-preview', async (c) => {
+    const u = ctx.user(c, 'project:create');
+    const p = await projectOf(c, u.organizationId);
+    const n = async (q: Promise<{ n: number }[]>) => (await q)[0]?.n ?? 0;
+    const of = <T extends typeof manifests | typeof snapshots | typeof vaultValues | typeof tokens | typeof roleGrants | typeof approvalRequests>(t: T) => and(eq(t.organizationId, u.organizationId), eq(t.projectId, p.id));
+    const live = (type: string) => and(of(tokens), eq(tokens.type, type), isNull(tokens.revokedAt), or(isNull(tokens.expiresAt), gt(tokens.expiresAt, ctx.now())));
+    return c.json({
+      ref: p.ref,
+      manifests: await n(db.select({ n: count() }).from(manifests).where(of(manifests))),
+      snapshots: await n(db.select({ n: count() }).from(snapshots).where(of(snapshots))),
+      vaultValues: await n(db.select({ n: sql<number>`count(distinct (${vaultValues.env}, ${vaultValues.path}))`.mapWith(Number) }).from(vaultValues).where(of(vaultValues))),
+      deployTokens: await n(db.select({ n: count() }).from(tokens).where(live('deploy'))),
+      personalTokens: await n(db.select({ n: count() }).from(tokens).where(live('pat'))),
+      grants: await n(db.select({ n: count() }).from(roleGrants).where(of(roleGrants))),
+      approvals: await n(db.select({ n: count() }).from(approvalRequests).where(and(of(approvalRequests), eq(approvalRequests.status, 'pending'), gt(approvalRequests.expiresAt, ctx.now())))),
+      oldNameGoesTo: await bareNameHeir(db, u.organizationId, p),
+    });
+  });
+
+  /** Delete a project for good, with everything that points at it (the audit log stays). Only the full name confirms; then a fresh 2FA. */
+  app.delete('/api/v1/projects/:p', async (c) => {
+    const u = ctx.user(c, 'project:create');
+    const b = await body(c);
+    const p = await projectOf(c, u.organizationId);
+    // before the 2FA: a typo must not ask for a code; an alias or a bare slug is no confirmation
+    if (b.confirm !== p.ref) throw fail(400, 'Type the full project name to confirm', { code: 'confirm_mismatch' });
+    ctx.requireReauth(c);
+    await db.transaction(async (tx) => {
+      await lockProjectNames(tx, u.organizationId);
+      for (const t of [vaultValues, vaultKeys, snapshots, manifests, approvalRequests, roleGrants, tokens]) await tx.delete(t).where(and(eq(t.organizationId, u.organizationId), eq(t.projectId, p.id)));
+      await tx.delete(projects).where(and(eq(projects.organizationId, u.organizationId), eq(projects.id, p.id)));
+      await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'project.delete', projectId: p.id, customerId: p.customerId, key: p.ref }, tx);
+    });
+    return c.body(null, 204);
   });
 
   // --- users -----------------------------------------------------------------------------------------------------

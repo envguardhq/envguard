@@ -1,7 +1,7 @@
 import { and, eq } from 'drizzle-orm';
 import sodium from 'libsodium-wrappers';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { auditEvents, customers, projects } from '../src/db/schema.js';
+import { approvalRequests, auditEvents, customers, manifests, projects, roleGrants, snapshots, tokens, users, vaultKeys, vaultValues } from '../src/db/schema.js';
 import type { ServerExtension } from '../src/edition.js';
 import { setup } from './helpers.js';
 import { admin, browser, code } from './session.js';
@@ -129,5 +129,113 @@ describe('rename a project', () => {
     const rs = await Promise.all([w.b.req('PATCH', '/api/v1/projects/acme%2Fshop', { slug: 'x' }), w.b.req('PATCH', '/api/v1/projects/acme%2Fweb', { slug: 'x' })]);
     expect(rs.map((r) => r.status).sort()).toEqual([200, 409]);
     expect(rs.find((r) => r.status === 409)?.json.code).toBe('project_exists');
+  });
+});
+
+const SECRET = 's3cr3t-value';
+const GONE = [manifests, snapshots, vaultValues, vaultKeys, tokens, roleGrants, approvalRequests] as const;
+
+/** acme/shop with everything that hangs on a project: manifests, a snapshot, a vault (2 values, one in 2 versions), tokens, a grant, a pending approval. */
+async function shopWorld(extra: Partial<ServerExtension> = {}) {
+  const w = await world(extra);
+  const org = w.org;
+  const project = w.shop;
+  await w.db.insert(manifests).values(['1.0.0', '1.1.0'].map((version) => ({ organizationId: org, projectId: project, version, manifest: {}, sha256: `h${version}` })));
+  await w.db.insert(snapshots).values({ organizationId: org, projectId: project, env: 'prod', version: '1.0.0', items: [] });
+  await w.db.insert(vaultKeys).values({ organizationId: org, projectId: project, keyVersion: 1, wrappedKey: 'k', nonce: 'n' });
+  const value = (env: string, path: string, version: number) => ({ organizationId: org, projectId: project, env, path, version, ciphertext: `ct-${SECRET}`, nonce: 'n', keyVersion: 1, fingerprint: 'f' });
+  await w.db.insert(vaultValues).values([value('prod', 'DB_PASS', 1), value('prod', 'DB_PASS', 2), value('prod', 'API_KEY', 1)]);
+  const deploy = (await w.token({ organizationId: org, projectId: project, scopes: ['manifest:read'] })).token;
+  const revoked = await w.token({ organizationId: org, projectId: project, scopes: ['manifest:read'] });
+  await w.db.update(tokens).set({ revokedAt: w.clock.now }).where(eq(tokens.id, revoked.id));
+  await w.token({ type: 'pat', organizationId: org, projectId: project, scopes: ['manifest:read'] });
+  const [u] = await w.db.select({ id: users.id }).from(users).where(eq(users.organizationId, org));
+  await w.db.insert(roleGrants).values({ organizationId: org, userId: (u as { id: string }).id, projectId: project, role: 'maintainer' });
+  await w.db.insert(approvalRequests).values({ organizationId: org, kind: 'vault.write', projectId: project, env: 'prod', target: 'DB_PASS', status: 'pending', expiresAt: new Date(w.clock.now.getTime() + 86_400_000) });
+  // not counted: an expired request, a decided one, an expired token (all go with the project all the same)
+  await w.db.insert(approvalRequests).values([
+    { organizationId: org, kind: 'vault.write', projectId: project, env: 'prod', target: 'API_KEY', status: 'pending', expiresAt: new Date(w.clock.now.getTime() - 1000) },
+    { organizationId: org, kind: 'vault.write', projectId: project, env: 'prod', target: 'API_KEY', status: 'executed', expiresAt: new Date(w.clock.now.getTime() + 86_400_000) },
+  ]);
+  await w.token({ organizationId: org, projectId: project, scopes: ['manifest:read'], expiresAt: new Date(w.clock.now.getTime() - 1000) });
+  return { ...w, deploy };
+}
+
+describe('delete a project', () => {
+  beforeAll(async () => {
+    await sodium.ready;
+  });
+
+  it('the preview counts what goes (never a value) and writes nothing', async () => {
+    const w = await shopWorld();
+    const before = (await w.db.select().from(auditEvents)).length;
+    const res = await w.b.req('GET', '/api/v1/projects/acme%2Fshop/delete-preview');
+    expect(res).toMatchObject({ status: 200, json: { ref: 'acme/shop', manifests: 2, snapshots: 1, vaultValues: 2, deployTokens: 1, personalTokens: 1, grants: 1, approvals: 1, oldNameGoesTo: null } });
+    expect(JSON.stringify(res.json)).not.toContain(SECRET);
+    expect((await w.db.select().from(auditEvents)).length).toBe(before);
+  });
+
+  it('needs the full name first, then a fresh 2FA; a typo never asks for a code', async () => {
+    const w = await shopWorld();
+    const url = '/api/v1/projects/acme%2Fshop';
+    expect(await w.b.req('DELETE', url, { confirm: 'acme/shop' })).toMatchObject({ status: 403, json: { code: 'reauth_required' } });
+    await w.reauth();
+    for (const confirm of ['shop', 'acme/shop ', 'ACME/shop', 7]) expect(await w.b.req('DELETE', url, { confirm })).toMatchObject({ status: 400, json: { code: 'confirm_mismatch' } });
+    expect((await w.b.req('DELETE', url, {})).status).toBe(400);
+    expect((await w.b.req('DELETE', url)).status).toBe(400);
+    expect(await w.db.select().from(projects).where(eq(projects.id, w.shop))).toHaveLength(1);
+    // the typo is refused before the 2FA is looked at
+    w.clock.now = new Date(w.clock.now.getTime() + 10 * 60_000);
+    expect(await w.b.req('DELETE', url, { confirm: 'shop' })).toMatchObject({ status: 400, json: { code: 'confirm_mismatch' } });
+  });
+
+  it('deletes the project and everything on it in one go; the audit stays, with the name and no value', async () => {
+    const w = await shopWorld();
+    await w.db.insert(auditEvents).values({ organizationId: w.org, occurredAt: w.clock.now, actorType: 'user', action: 'snapshot', projectId: w.shop });
+    await w.reauth();
+    expect((await w.b.req('DELETE', '/api/v1/projects/acme%2Fshop', { confirm: 'acme/shop' })).status).toBe(204);
+    for (const t of GONE) expect(await w.db.select().from(t).where(eq(t.projectId, w.shop))).toEqual([]);
+    expect(await w.db.select().from(projects).where(eq(projects.id, w.shop))).toEqual([]);
+    expect([200, 204]).not.toContain((await w.call('GET', '/api/v1/projects/acme%2Fshop/manifests', w.deploy)).status);
+    expect(await w.db.select().from(auditEvents).where(eq(auditEvents.projectId, w.shop))).toEqual(
+      expect.arrayContaining([expect.objectContaining({ action: 'snapshot' }), expect.objectContaining({ action: 'project.delete', key: 'acme/shop', customerId: w.acme, actorType: 'user' })]),
+    );
+    expect(JSON.stringify(await w.db.select().from(auditEvents))).not.toContain(SECRET);
+    expect(await w.b.req('GET', '/api/v1/projects/acme%2Fshop/delete-preview')).toMatchObject({ status: 404, json: { code: 'project_not_found' } });
+  });
+
+  it('a bare project is audited without a client; only the other projects stay', async () => {
+    const w = await world();
+    await w.reauth();
+    expect((await w.b.req('DELETE', '/api/v1/projects/blog', { confirm: 'blog' })).status).toBe(204);
+    expect(await w.audit('project.delete')).toEqual([expect.objectContaining({ key: 'blog', customerId: null, projectId: w.blog })]);
+    expect(await w.db.select().from(projects).where(eq(projects.id, w.shop))).toHaveLength(1);
+  });
+
+  it('a project found only through the bare-name alias is not deleted by the bare name', async () => {
+    const w = await world();
+    const diary = await w.add('diary', w.acme);
+    await w.reauth();
+    expect(await w.b.req('DELETE', '/api/v1/projects/diary', { confirm: 'diary' })).toMatchObject({ status: 400, json: { code: 'confirm_mismatch' } });
+    expect(await w.db.select().from(projects).where(eq(projects.id, diary))).toHaveLength(1);
+    expect((await w.b.req('DELETE', '/api/v1/projects/diary', { confirm: 'acme/diary' })).status).toBe(204);
+  });
+
+  it('a viewer with a maintainer grant on the project may neither preview nor delete', async () => {
+    const w = await world();
+    const v = await admin(w, w.org, { role: 'viewer', email: 'v@example.com' });
+    const [row] = await w.db.select({ id: users.id }).from(users).where(eq(users.email, v.email));
+    await w.db.insert(roleGrants).values({ organizationId: w.org, userId: (row as { id: string }).id, projectId: w.shop, role: 'maintainer' });
+    const b = browser(w);
+    await b.login(v.email, v.password, code(v.secret, w.clock.now));
+    expect(await b.req('GET', '/api/v1/projects/acme%2Fshop/delete-preview')).toMatchObject({ status: 403, json: { code: 'forbidden_permission' } });
+    expect(await b.req('DELETE', '/api/v1/projects/acme%2Fshop', { confirm: 'acme/shop' })).toMatchObject({ status: 403, json: { code: 'forbidden_permission' } });
+  });
+
+  it('the preview names the project the old bare name will lead to', async () => {
+    const w = await world();
+    await w.add('blog', w.acme);
+    expect(await w.b.req('GET', '/api/v1/projects/blog/delete-preview')).toMatchObject({ status: 200, json: { ref: 'blog', oldNameGoesTo: 'acme/blog' } });
+    expect(await w.b.req('GET', '/api/v1/projects/acme%2Fshop/delete-preview')).toMatchObject({ json: { oldNameGoesTo: null } });
   });
 });
