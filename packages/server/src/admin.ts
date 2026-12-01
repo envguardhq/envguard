@@ -33,8 +33,8 @@ export async function createProject(db: Db, input: { slug: string; name?: string
 
 export type FoundProject = { id: string; slug: string; customerId: string | null; ref: string; viaAlias: boolean };
 
-/** The full name `<client>/<project>` (bare slug without a client); needs `leftJoin(customers, …)`. */
-export const projectRefSql = sql<string>`coalesce(${customers.slug} || '/', '') || ${projects.slug}`;
+/** The full name `<client>/<project>` (bare slug without a client); needs `leftJoin(customers, …)`. Null when `projects` is left-joined and missing. */
+export const projectRefSql = sql<string | null>`coalesce(${customers.slug} || '/', '') || ${projects.slug}`;
 
 /**
  * A project by its full name: `a/b` = project b of client a; bare `b` = project b without a client, else (alias for
@@ -46,9 +46,9 @@ export async function resolveProject(db: Db, organizationId: string, ref: string
   if (!name) return undefined;
   // every project with this slug: at most one per client and one without
   const rows = await db
-    .select({ id: projects.id, slug: projects.slug, customerId: projects.customerId, ref: projectRefSql })
+    .select({ id: projects.id, slug: projects.slug, customerId: projects.customerId, ref: sql<string>`${projectRefSql}` }) // projects is the base table: never null
     .from(projects)
-    .leftJoin(customers, eq(customers.id, projects.customerId))
+    .leftJoin(customers, and(eq(customers.organizationId, projects.organizationId), eq(customers.id, projects.customerId)))
     .where(and(eq(projects.organizationId, organizationId), eq(projects.slug, name.slug)));
   const exact = rows.find((r) => r.ref === ref);
   if (exact || name.customer !== null) return exact && { ...exact, viaAlias: false };

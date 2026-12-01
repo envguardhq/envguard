@@ -185,7 +185,7 @@ describe('the full name in outputs, project creation and the move', () => {
       t.clock.now = new Date(t.clock.now.getTime() + 31_000);
       expect((await b.req('POST', '/api/v1/auth/reauth', { code: code(a.secret, t.clock.now) })).status).toBe(200);
     };
-    return { ...t, org, acme, globex, add, shop, blog, b, reauth };
+    return { ...t, org, newOrg: t.org, acme, globex, add, shop, blog, b, reauth };
   }
 
   it('GET /api/v1/projects and the vault list carry ref next to the short slug', async () => {
@@ -342,5 +342,13 @@ describe('the full name in outputs, project creation and the move', () => {
     const bare = await w.add('x', null);
     await w.add('x', w.acme);
     expect(await resolveProject(w.db, w.org, 'x')).toMatchObject({ id: bare, ref: 'x', viaAlias: false });
+  });
+
+  it("another organization's client with the same id does not join in (organization_id is part of the key)", async () => {
+    const w = await world();
+    const other = await w.newOrg('B');
+    await w.db.insert(customers).values({ organizationId: other, id: w.acme, slug: 'evil', name: 'evil' });
+    expect(await resolveProject(w.db, w.org, 'shop')).toMatchObject({ ref: 'acme/shop', viaAlias: true });
+    expect(await resolveProject(w.db, w.org, 'evil/shop')).toBeUndefined();
   });
 });

@@ -138,7 +138,7 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
   /** Projects with their customer (one by id – slugs repeat across clients –, or all). */
   const projectRows = (organizationId: string, id?: string) =>
     db
-      .select({ id: projects.id, slug: projects.slug, ref: projectRefSql, name: projects.name, createdAt: projects.createdAt, customerId: projects.customerId, customerSlug: customers.slug, customerName: customers.name })
+      .select({ id: projects.id, slug: projects.slug, ref: sql<string>`${projectRefSql}`, name: projects.name, createdAt: projects.createdAt, customerId: projects.customerId, customerSlug: customers.slug, customerName: customers.name })
       .from(projects)
       .leftJoin(customers, and(eq(customers.organizationId, projects.organizationId), eq(customers.id, projects.customerId)))
       .where(and(eq(projects.organizationId, organizationId), ...(id === undefined ? [] : [eq(projects.id, id)])))
