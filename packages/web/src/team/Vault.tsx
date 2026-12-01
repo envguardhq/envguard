@@ -19,6 +19,9 @@ interface VaultStatus {
   /** null without system:manage (round 6) */
   provider: string | null;
   encryption: string;
+  backupMethod: 'bundle' | 'shamir' | 'kms' | null;
+  /** backup C: null without system:manage */
+  emergencyBundle: boolean | null;
   projects: { slug: string; ref: string; enabled: boolean; customer: string | null }[];
 }
 interface Item {
@@ -126,7 +129,7 @@ export function Vault({ s }: { s: Screen }) {
       </>
     );
   }
-  if (status.state === 'locked') return <>{header}<Message title={t('vaultLocked')} text={`${status.problem ?? ''} ${t('vaultLockedText')}`} /></>;
+  if (status.state === 'locked') return <>{header}<Message title={t('vaultLocked')} text={[status.problem, ...(status.backupMethod === 'kms' ? [t('vaultLockedKms'), status.emergencyBundle ? t('vaultLockedKmsBundle') : ''] : [t('vaultLockedText')])].filter(Boolean).join(' ')} /></>;
   if (visible && !visible.length) return <>{header}<NoProjects t={t} any={!!readable?.length} /></>;
   const enabled = status.projects.find((p) => p.ref === project)?.enabled;
 

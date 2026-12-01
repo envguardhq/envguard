@@ -555,6 +555,8 @@
   "vaultKmsBackup": "Backup handled by KMS",
   "vaultLocked": "The vault is locked",
   "vaultLockedText": "Everything else works. On the server run envguard-server recover with the recovery key.",
+  "vaultLockedKms": "The KMS is unreachable; the vault unlocks by itself when it returns. Check the server's access to the KMS.",
+  "vaultLockedKmsBundle": "If the KMS key itself was deleted, the last resort is envguard-server recover with the emergency bundle.",
   "vaultMissingFor": "missing in the vault · {keys}",
   "vaultNewVersion": "New version",
   "vaultAddTo": "New value · {project} · {env}",
