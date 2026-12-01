@@ -92,6 +92,21 @@ export async function assertBareNameFree(db: Db, organizationId: string, slug: s
   if (row) throw fail(409, `${slug} is used by client projects; pick another name or a client`, { code: 'project_name_taken_by_alias' });
 }
 
+/**
+ * Where the bare name of a project without a client leads once that project stops using it: the single client project
+ * with the same slug (the bare name is its alias), else nowhere (none, or several = ambiguous). A client project has no bare name to give away.
+ */
+export async function bareNameHeir(db: Pick<Db, 'select'>, organizationId: string, p: { id: string; slug: string; customerId: string | null }): Promise<string | null> {
+  if (p.customerId !== null) return null;
+  const rows = await db
+    .select({ ref: sql<string>`${projectRefSql}` })
+    .from(projects)
+    .leftJoin(customers, and(eq(customers.organizationId, projects.organizationId), eq(customers.id, projects.customerId)))
+    .where(and(eq(projects.organizationId, organizationId), eq(projects.slug, p.slug), isNotNull(projects.customerId), ne(projects.id, p.id)))
+    .limit(2);
+  return rows.length === 1 ? (rows[0] as { ref: string }).ref : null;
+}
+
 export async function findCustomer(db: Db, organizationId: string, slug: string) {
   if (!PROJECT_SLUG.test(slug)) return undefined; // a client slug has the project slug's form; anything else (a NUL too) is no client
   const [row] = await db

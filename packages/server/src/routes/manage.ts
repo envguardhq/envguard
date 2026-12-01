@@ -2,7 +2,7 @@
 import { and, count, desc, eq, gte, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { ROLE_PERMISSIONS, hashPassword, removePasskeys, revokeSessions, ssoEnforced, ssoRequired, temporaryPassword } from '../auth.js';
-import { assertBareNameFree, createProject, findCustomer, findProject, lockProjectNames, projectAmbiguous, projectRefSql, resolveProject } from '../admin.js';
+import { assertBareNameFree, bareNameHeir, createProject, findCustomer, findProject, lockProjectNames, projectAmbiguous, projectRefSql, resolveProject } from '../admin.js';
 import { AUDIT_ACTIONS, ROLES, SCOPES, auditEvents, customers, manifests, passkeys, projects, sessions, snapshots, tokens, users, vaultValues, type Role, type Scope } from '../db/schema.js';
 import { ENV, UUID, fail, isUniqueViolation, type AppCtx, type Ctx, type Env } from '../http.js';
 import { createToken, type TokenType } from '../tokens.js';
@@ -221,60 +221,74 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     return p;
   };
 
-  /** The name a project would have under another customer (or none) – 409 when it is taken there. */
-  const assertMoveFree = async (q: Db, organizationId: string, p: { id: string; slug: string }, to: { slug: string } | null) => {
-    const newRef = formatProjectRef(to?.slug ?? null, p.slug);
+  /** The name a project would have under another customer (or none) and slug – 409 when it is taken there. */
+  const assertMoveFree = async (q: Db, organizationId: string, p: { id: string; slug: string }, to: { slug: string } | null, slug = p.slug) => {
+    const newRef = formatProjectRef(to?.slug ?? null, slug);
     const there = await resolveProject(q, organizationId, newRef);
     if (there && there !== 'ambiguous' && !there.viaAlias && there.id !== p.id) throw fail(409, `Project ${newRef} already exists`, { code: 'project_exists' });
-    if (!to) await assertBareNameFree(q, organizationId, p.slug, p.id);
+    if (!to) await assertBareNameFree(q, organizationId, slug, p.id);
     return newRef;
   };
 
+  /** A project slug from the body or query; anything else is 400 slug_invalid. */
+  const slugOf = (v: unknown) => {
+    const slug = str(v, 'slug', 100);
+    if (!SLUG.test(slug)) throw fail(400, 'slug must be lowercase letters, digits, . _ - (max 100)', { code: 'slug_invalid' });
+    return slug;
+  };
+
   /**
-   * What a move to ?customer=<slug> ('' or absent = no customer) would change: counts only, nothing written. The caller
-   * has global project:create (sees every project and customer), so an unknown customer may say so.
+   * What a move to ?customer=<slug> ('' or absent = no customer) and/or a rename to ?slug= would change: counts only,
+   * nothing written. The caller has global project:create (sees every project and customer), so an unknown customer may say so.
+   * oldNameGoesTo: the full name the old bare name will lead to (a rename of a project without a client), else null.
    */
   app.get('/api/v1/projects/:p/move-preview', async (c) => {
     const u = ctx.user(c, 'project:create');
     const p = await projectOf(c, u.organizationId);
     const to = await customerOf(u.organizationId, c.req.query('customer') || null);
-    if ((to?.id ?? null) === p.customerId) return c.json({ gain: 0, lose: 0, tokens: 0, newRef: p.ref });
-    const newRef = await assertMoveFree(db, u.organizationId, p, to);
-    return c.json({ ...(await ctx.previewProjectMove(u.organizationId, p.id, to?.id ?? null)), newRef });
+    const slugQ = c.req.query('slug');
+    const slug = slugQ === undefined ? p.slug : slugOf(slugQ);
+    if ((to?.id ?? null) === p.customerId && slug === p.slug) return c.json({ gain: 0, lose: 0, tokens: 0, newRef: p.ref, oldNameGoesTo: null });
+    const newRef = await assertMoveFree(db, u.organizationId, p, to, slug);
+    const oldNameGoesTo = slug !== p.slug ? await bareNameHeir(db, u.organizationId, p) : null;
+    return c.json({ ...(await ctx.previewProjectMove(u.organizationId, p.id, to?.id ?? null)), newRef, oldNameGoesTo });
   });
 
-  /** Rename a project or move it to another customer (or none) – a move changes who sees it: fresh 2FA first. */
+  /** Rename a project (name, slug) or move it to another customer (or none) – a new slug or a move changes who sees what: fresh 2FA first. */
   app.patch('/api/v1/projects/:p', async (c) => {
     const u = ctx.user(c, 'project:create');
     const b = await body(c);
     const p = await projectOf(c, u.organizationId);
     const name = b.name === undefined ? p.name : str(b.name, 'name');
+    const slug = b.slug === undefined ? p.slug : slugOf(b.slug);
     const to = b.customer === undefined ? undefined : await customerOf(u.organizationId, b.customer);
     const customerId = to === undefined ? p.customerId : (to?.id ?? null);
     const moved = customerId !== p.customerId;
-    if (moved) ctx.requireReauth(c);
+    const renamed = slug !== p.slug;
+    if (moved || renamed) ctx.requireReauth(c);
     await db
       .transaction(async (tx) => {
-        if (moved) {
+        if (moved || renamed) {
           await lockProjectNames(tx, u.organizationId);
-          await assertMoveFree(tx, u.organizationId, p, to ?? null);
+          await assertMoveFree(tx, u.organizationId, p, to === undefined ? (p.customerSlug === null ? null : { slug: p.customerSlug }) : to, slug);
         }
-        await tx.update(projects).set({ name, customerId }).where(and(eq(projects.organizationId, u.organizationId), eq(projects.id, p.id)));
+        await tx.update(projects).set({ name, slug, customerId }).where(and(eq(projects.organizationId, u.organizationId), eq(projects.id, p.id)));
       })
       .catch((e: unknown) => {
-        throw isUniqueViolation(e) ? fail(409, `Project ${p.slug} already exists in the target client`, { code: 'project_exists' }) : e;
+        throw isUniqueViolation(e) ? fail(409, `Project ${slug} already exists in the target client`, { code: 'project_exists' }) : e;
       });
     const audit = { organizationId: u.organizationId, ...ctx.actor(c), action: 'project.update', projectId: p.id } as const;
     if (name !== p.name) await ctx.audit({ ...audit, key: 'name', fromVersion: p.name, toVersion: name });
+    if (renamed) await ctx.audit({ ...audit, key: 'slug', fromVersion: p.slug, toVersion: slug });
     if (customerId !== p.customerId) {
       // ids, not slugs: readers of this project's audit must not learn the name of a customer they cannot see
       await ctx.audit({ ...audit, customerId, key: 'customer', fromVersion: p.customerId, toVersion: customerId });
       await ctx.projectAccessChanged(c, u.organizationId, p.id, p.customerId);
     }
     const [r] = await projectRows(u.organizationId, p.id);
-    const { slug, ref, name: n, customer } = projectView(r as ProjectRow);
-    c.header('EnvGuard-Project', ref); // the new name after a move
-    return c.json({ slug, ref, name: n, customer });
+    const { slug: s, ref, name: n, customer } = projectView(r as ProjectRow);
+    c.header('EnvGuard-Project', ref); // the new name after a move or rename
+    return c.json({ slug: s, ref, name: n, customer });
   });
 
   // --- users -----------------------------------------------------------------------------------------------------

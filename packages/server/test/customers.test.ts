@@ -306,12 +306,12 @@ describe('moving a project to another client', () => {
     const betaId = await beta(w);
     const m = await w.as('maintainer');
     const before = await w.db.select().from(auditEvents);
-    expect((await m.req('GET', '/api/v1/projects/shop/move-preview?customer=beta')).json).toEqual({ gain: 2, lose: 1, tokens: 3, newRef: 'beta/shop' });
-    expect((await m.req('GET', '/api/v1/projects/shop/move-preview?customer=')).json).toEqual({ gain: 2, lose: 1, tokens: 3, newRef: 'shop' });
-    expect((await m.req('GET', '/api/v1/projects/shop/move-preview')).json).toEqual({ gain: 2, lose: 1, tokens: 3, newRef: 'shop' }); // no parameter = no client
+    expect((await m.req('GET', '/api/v1/projects/shop/move-preview?customer=beta')).json).toEqual({ gain: 2, lose: 1, tokens: 3, newRef: 'beta/shop', oldNameGoesTo: null });
+    expect((await m.req('GET', '/api/v1/projects/shop/move-preview?customer=')).json).toEqual({ gain: 2, lose: 1, tokens: 3, newRef: 'shop', oldNameGoesTo: null });
+    expect((await m.req('GET', '/api/v1/projects/shop/move-preview')).json).toEqual({ gain: 2, lose: 1, tokens: 3, newRef: 'shop', oldNameGoesTo: null }); // no parameter = no client
     expect(calls).toEqual([[w.org, w.shop.id, betaId], [w.org, w.shop.id, null], [w.org, w.shop.id, null]]);
-    expect((await m.req('GET', '/api/v1/projects/shop/move-preview?customer=acme')).json).toEqual({ gain: 0, lose: 0, tokens: 0, newRef: 'acme/shop' }); // already there
-    expect((await m.req('GET', '/api/v1/projects/blog/move-preview?customer=')).json).toEqual({ gain: 0, lose: 0, tokens: 0, newRef: 'blog' });
+    expect((await m.req('GET', '/api/v1/projects/shop/move-preview?customer=acme')).json).toEqual({ gain: 0, lose: 0, tokens: 0, newRef: 'acme/shop', oldNameGoesTo: null }); // already there
+    expect((await m.req('GET', '/api/v1/projects/blog/move-preview?customer=')).json).toEqual({ gain: 0, lose: 0, tokens: 0, newRef: 'blog', oldNameGoesTo: null });
     expect(calls).toHaveLength(3);
     expect(await m.req('GET', '/api/v1/projects/shop/move-preview?customer=nope')).toMatchObject({ status: 404, json: { code: 'customer_not_found' } });
     expect(await m.req('GET', '/api/v1/projects/nope/move-preview?customer=beta')).toMatchObject({ status: 404, json: { code: 'project_not_found' } });
