@@ -100,7 +100,7 @@ export function createApp(opts: AppOptions) {
     prepared.add(month);
   };
 
-  const vault = new Vault(db, opts.keyProvider ?? keyProviderFrom(process.env, process.cwd()), now);
+  const vault = new Vault(db, opts.keyProvider ?? keyProviderFrom(process.env, process.cwd()), now, opts.extension?.keyWrapper?.() ?? null);
   const ctx: AppCtx = {
     vault,
     db,

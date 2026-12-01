@@ -12,6 +12,7 @@ import { fail, type AppCtx, type Ctx, type Env, type ProjectAccess } from '../ht
 import { ANY_ENV, visibleProjectIds } from '../access.js';
 import { projectRefSql } from '../admin.js';
 import { ROLE_PERMISSIONS } from '../auth.js';
+import { enterpriseWritable, type EditionInfo } from '../edition.js';
 import { PATH, type Vault } from '../vault/vault.js';
 import type { SnapshotItem } from './snapshots.js';
 
@@ -64,6 +65,13 @@ export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
     }
   };
 
+  /** Can the admin set up backup C now, and if not why: licence, no ENVGUARD_KMS, or invalid ENVGUARD_KMS settings. */
+  const kmsSetup = (edition: EditionInfo) => {
+    const w = vault.wrapper;
+    const reason = enterpriseWritable(edition) ?? (!w ? 'kms_not_configured' : w.misconfigured ? 'kms_misconfigured' : null);
+    return { available: reason === null, reason, describe: w?.describe() ?? null };
+  };
+
   app.get('/api/v1/vault', async (c) => {
     const u = ctx.user(c);
     // SEC-13: the vault's state, backup method and projects are not for every role (an Enterprise grant with vault:read counts)
@@ -83,10 +91,13 @@ export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
     return c.json({
       state: s.state,
       problem: admin ? (s.problem ?? null) : null,
-      provider: admin ? vault.provider.describe() : null,
+      provider: admin ? (s.config?.backupMethod === 'kms' ? `${s.config.kmsProvider} KMS · ${s.config.kmsKeyRef}` : vault.provider.describe()) : null,
       backupMethod: s.config?.backupMethod ?? null,
       confirmedAt: s.config?.confirmedAt ?? null,
       lastRecoveryTestAt: s.config?.lastRecoveryTestAt ?? null,
+      kms: admin && s.config?.backupMethod === 'kms' ? { provider: s.config.kmsProvider, keyRef: s.config.kmsKeyRef } : null,
+      emergencyBundle: admin && s.config?.backupMethod === 'kms' ? s.config.emergencyBundle : null,
+      kmsSetup: admin ? kmsSetup(ctx.edition()) : { available: false, reason: null, describe: null },
       encryption: 'XChaCha20-Poly1305 (libsodium)',
       projects: ps.map((p) => ({ slug: p.slug, ref: p.ref, enabled: p.enabledAt !== null, customer: p.customer })),
     });
@@ -95,9 +106,14 @@ export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
   app.post('/api/v1/vault/setup/start', async (c) => {
     const u = ctx.user(c, 'system:manage');
     ctx.requireReauth(c);
-    const b = (await c.req.json().catch(() => ({}))) as { method?: string };
-    if (b.method !== undefined && b.method !== 'bundle' && b.method !== 'shamir') throw fail(400, 'method must be bundle (A) or shamir (B)', { code: 'invalid_method' });
-    return c.json(await vault.startSetup(u.organizationId, u.id, (b.method as 'bundle' | 'shamir' | undefined) ?? 'bundle'));
+    const b = (await c.req.json().catch(() => ({}))) as { method?: string; emergencyBundle?: unknown };
+    if (b.method !== undefined && b.method !== 'bundle' && b.method !== 'shamir' && b.method !== 'kms') throw fail(400, 'method must be bundle (A), shamir (B) or kms (C)', { code: 'invalid_method' });
+    if (b.emergencyBundle !== undefined && typeof b.emergencyBundle !== 'boolean') throw fail(400, 'emergencyBundle must be true or false', { code: 'invalid_method' });
+    if (b.method === 'kms') {
+      const blocked = enterpriseWritable(ctx.edition());
+      if (blocked) throw fail(403, blocked === 'license_expired' ? 'The licence has expired – KMS backup can be set up again after renewal' : 'KMS backup needs an Enterprise licence', { code: blocked });
+    }
+    return c.json(await vault.startSetup(u.organizationId, u.id, b.method ?? 'bundle', b.emergencyBundle === undefined ? {} : { emergencyBundle: b.emergencyBundle }));
   });
 
   app.post('/api/v1/vault/setup/confirm', async (c) => {
@@ -106,7 +122,9 @@ export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
     const b = await body(c);
     const answers = b.answers && typeof b.answers === 'object' ? (b.answers as Record<string, string>) : {};
     await vault.confirmSetup(u.organizationId, u.id, str(b.setupId, 'setupId'), answers, typeof b.shares === 'string' ? b.shares : undefined);
-    await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'vault.setup' });
+    // backup C: the audit names the KMS key, never the key or the blob
+    const kms = vault.wrapper && (await vault.state(u.organizationId)).config?.backupMethod === 'kms' ? { key: `${vault.wrapper.provider} ${vault.wrapper.keyRef}` } : {};
+    await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'vault.setup', ...kms });
     return c.json({ state: 'ready' });
   });
 

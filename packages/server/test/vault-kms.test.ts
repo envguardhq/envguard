@@ -1,12 +1,14 @@
 import { existsSync, unlinkSync } from 'node:fs';
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { enterpriseWritable, type EditionInfo } from '../src/edition.js';
-import { vaultConfig } from '../src/db/schema.js';
+import { createApp } from '../src/app.js';
+import { enterpriseWritable, type EditionInfo, type ServerExtension } from '../src/edition.js';
+import { auditEvents, vaultConfig } from '../src/db/schema.js';
 import { bundleGroups, decodeBundle, newKey, ready } from '../src/vault/crypto.js';
 import { EnvKeyProvider, KmsError, type KeyProvider, type KeyWrapper } from '../src/vault/keys.js';
 import { Vault, VaultError } from '../src/vault/vault.js';
 import { fakeWrapper, setup } from './helpers.js';
+import { admin, browser, code } from './session.js';
 
 const KEY_CHECK = 'a'.repeat(64);
 const base = { backupMethod: 'kms', keyCheck: KEY_CHECK, confirmedAt: new Date('2026-11-26T07:00:00Z') };
@@ -302,5 +304,130 @@ describe('vault with a KMS key wrapper (backup C)', () => {
     expect(await codeOf(vaultOf(t, fakeWrapper({ provider: 'transit' })).kmsWrap(org))).toBe(
       '423 vault_locked: unlock it first: run envguard-server recover with the emergency bundle (a vault without one cannot change its KMS provider)',
     );
+  });
+});
+
+describe('vault KMS over HTTP', () => {
+  type Lic = 'valid' | 'grace' | 'expired' | 'none';
+  /** An Enterprise-ish extension whose licence and wrapper the test controls. */
+  async function world(wrapper: KeyWrapper | null = fakeWrapper(), state: Lic = 'valid') {
+    const lic = { state };
+    const extension: ServerExtension = {
+      edition: () => (lic.state === 'none' ? { edition: 'community' } : { edition: 'enterprise', license: { state: lic.state } }),
+      keyWrapper: () => wrapper,
+    };
+    const t = await setup(undefined, undefined, { extension });
+    const orgId = await t.org('A');
+    const a = await admin(t, orgId);
+    const b = browser(t);
+    await b.login(a.email, a.password, code(a.secret, t.clock.now));
+    const reauth = async () => {
+      later(t, 31);
+      expect((await b.req('POST', '/api/v1/auth/reauth', { code: code(a.secret, t.clock.now) })).status).toBe(200);
+    };
+    return { ...t, orgId, a, b, lic, extension, reauth };
+  }
+
+  it('POST setup/start kms: 403 enterprise_required without a licence, 403 license_expired after expiry, works in grace', async () => {
+    const t = await world(fakeWrapper(), 'none');
+    await t.reauth();
+    const start = () => t.b.req('POST', '/api/v1/vault/setup/start', { method: 'kms' });
+    let r = await start();
+    expect([r.status, r.json.code]).toEqual([403, 'enterprise_required']);
+    t.lic.state = 'expired';
+    r = await start();
+    expect([r.status, r.json.code]).toEqual([403, 'license_expired']);
+    t.lic.state = 'grace';
+    r = await start();
+    expect(r.status).toBe(200);
+    expect(r.json).toMatchObject({ method: 'kms', kms: 'fake aws key fake-key-1', emergencyBundle: true });
+    expect((await t.b.req('POST', '/api/v1/vault/setup/start', { method: 'nope' })).status).toBe(400);
+    expect((await t.b.req('POST', '/api/v1/vault/setup/start', { method: 'kms', emergencyBundle: 'yes' })).status).toBe(400);
+    const none = await world(null);
+    await none.reauth();
+    r = await none.b.req('POST', '/api/v1/vault/setup/start', { method: 'kms' });
+    expect([r.status, r.json.code]).toEqual([409, 'kms_not_configured']);
+  });
+
+  it('a KMS vault still unlocks with an expired or missing licence', async () => {
+    const t = await world();
+    await t.reauth();
+    const s = await t.b.req('POST', '/api/v1/vault/setup/start', { method: 'kms', emergencyBundle: false });
+    expect((await t.b.req('POST', '/api/v1/vault/setup/confirm', { setupId: s.json.setupId })).status).toBe(200);
+    expect(await t.db.select({ a: auditEvents.action, k: auditEvents.key }).from(auditEvents).where(eq(auditEvents.action, 'vault.setup'))).toEqual([{ a: 'vault.setup', k: 'aws fake-key-1' }]);
+    const app = createApp({
+      db: t.db, sql: t.pg, now: () => t.clock.now, log: () => {}, keyProvider: t.keyProvider, sendBlobs: t.sendBlobs, serverKey: t.serverKey,
+      extension: { ...t.extension, edition: () => ({ edition: 'community' }) },
+    });
+    const b2 = browser({ app });
+    later(t, 31); // the TOTP code of the first login is spent
+    expect((await b2.login(t.a.email, t.a.password, code(t.a.secret, t.clock.now))).status).toBe(200);
+    const st = await b2.req('GET', '/api/v1/vault');
+    expect(st.json).toMatchObject({ state: 'ready', backupMethod: 'kms', provider: 'aws KMS · fake-key-1', kms: { provider: 'aws', keyRef: 'fake-key-1' }, emergencyBundle: false });
+    expect(st.json.kmsSetup).toMatchObject({ available: false, reason: 'enterprise_required' });
+  });
+
+  it('GET /api/v1/vault shows kms, emergencyBundle and kmsSetup only to admins', async () => {
+    const t = await world();
+    await t.reauth();
+    const s = await t.b.req('POST', '/api/v1/vault/setup/start', { method: 'kms' });
+    const answers = Object.fromEntries((s.json.ask as number[]).map((i) => [String(i), bundleGroups(s.json.bundle)[i - 1]]));
+    await t.b.req('POST', '/api/v1/vault/setup/confirm', { setupId: s.json.setupId, answers });
+    const adminView = (await t.b.req('GET', '/api/v1/vault')).json;
+    expect(adminView).toMatchObject({ kms: { provider: 'aws', keyRef: 'fake-key-1' }, emergencyBundle: true, kmsSetup: { available: true, reason: null, describe: 'fake aws key fake-key-1' } });
+    const mu = await admin(t, t.orgId, { role: 'maintainer', email: 'm@example.com' });
+    const m = browser(t);
+    await m.login(mu.email, mu.password, code(mu.secret, t.clock.now));
+    const other = (await m.req('GET', '/api/v1/vault')).json;
+    expect(other).toMatchObject({ state: 'ready', backupMethod: 'kms', kms: null, emergencyBundle: null, kmsSetup: { available: false, reason: null, describe: null }, provider: null, problem: null });
+    // reasons for an admin
+    t.lic.state = 'expired';
+    expect((await t.b.req('GET', '/api/v1/vault')).json.kmsSetup).toMatchObject({ available: false, reason: 'license_expired' });
+  });
+
+  it('kmsSetup says kms_not_configured, and kms_misconfigured with the reason from describe()', async () => {
+    const none = await world(null);
+    expect((await none.b.req('GET', '/api/v1/vault')).json.kmsSetup).toEqual({ available: false, reason: 'kms_not_configured', describe: null });
+    const bad = { ...fakeWrapper(), misconfigured: true, describe: () => 'ENVGUARD_KMS_KEY is missing' } as KeyWrapper;
+    const t = await world(bad);
+    expect((await t.b.req('GET', '/api/v1/vault')).json.kmsSetup).toEqual({ available: false, reason: 'kms_misconfigured', describe: 'ENVGUARD_KMS_KEY is missing' });
+  });
+
+  it('a failing KMS during confirm answers 502 kms_unavailable with the KmsError text in error', async () => {
+    const t = await world(fakeWrapper({ fail: () => 'AccessDenied' }));
+    await t.reauth();
+    const s = await t.b.req('POST', '/api/v1/vault/setup/start', { method: 'kms', emergencyBundle: false });
+    const r = await t.b.req('POST', '/api/v1/vault/setup/confirm', { setupId: s.json.setupId });
+    expect([r.status, r.json.code, r.json.error]).toEqual([502, 'kms_unavailable', 'AccessDenied']);
+  });
+
+  it('no API response, log line or audit row contains the root key, the wrapped blob or the KMS failure details', async () => {
+    let plain = false;
+    const t = await world(fakeWrapper({ throwPlain: () => (plain ? 'SENTINEL' : null) }));
+    await t.reauth();
+    const s = await t.b.req('POST', '/api/v1/vault/setup/start', { method: 'kms' });
+    const key = Buffer.from(decodeBundle(s.json.bundle)).toString('base64');
+    const answers = Object.fromEntries((s.json.ask as number[]).map((i) => [String(i), bundleGroups(s.json.bundle)[i - 1]]));
+    plain = true;
+    expect((await t.b.req('POST', '/api/v1/vault/setup/confirm', { setupId: s.json.setupId, answers })).json).toMatchObject({ code: 'kms_unavailable', error: 'KMS (aws) failed' });
+    plain = false;
+    expect((await t.b.req('POST', '/api/v1/vault/setup/confirm', { setupId: s.json.setupId, answers })).status).toBe(200);
+    const wrapped = (await configOf(t, t.orgId)) as typeof vaultConfig.$inferSelect;
+    // a fresh server whose KMS throws plain errors, then a KmsError: both only as the generic / KmsError text in `problem`
+    const mk = (w: KeyWrapper) =>
+      createApp({ db: t.db, sql: t.pg, now: () => t.clock.now, log: (l) => t.logs.push(l), keyProvider: t.keyProvider, sendBlobs: t.sendBlobs, serverKey: t.serverKey, extension: { ...t.extension, keyWrapper: () => w } });
+    const seen: string[] = [];
+    const probe = async (w: KeyWrapper) => {
+      const b = browser({ app: mk(w) });
+      later(t, 31);
+      await b.login(t.a.email, t.a.password, code(t.a.secret, t.clock.now));
+      const r = (await b.req('GET', '/api/v1/vault')).json;
+      seen.push(...b.seen);
+      return r;
+    };
+    expect(await probe(fakeWrapper({ throwPlain: () => 'SENTINEL' }))).toMatchObject({ state: 'locked', problem: 'KMS (aws) failed' });
+    expect(await probe(fakeWrapper({ fail: () => 'AccessDenied' }))).toMatchObject({ state: 'locked', problem: 'AccessDenied' }); // safe by definition
+    const everything = JSON.stringify([t.responses, t.b.seen, seen, t.logs, await t.db.select().from(auditEvents)]);
+    for (const secret of [key, wrapped.wrappedRootKey as string, 'SENTINEL']) expect(everything).not.toContain(secret);
   });
 });
