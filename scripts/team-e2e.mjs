@@ -256,6 +256,62 @@ try {
   await shot('system');
   step('system shows PostgreSQL and migrations');
 
+  // a client from the one Create ▾ menu in the Overview header
+  await page.getByRole('link', { name: 'Prehľad' }).click();
+  await page.getByRole('button', { name: /Vytvoriť/ }).click();
+  await shot('create-menu');
+  await page.getByRole('menuitem', { name: 'Zákazník' }).click();
+  await page.getByLabel('Nový zákazník').fill('Acme');
+  await page.getByRole('button', { name: 'Vytvoriť', exact: true }).click();
+  await page.getByText('· 0 projektov').waitFor(); // the Clients panel: short name · projects
+  await shot('overview-client');
+  // projects from the same menu: only the name typed, the slug made from it; the client picked → fixed "client/" prefix
+  const newProject = async (name, clientName, prefix) => {
+    await page.getByRole('link', { name: 'Prehľad' }).click();
+    await page.getByRole('button', { name: /Vytvoriť/ }).first().click();
+    await page.getByRole('menuitem', { name: 'Projekt' }).click();
+    const form = page.locator('form').filter({ hasText: 'Projekt (slug)' });
+    await form.getByLabel('Názov', { exact: true }).fill(name);
+    if ((await form.getByLabel('Projekt (slug)').inputValue()) !== 'billing-api') throw new Error('project slug not made from the name');
+    if (await form.getByTestId('slug-prefix').count()) throw new Error('slug prefix shown without a client');
+    await form.getByRole('button', { name: /^Zákazník:/ }).click();
+    await page.getByRole('option', { name: clientName, exact: true }).click();
+    if ((await form.getByTestId('slug-prefix').textContent())?.trim() !== prefix) throw new Error(`slug prefix is not ${prefix}`);
+    await shot(`project-form-${prefix.replace('/', '')}`);
+    await form.getByRole('button', { name: 'Vytvoriť', exact: true }).click();
+    await page.getByTestId(`project-${prefix}billing-api`).waitFor();
+  };
+  await newProject('Billing API', 'Acme', 'acme/');
+  // a second client whose project has the same slug as acme's
+  await page.getByRole('button', { name: /Vytvoriť/ }).first().click();
+  await page.getByRole('menuitem', { name: 'Zákazník' }).click();
+  await page.getByLabel('Nový zákazník').fill('Globex');
+  await page.getByRole('button', { name: 'Vytvoriť', exact: true }).click();
+  await page.getByText('Globex', { exact: true }).first().waitFor();
+  await newProject('Billing API', 'Globex', 'globex/');
+  await page.getByTestId('project-acme/billing-api').waitFor();
+  await shot('overview-two-clients');
+  step('Create ▾: two clients; both have billing-api (acme/billing-api, globex/billing-api), the form shows the client/ prefix');
+
+  // Vault with an acme/… project: the add-value form names the full project and the environment
+  await page.getByRole('link', { name: 'Vault' }).click();
+  await page.getByRole('button', { name: /^Projekt:/ }).click();
+  await page.getByRole('option', { name: 'acme/billing-api', exact: true }).click();
+  await page.getByRole('button', { name: 'Zapnúť vault pre projekt' }).click();
+  await page.getByRole('button', { name: /Pridať secret/ }).click();
+  await page.getByText(/^Nová hodnota · acme\/billing-api · prod$/).waitFor();
+  await shot('vault-add-full-name');
+  await page.getByRole('button', { name: 'Zrušiť', exact: true }).click();
+  step('Vault: add-value form is titled "Nová hodnota · acme/billing-api · prod"');
+
+  // the menu: client-filtered pages in the framed group, the organization-wide ones under their own heading
+  const org = page.getByRole('group', { name: 'Celá organizácia' });
+  await org.waitFor();
+  await org.getByRole('link', { name: 'Používatelia' }).waitFor();
+  if (await page.getByRole('group', { name: 'Zákazník', exact: true }).getByRole('link', { name: 'Používatelia' }).count()) throw new Error('Users sit in the client group');
+  await shot('menu-org-group');
+  step('menu: "Celá organizácia" heading with Používatelia under it');
+
   // passkeys with Chrome's virtual authenticator (CDP WebAuthn): add one, sign out, sign in with it – no password, no code
   const cdp = await context.newCDPSession(page);
   await cdp.send('WebAuthn.enable');
@@ -278,25 +334,6 @@ try {
   await page.getByText('teraz').nth(1).waitFor(); // "last used: now"
   await page.getByRole('link', { name: 'Systém' }).click(); // the language check below runs on System
   step('passkey added (virtual authenticator), signed out, signed in with the passkey only');
-
-  // a client from the one Create ▾ menu in the Overview header
-  await page.getByRole('link', { name: 'Prehľad' }).click();
-  await page.getByRole('button', { name: /Vytvoriť/ }).click();
-  await shot('create-menu');
-  await page.getByRole('menuitem', { name: 'Zákazník' }).click();
-  await page.getByLabel('Nový zákazník').fill('ACME s.r.o.');
-  await page.getByRole('button', { name: 'Vytvoriť', exact: true }).click();
-  await page.getByText('· 0 projektov').waitFor(); // the Clients panel: short name · projects
-  await shot('overview-client');
-  // a project from the same menu: only the name typed, the slug made from it
-  await page.getByRole('button', { name: /Vytvoriť/ }).first().click();
-  await page.getByRole('menuitem', { name: 'Projekt' }).click();
-  await page.getByLabel('Názov', { exact: true }).fill('Billing API');
-  if ((await page.getByLabel('Projekt (slug)').inputValue()) !== 'billing-api') throw new Error('project slug not made from the name');
-  await page.getByRole('button', { name: 'Vytvoriť', exact: true }).click();
-  await page.getByTestId('project-billing-api').waitFor();
-  await page.getByRole('link', { name: 'Systém' }).click(); // the language check below runs on System
-  step('Create ▾: client listed under Clients; project with the slug made from its name');
 
   // English
   await page.getByRole('button', { name: 'EN' }).click();
