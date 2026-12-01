@@ -335,9 +335,9 @@ describe('customer grants and role none', () => {
     await w.db.update(users).set({ disabledAt: new Date() }).where(eq(users.id, gone!.id));
     await w.db.insert(roleGrants).values({ organizationId: w.org, userId: gone!.id, role: 'operator', customerId: acmeRow!.id });
     for (const by of [w.viewerId, gone!.id]) await w.token({ organizationId: w.org, projectId: w.shop.id, env: 'prod', scopes: ['env:report'], createdByUserId: by });
-    expect((await w.ab.req('GET', '/api/v1/projects/shop/move-preview?customer=')).json).toEqual({ gain: 0, lose: 1, tokens: 2, newRef: 'shop' });
+    expect((await w.ab.req('GET', '/api/v1/projects/shop/move-preview?customer=')).json).toEqual({ gain: 0, lose: 1, tokens: 2, newRef: 'shop', oldNameGoesTo: null });
     w.lic.state = 'none'; // Community: grants are ignored, nobody gains or loses through them; the move still revokes the tokens
-    expect((await w.ab.req('GET', '/api/v1/projects/shop/move-preview?customer=')).json).toEqual({ gain: 0, lose: 0, tokens: 2, newRef: 'shop' });
+    expect((await w.ab.req('GET', '/api/v1/projects/shop/move-preview?customer=')).json).toEqual({ gain: 0, lose: 0, tokens: 2, newRef: 'shop', oldNameGoesTo: null });
   });
 
   it('move preview: who gains and loses sight of the project through grants, and the deploy tokens the move then revokes', async () => {
@@ -373,7 +373,7 @@ describe('customer grants and role none', () => {
 
       const q = `/api/v1/projects/shop/move-preview?customer=${to ?? ''}`;
       const preview = (await w.ab.req('GET', q)).json;
-      expect(preview, String(to)).toEqual(to === 'beta' ? { gain: 2, lose: 2, tokens: 4, newRef: 'beta/shop' } : { gain: 0, lose: 3, tokens: 4, newRef: 'shop' });
+      expect(preview, String(to)).toEqual(to === 'beta' ? { gain: 2, lose: 2, tokens: 4, newRef: 'beta/shop', oldNameGoesTo: null } : { gain: 0, lose: 3, tokens: 4, newRef: 'shop', oldNameGoesTo: null });
       // the preview wrote nothing; the move then revokes exactly that many
       expect(await w.db.select().from(auditEvents).where(eq(auditEvents.action, 'token.revoke'))).toEqual([]);
       await w.reauth(w.ab, w.a.secret);
@@ -381,7 +381,7 @@ describe('customer grants and role none', () => {
       expect(await w.db.select().from(auditEvents).where(eq(auditEvents.action, 'token.revoke'))).toHaveLength(preview.tokens);
       expect((await w.db.select({ r: tokens.revokedAt }).from(tokens)).filter((t) => t.r !== null)).toHaveLength(preview.tokens);
       // after the move nothing more to do
-      expect((await w.ab.req('GET', q)).json).toEqual({ gain: 0, lose: 0, tokens: 0, newRef: to === 'beta' ? 'beta/shop' : 'shop' });
+      expect((await w.ab.req('GET', q)).json).toEqual({ gain: 0, lose: 0, tokens: 0, newRef: to === 'beta' ? 'beta/shop' : 'shop', oldNameGoesTo: null });
     }
   });
 
