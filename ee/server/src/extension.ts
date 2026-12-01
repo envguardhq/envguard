@@ -2,7 +2,7 @@
 import { randomBytes } from 'node:crypto';
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { fail, type EditionInfo, type LicenseInfo, type ServerExtension } from '@envguardhq/server';
+import { fail, type EditionInfo, type KeyWrapper, type LicenseInfo, type ServerExtension } from '@envguardhq/server';
 import { approvalRoutes, interceptApproval } from './approvals.js';
 import { auditExportJob, auditExportRoutes } from './audit-export.js';
 import { DEVICE_PUBLIC, DEVICE_SIGN_IN, deviceRoutes } from './device.js';
@@ -65,7 +65,7 @@ const ENTERPRISE = new Set<LicenseInfo['state']>(['valid', 'grace', 'expired']);
  * A missing, unreadable or invalid licence never stops the server: it runs as Community and the admin sees why.
  * The licence is read again at most once a minute, so a renewed file applies without a restart.
  */
-export function enterprise(source: LicenseSource, trustedKeys: readonly string[]): ServerExtension {
+export function enterprise(source: LicenseSource, trustedKeys: readonly string[], kms: KeyWrapper | null = null): ServerExtension {
   let cached: { at: number; info: LicenseInfo } | null = null;
   const ext: ServerExtension = {
     edition(now: Date): EditionInfo {
@@ -113,6 +113,8 @@ export function enterprise(source: LicenseSource, trustedKeys: readonly string[]
         return c.json({ license: ext.edition(ctx.now()).license });
       });
     },
+    /** Unlocking never depends on the licence; turning KMS on does (the core checks that). Built once, never per call. */
+    keyWrapper: () => kms,
     background: auditExportJob,
     intercept: interceptApproval,
     projectAccessChanged: revokeAfterMove,
