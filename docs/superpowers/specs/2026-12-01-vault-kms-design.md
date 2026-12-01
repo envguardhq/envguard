@@ -70,6 +70,7 @@ interface KeyWrapper {
 - `ServerExtension` dostane voliteľný háčik, ktorý wrapper vráti, napr. `keyWrapper?(): KeyWrapper | null`. Rovnaký háčik použijú `createApp` aj príkazy `envguard-server` v `main.ts`, ktoré dnes vytvárajú `Vault` (`recover`, nový `kms-wrap`). Jadro nikdy neimportuje `ee/`.
 - **Kontext** (organization_id) sa pri obale viaže ako pridružené dáta: v AWS ako `EncryptionContext`, v Transite ako `associated_data` (kľúč typu `aes256-gcm96`) alebo `context` pri odvodených kľúčoch. Ktorú z dvoch Transit možností zvoliť, rozhodne implementátor podľa toho, čo podporujú Vault aj OpenBao. Obal presunutý do inej organizácie sa nerozbalí.
 - `wrap`/`unwrap` dostávajú a vracajú len kľúč. Výnimky nesmú obsahovať kľúč, obal ani token. Chyby poskytovateľa sa skrátia na kód a stručný dôvod.
+- **Jadro prepúšťa adminovi len text `KmsError`.** Wrapper ho skladá výhradne z bezpečných údajov (HTTP status, názov chyby SDK). Akákoľvek iná výnimka z wrappera sa v jadre nahradí všeobecným „KMS (<provider>) failed“. Neočakávaná chyba knižnice tak nikdy nevynesie detaily do API ani do logu.
 
 ### Nastavenie (premenné prostredia servera, len Enterprise build)
 
@@ -85,7 +86,7 @@ interface KeyWrapper {
 
 Presné mená premenných môže implementátor upraviť, ak narazí na dôvod. Musí ich však zapísať do dokumentácie.
 
-### Dátový model (migrácia 0020, expand)
+### Dátový model (ďalšia voľná migrácia, expand)
 
 `vault_config` dostane:
 
@@ -103,6 +104,8 @@ Presné mená premenných môže implementátor upraviť, ak narazí na dôvod. 
 
 1. kľúč v pamäti a sedí s `key_check` → `ready`;
 2. inak, ak je k dispozícii wrapper → `unwrap(wrapped_root_key, kms_key_ref, {organizationId})` → overiť `key_check` → `ready`;
+   - Ak sa `wrapper.provider` nezhoduje s `kms_provider` v DB, napr. server prepnutý na AWS pri vaulte obalenom Transitom, rozbalenie sa vôbec neskúša. Vault je `locked` s dôvodom „vault je obalený <kms_provider>, server má nastavený <provider> – envguard-server recover s núdzovým balíkom“.
+   - Súbežné požiadavky pri štarte zdieľajú jeden prebiehajúci pokus o rozbalenie, nie jeden pokus na požiadavku.
 3. inak **záložná cesta**: súborový/`env` provider ako dnes. Takto `envguard-server recover` s núdzovým balíkom odomkne vault, aj keď KMS kľúč zmizol.
 4. Nič z toho nevyšlo → `locked` s dôvodom pre admina, napr. „KMS (aws) nedostupný: AccessDenied“ alebo „Tento vault je obalený KMS – potrebuje Enterprise server s `ENVGUARD_KMS` alebo `envguard-server recover` s núdzovým balíkom“.
 
