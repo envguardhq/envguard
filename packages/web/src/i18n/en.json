@@ -549,6 +549,7 @@
   "vaultNewVersionIn": "New version of {path} · {project} · {env}",
   "vaultSavesTo": "Saved to project {project}, environment {env}.",
   "moveNewName": "The project will be called {ref}. Update project in .envguardrc and CI – the old name {old} stops working.",
+  "moveNewNameBare": "The project will be called {ref}. Update project in .envguardrc and CI – the old name {old} keeps working with a warning while it is unambiguous.",
   "navOrgGroup": "Whole organization",
   "vaultNoBackup": "The root key backup is not set up – the vault is off.",
   "vaultNotInManifest": "No variable in the latest manifest uses it",

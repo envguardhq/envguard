@@ -5,7 +5,7 @@
  */
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { Badge, card, Message, PageHeader, Loader } from '../ui.js';
-import { ALL_CUSTOMERS, NO_CUSTOMER, customerSlug, filterByCustomer, groupByCustomer, inProjects, projectRefs } from '../model.js';
+import { ALL_CUSTOMERS, NO_CUSTOMER, customerSlug, filterByCustomer, groupByCustomer, inProjects, moveNewNameKey, projectRefs } from '../model.js';
 import { Select } from '../Select.js';
 import { ApiFailure, ago, api, can } from './api.js';
 import { auditTitle, type AuditEvent } from './Audit.js';
@@ -355,8 +355,8 @@ function MoveProject({ s, project, customers, onCancel, onDone }: { s: Screen; p
     <div role="group" aria-label={t('moveProjectTitle', { slug: project.ref })} className="flex flex-col gap-2.5 bg-changed-bg border border-[#FEDF89] rounded-[10px] p-3 text-sm text-ink">
       <strong className="font-semibold">{t('moveProjectTitle', { slug: project.ref })}</strong>
       <Select label={t('moveTarget')} value={to} onChange={setTo} options={options} placeholder={t('moveTargetPick')} className="min-h-10 px-3 rounded-lg border border-[#D0D5DD] bg-white text-sm text-ink" />
-      {to && <span aria-live="polite" className="font-semibold text-changed">{impact ? t('moveImpact', { ...impact }) : t('moveImpactLoading')}</span>}
-      {impact && <span className="text-[13px] text-ink">{t('moveNewName', { ref: impact.newRef, old: project.ref })}</span>}
+      {to && !error && <span aria-live="polite" className="font-semibold text-changed">{impact ? t('moveImpact', { ...impact }) : t('moveImpactLoading')}</span>}
+      {impact && <span className="text-[13px] text-ink">{t(moveNewNameKey(project), { ref: impact.newRef, old: project.ref })}</span>}
       <span className="text-[13px] text-ink-2">{t('moveImpactText')}</span>
       <div className="flex justify-end gap-2">
         {/* focus lands on the safe choice */}

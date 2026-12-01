@@ -159,7 +159,7 @@ function NewToken({ s, projects, reload, onCreated, allowed }: { s: Screen; proj
         <Field label={t('colName')}>
           <input className={`${input} font-mono`} value={name} onChange={(e) => setName(e.target.value)} placeholder={defaultName} />
         </Field>
-        <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-3">
+        <div className="grid grid-cols-1 gap-3">
           <Field label={t('project')}>
             <Select label={t('project')} className={input} mono value={proj} onChange={setProject} options={projectOptions((visible ?? []).filter((p) => globalManager || canIn(s.me, 'tokens:manage', p.ref)), grouped, t('noCustomer'))} />
           </Field>

@@ -560,6 +560,7 @@
   "vaultNewVersionIn": "Nová verzia {path} · {project} · {env}",
   "vaultSavesTo": "Uloží sa do projektu {project}, prostredie {env}.",
   "moveNewName": "Projekt sa bude volať {ref}. Upravte project v .envguardrc a v CI – staré meno {old} prestane fungovať.",
+  "moveNewNameBare": "Projekt sa bude volať {ref}. Upravte project v .envguardrc a v CI – staré meno {old} bude fungovať s varovaním, kým bude jednoznačné.",
   "navOrgGroup": "Celá organizácia",
   "vaultNoBackup": "Záloha koreňového kľúča nie je nastavená – vault je vypnutý.",
   "vaultNotInManifest": "Žiadna premenná v najnovšom manifeste ju nepoužíva",

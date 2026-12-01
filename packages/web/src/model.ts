@@ -217,6 +217,9 @@ export function customerForProject(projects: (HasCustomer & { ref: string })[], 
 /** The full names of projects – what the `project` field of tokens, audit events and approvals holds. */
 export const projectRefs = (projects: { ref: string }[]): Set<string> => new Set(projects.map((p) => p.ref));
 
+/** Text of a move's new name: a project without a client has a bare old name, which the server keeps resolving (with a warning) while unambiguous. */
+export const moveNewNameKey = (p: { customer: unknown }) => (p.customer ? 'moveNewName' : 'moveNewNameBare') as 'moveNewName' | 'moveNewNameBare';
+
 /** A row's `project` (a full name) is among `refs`; a row without a project is not. */
 export const inProjects = (refs: ReadonlySet<string>, project: string | null): boolean => project !== null && refs.has(project);
 
