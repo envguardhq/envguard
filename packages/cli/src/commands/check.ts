@@ -53,12 +53,13 @@ function hint(item: CheckItem, manifest: Manifest): string {
   return `${kind} · needs a value`;
 }
 
-export function renderCheck(io: Io, result: CheckResult, manifest: Manifest, target: string, profile: string, code: ExitCode, docWarnings: string[]): void {
+/** `project` is the configured name (`client/project` – the one the registry uses); the manifest may carry the short slug. */
+export function renderCheck(io: Io, result: CheckResult, manifest: Manifest, project: string, target: string, profile: string, code: ExitCode, docWarnings: string[]): void {
   const c = pc.createColors(io.isTTY && !io.env.NO_COLOR);
   const width = Math.max(14, ...result.items.map((i) => (i.status === 'rename' ? (i.from ?? '') : i.key).length + 1));
   const row = (sym: string, key: string, status: string, rest: string) => io.stdout(`  ${sym} ${key.padEnd(width)} ${status.padEnd(10)} ${rest}\n`.trimEnd() + '\n');
 
-  io.stdout(`${c.cyan('◆')} EnvGuard · ${manifest.project}\n`);
+  io.stdout(`${c.cyan('◆')} EnvGuard · ${project}\n`);
   io.stdout(`  target   ${target}\n`);
   io.stdout(`  version  ${result.fromVersion ? `${v(result.fromVersion)} → ` : ''}${v(result.toVersion)}\n\n`);
   let ok = 0;
@@ -106,8 +107,9 @@ export async function run(args: string[], io: Io): Promise<number> {
   const name = profileName(ctx);
   const target = openTarget(ctx, name);
   const manifest = await loadManifest(ctx, opts.manifest, opts.to);
+  const project = ctx.config.values.get('project')?.value ?? manifest.project;
   // four-eyes (Enterprise): `check || sync` must not deploy an unapproved release just because the .env is current
-  await releaseGate(ctx, ctx.config.values.get('project')?.value ?? manifest.project, opts.env ?? target.env, manifest.version, (m) => io.stderr(`warning: ${m}\n`));
+  await releaseGate(ctx, project, opts.env ?? target.env, manifest.version, (m) => io.stderr(`warning: ${m}\n`));
   const { text } = await target.driver.read();
   const doc = parseEnv(text);
   const result = checkEnv(manifest, doc, {
@@ -122,7 +124,7 @@ export async function run(args: string[], io: Io): Promise<number> {
     try {
       const reg = await vaultAccess(ctx);
       if (reg) {
-        const exists = await vaultExists(reg, ctx.config.values.get('project')?.value ?? manifest.project, env, [...new Set(fromVault.values())]);
+        const exists = await vaultExists(reg, project, env, [...new Set(fromVault.values())]);
         for (const item of result.items) {
           const path = fromVault.get(item.key);
           if (path && exists[path]) Object.assign(item, { autoFix: true, source: 'vault' });
@@ -148,7 +150,7 @@ export async function run(args: string[], io: Io): Promise<number> {
       )}\n`,
     );
   } else if (!opts.quiet) {
-    renderCheck(io, result, manifest, target.driver.describe(), name, code, docWarnings);
+    renderCheck(io, result, manifest, project, target.driver.describe(), name, code, docWarnings);
   }
   return code;
 }

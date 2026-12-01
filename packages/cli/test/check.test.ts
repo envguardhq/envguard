@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { SshRunner } from '../src/drivers/ssh.js';
@@ -70,6 +70,13 @@ describe('envguard check', () => {
   exit 3 (sync required)
 `);
     expect(r.stdout + r.stderr).not.toContain(SENTINEL);
+  });
+
+  it('the header names the configured project (client/project), not the manifest\'s; --json keeps the manifest field', async () => {
+    const dir = await project(oldEnv);
+    writeFileSync(join(dir, '.envguardrc'), readFileSync(join(dir, '.envguardrc'), 'utf8').replace('project = shop-backend', 'project = acme/shop-backend'));
+    expect((await run(['check', '--to', '1.30.0'], { cwd: dir })).stdout).toMatch(/^◆ EnvGuard · acme\/shop-backend\n/);
+    expect(JSON.parse((await run(['check', '--to', '1.30.0', '--json'], { cwd: dir })).stdout).project).toBe('shop-backend');
   });
 
   it('--json has needsInput, no values, and nothing else on stdout', async () => {

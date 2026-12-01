@@ -70,6 +70,12 @@ function scripted(answers: (string | boolean)[], log: string[] = []): Prompter {
 }
 
 describe('envguard sync – non-interactive', () => {
+  it('the header names the configured project (client/project), not the manifest\'s', async () => {
+    const dir = await project();
+    writeFileSync(join(dir, '.envguardrc'), read(dir, '.envguardrc').replace('project = shop-backend', 'project = acme/shop-backend'));
+    expect((await run(['sync'], { cwd: dir })).stdout).toMatch(/^┌  EnvGuard sync · acme\/shop-backend → /);
+  });
+
   it('exits 3 and lists what needs input, writing nothing', async () => {
     const dir = await project();
     const r = await run(['sync'], { cwd: dir });

@@ -86,7 +86,7 @@ export async function run(args: string[], io: Io): Promise<number> {
   const { doc, plan } = prepared;
 
   const out = (line = '') => io.stdout(`${line}\n`);
-  out(`${c.cyan('┌')}  EnvGuard sync · ${manifest.project} → ${v(manifest.version)}`);
+  out(`${c.cyan('┌')}  EnvGuard sync · ${project} → ${v(manifest.version)}`);
   out(`${c.dim('│')}  target   ${where}`);
   out(c.dim('│'));
   for (const w of envWarnings(doc)) out(`${c.yellow('▲')}  ${w.message}`);
