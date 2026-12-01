@@ -4,7 +4,7 @@ import { initialLang, saveLang, translate, type Key, type Lang } from '../i18n.j
 import { ICONS, Layout, type NavItem } from '../Layout.js';
 import { Message, Loader } from '../ui.js';
 import { ApiFailure, api, grantTargets, setCsrf, ssoStart, type Me } from './api.js';
-import { ROUTES, allowed as allowedFor, navRoutes } from './navRoutes.js';
+import { BY_CLIENT, ROUTES, allowed as allowedFor, navRoutes } from './navRoutes.js';
 import { codeText } from '../i18n.js';
 import { startAuthentication } from '@simplewebauthn/browser';
 import { Account } from './Account.js';
@@ -52,8 +52,6 @@ async function passkeyReauth() {
   await api.post('/api/v1/auth/reauth/passkey/verify', { challengeId, response });
 }
 
-/** Pages the client picked in the menu filters (not Users, Send, System, the account …): only there the picker shows and goes into the URL. */
-const BY_CUSTOMER = new Set(['overview', 'schema', 'diff', 'inspector', 'vault', 'approvals', 'audit', 'tokens']);
 const under = (path: string, href: string) => path === href || path.startsWith(`${href}/`);
 const routeOf = (path: string) => (path === '/' ? 'overview' : under(path, '/account') ? 'account' : under(path, '/device') ? 'device' : (ROUTES.find((r) => r.href !== '/' && under(path, r.href))?.id ?? 'notfound'));
 /** The permission a path needs (the vault setup is an admin task, like System). */
@@ -99,7 +97,7 @@ function SignedIn() {
   const { customers, loose, shown: customerPicker } = useCustomers();
   // go() pushes a bare href: the picked customer goes back into the URL of every page it filters (only once checked)
   useEffect(() => {
-    if (userId && customersReady && BY_CUSTOMER.has(routeOf(path.split('?')[0] ?? '/'))) replaceQuery({ customer: customer === ALL_CUSTOMERS ? null : customer });
+    if (userId && customersReady && BY_CLIENT.has(routeOf(path.split('?')[0] ?? '/'))) replaceQuery({ customer: customer === ALL_CUSTOMERS ? null : customer });
   }, [path, customer, customersReady, userId]);
   useEffect(() => {
     api.get<{ edition: 'community' | 'enterprise' }>('/api/v1/edition').then((e) => setEdition(e.edition), () => {});
@@ -161,7 +159,7 @@ function SignedIn() {
   const pathname = path.split('?')[0] ?? '/';
   const route = routeOf(pathname);
   const needs = permissionOf(pathname);
-  const nav: NavItem[] = navRoutes(me, edition).map((r) => ({ id: r.id, href: r.href, label: t(r.label), icon: ICONS[r.id] }));
+  const nav: NavItem[] = navRoutes(me, edition).map((r) => ({ id: r.id, href: r.href, label: t(r.label), icon: ICONS[r.id], byClient: customerPicker && !!r.byClient }));
   let content: ReactNode;
   const back = <button type="button" className={btn.secondary} onClick={() => go('/')}>{t('backToOverview')}</button>;
   if (route === 'notfound') content = <Message title={t('notFoundTitle')} text={t('notFoundText')} action={back} />;
@@ -216,9 +214,9 @@ function SignedIn() {
       </button>
     </div>
   );
-  // a view filter of the project pages (not Users, Send, System); hidden there and while there is nothing to choose.
+  // the heading of the framed menu group (the pages it filters); shown on every page while there is something to choose.
   // An empty fragment, not null: Layout would put its local-mode project box in place of null.
-  const top = customerPicker && BY_CUSTOMER.has(route) ? (
+  const top = customerPicker ? (
     <div className="flex flex-col gap-1.5">
       <span className="px-2 text-[11px] text-side-dim uppercase tracking-[0.06em]" aria-hidden="true">{t('customer')}</span>
       <Select

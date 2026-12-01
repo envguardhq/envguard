@@ -7,6 +7,8 @@ export interface NavItem {
   href: string;
   label: string;
   icon: ReactNode;
+  /** Team mode: the client picker (`top`) filters this page; such pages sit with it in a framed group. */
+  byClient?: boolean;
 }
 
 function Logo() {
@@ -75,6 +77,24 @@ export function Layout(props: {
   // below 840 px the menu collapses into a top bar with a toggle (UX-13); from 840 px it is always shown
   const [open, setOpen] = useState(false);
   const menuId = useId();
+  const orgId = useId();
+  const grouped = !!props.top && nav.some((n) => n.byClient);
+  const link = (item: NavItem) => (
+    <a
+      key={item.id}
+      href={item.href}
+      aria-current={active === item.id ? 'page' : undefined}
+      onClick={(e) => {
+        e.preventDefault();
+        if (props.onNavigate) props.onNavigate(item.href);
+        else go(item.id as Page);
+      }}
+      className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium no-underline hover:bg-navy-hover hover:text-white ${active === item.id ? 'bg-navy-active text-white' : 'text-side'}`}
+    >
+      {item.icon}
+      {item.label}
+    </a>
+  );
   const menu = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
   const close = () => {
@@ -134,30 +154,31 @@ export function Layout(props: {
             if ((e.target as Element).closest('a')) close(); // also the current page and the footer links
           }}
         >
-          {props.top ?? (
-            <div className="flex flex-col items-start gap-0.5 bg-navy-2 border border-navy-line rounded-[10px] px-3 py-2.5 text-white text-sm min-h-11 justify-center">
-              <span className="text-[11px] text-side-dim uppercase tracking-[0.06em]">{t('project')}</span>
-              <span className="font-mono font-semibold">{props.project ?? '—'}</span>
-            </div>
+          {/* the framed group (picker + the pages it filters) only when the picker is shown; otherwise one list as before */}
+          {grouped ? (
+            <nav className="flex flex-col gap-[18px]" aria-label={t('navLabel')}>
+              <div role="group" aria-label={t('customer')} className="flex flex-col gap-1 pt-2.5 px-2 pb-2 border border-[#243049] rounded-xl bg-[#0F1729]">
+                {props.top}
+                {nav.filter((n) => n.byClient).map(link)}
+              </div>
+              <div role="group" aria-labelledby={orgId} className="flex flex-col gap-1 px-2">
+                <span id={orgId} className="px-2 pb-1 text-[11px] text-side-dim uppercase tracking-[0.06em]">{t('navOrgGroup')}</span>
+                {nav.filter((n) => !n.byClient).map(link)}
+              </div>
+            </nav>
+          ) : (
+            <>
+              {props.top ?? (
+                <div className="flex flex-col items-start gap-0.5 bg-navy-2 border border-navy-line rounded-[10px] px-3 py-2.5 text-white text-sm min-h-11 justify-center">
+                  <span className="text-[11px] text-side-dim uppercase tracking-[0.06em]">{t('project')}</span>
+                  <span className="font-mono font-semibold">{props.project ?? '—'}</span>
+                </div>
+              )}
+              <nav className="flex flex-col gap-1" aria-label={t('navLabel')}>
+                {nav.map(link)}
+              </nav>
+            </>
           )}
-          <nav className="flex flex-col gap-1" aria-label={t('navLabel')}>
-            {nav.map((item) => (
-              <a
-                key={item.id}
-                href={item.href}
-                aria-current={active === item.id ? 'page' : undefined}
-                onClick={(e) => {
-                  e.preventDefault();
-                  if (props.onNavigate) props.onNavigate(item.href);
-                  else go(item.id as Page);
-                }}
-                className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium no-underline hover:bg-navy-hover hover:text-white ${active === item.id ? 'bg-navy-active text-white' : 'text-side'}`}
-              >
-                {item.icon}
-                {item.label}
-              </a>
-            ))}
-          </nav>
           <div className="mt-auto flex flex-col gap-3">
             <div role="group" aria-label={t('langLabel')} className="flex items-center justify-between gap-2 px-2">
               <span className="text-xs text-side-dim">{t('langLabel')}</span>

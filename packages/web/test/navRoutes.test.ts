@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { navRoutes } from '../src/team/navRoutes.js';
+import { BY_CLIENT, navRoutes } from '../src/team/navRoutes.js';
 import type { Me } from '../src/team/api.js';
 
 const me = (permissions: string[], grants: Me['grants'] = []): Me => ({ user: { id: '1', email: 'v@x', name: 'V', role: 'none' }, permissions, csrfToken: '', setupRequired: [], grants });
@@ -15,5 +15,12 @@ describe('navRoutes (menu items: global role, or an Enterprise grant on grantabl
   it('global-only pages stay hidden for a grant-only user', () => {
     expect(ids(grantOnly)).not.toContain('users');
     expect(ids(grantOnly)).not.toContain('audit');
+  });
+});
+
+describe('BY_CLIENT (pages the client picker filters)', () => {
+  it('holds exactly the eight filtered pages, not Users, Send or System', () => {
+    expect([...BY_CLIENT].sort()).toEqual(['approvals', 'audit', 'diff', 'inspector', 'overview', 'schema', 'tokens', 'vault']);
+    for (const id of ['users', 'send', 'system']) expect(BY_CLIENT.has(id)).toBe(false);
   });
 });
