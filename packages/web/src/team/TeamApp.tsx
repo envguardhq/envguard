@@ -1,9 +1,9 @@
 /** Team mode (web served by envguard-server): login, first-login setup, then the admin screens. */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { initialLang, saveLang, translate, type Key, type Lang } from '../i18n.js';
 import { ICONS, Layout, type NavItem } from '../Layout.js';
 import { Message, Loader } from '../ui.js';
-import { ApiFailure, api, grantTargets, setCsrf, ssoStart, type Me } from './api.js';
+import { ApiFailure, SSO_RETURN, api, grantTargets, setCsrf, ssoChannel, ssoResult, ssoReturnPath, ssoStart, type Me } from './api.js';
 import { BY_CLIENT, ROUTES, allowed as allowedFor, navRoutes } from './navRoutes.js';
 import { codeText } from '../i18n.js';
 import { startAuthentication } from '@simplewebauthn/browser';
@@ -45,6 +45,8 @@ export interface Screen {
 }
 
 const PASSKEY = '__passkey__';
+/** The SSO popup reported a confirmed session: nothing to post, the action is retried (the server checks it again). */
+const SSO_DONE = '__sso__';
 /** Confirms the session with a passkey instead of a TOTP code. */
 async function passkeyReauth() {
   const { challengeId, options } = await api.post<{ challengeId: string; options: Parameters<typeof startAuthentication>[0]['optionsJSON'] }>('/api/v1/auth/reauth/passkey/options');
@@ -59,7 +61,23 @@ const permissionOf = (path: string) => (under(path, '/vault/setup') ? 'system:ma
 
 /** /s/<id>#k=… is the public Send recipient page: rendered before (and without) the login. */
 export function TeamApp() {
-  return location.pathname.startsWith('/s/') ? <SendRecipient /> : <SignedIn />;
+  return location.pathname.startsWith('/s/') ? <SendRecipient /> : location.pathname === SSO_RETURN ? <SsoReturn /> : <SignedIn />;
+}
+
+/**
+ * The SSO re-authentication popup lands here: it tells the prompt that opened it the result and closes. A channel, not
+ * window.opener – the server's COOP (same-origin) cuts the opener off once the popup has been at the IdP.
+ */
+function SsoReturn() {
+  useEffect(() => {
+    const { n, error } = ssoResult(location.search);
+    const ch = new BroadcastChannel(ssoChannel(n));
+    ch.postMessage({ error });
+    ch.close();
+    close();
+  }, []);
+  const lang = initialLang();
+  return <div className="p-10"><Message title={translate(lang, 'ssoReturnTitle')} text={translate(lang, 'ssoReturnText')} /></div>;
 }
 
 function SignedIn() {
@@ -139,7 +157,7 @@ function SignedIn() {
         }
         try {
           if (code === PASSKEY) await passkeyReauth();
-          else await api.post('/api/v1/auth/reauth', { code });
+          else if (code !== SSO_DONE) await api.post('/api/v1/auth/reauth', { code });
         } catch (e2) {
           err = (e2 as Error).message;
           continue;
@@ -150,6 +168,32 @@ function SignedIn() {
     }
   };
   const run: Screen['run'] = (fn) => runRef.current(fn);
+
+  // SSO re-authentication runs in a popup, so the page – the filled-in form, the action waiting in run() – stays as it
+  // is and the action goes on once the IdP has confirmed, like after a TOTP code. A blocked popup falls back to the
+  // link's full-page round trip (then the action has to be repeated by hand).
+  const promptRef = useRef(prompt);
+  promptRef.current = prompt;
+  const ssoRef = useRef<BroadcastChannel | null>(null);
+  useEffect(() => {
+    if (prompt) return;
+    ssoRef.current?.close();
+    ssoRef.current = null;
+  }, [prompt]);
+  useEffect(() => () => ssoRef.current?.close(), []);
+  const ssoPopup = (slug: string, e: MouseEvent) => {
+    const n = crypto.randomUUID();
+    const ch = new BroadcastChannel(ssoChannel(n));
+    ch.onmessage = (m: MessageEvent<{ error?: unknown }>) => {
+      const code = typeof m.data?.error === 'string' ? m.data.error : null;
+      if (!code) promptRef.current?.resolve(SSO_DONE);
+      else setPrompt((p) => p && { ...p, error: codeText(lang, { code }, t('code_sso_failed')) });
+    };
+    if (!open(ssoStart(slug, 'reauth', ssoReturnPath(n)), 'envguard-sso', 'popup,width=520,height=720')) return ch.close(); // blocked
+    e.preventDefault();
+    ssoRef.current?.close();
+    ssoRef.current = ch;
+  };
 
   if (error) return <div className="p-10"><Message title={t('errorTitle')} text={error} /></div>;
   if (me === null) return <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} className="p-10" />;
@@ -255,9 +299,9 @@ function SignedIn() {
           onDone={(c) => prompt.resolve(c)}
           passkeyLabel={t('usePasskey')}
           onPasskey={() => prompt.resolve(PASSKEY)}
-          // SSO: the IdP confirms (full-page round trip); back on this page the action is simply repeated
+          // SSO: the IdP confirms in a popup (ssoPopup); the href is the full-page fallback when the popup is blocked
           extra={(me.sso ?? []).map((p) => (
-            <a key={p.slug} className={`${btn.secondary} no-underline text-center`} href={ssoStart(p.slug, 'reauth')}>
+            <a key={p.slug} className={`${btn.secondary} no-underline text-center`} href={ssoStart(p.slug, 'reauth')} onClick={(e) => ssoPopup(p.slug, e)}>
               {t('reauthSso', { name: p.name })}
             </a>
           ))}

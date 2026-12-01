@@ -297,6 +297,11 @@ describe('SSO sign-in', () => {
   it('only same-site return paths', () => {
     for (const bad of ['//evil.test', 'https://evil.test', '/\\evil.test', '/api/v1/tokens', 'javascript:alert(1)', '', undefined, '/./api/v1/tokens', '/x/../api/v1/tokens', '/%2e/api/v1/tokens', '/..']) expect(safeReturn(bad), String(bad)).toBe('/');
     expect(safeReturn('/vault?project=shop')).toBe('/vault?project=shop');
+    // a client project in the query is escaped (acme%2Fshop) – the reauth must come back to that page, not the Overview
+    expect(safeReturn('/tokens?customer=acme&project=acme%2Fshop')).toBe('/tokens?customer=acme&project=acme%2Fshop');
+    const popup = '/sso-return?n=0192f0e1-7c3a-4b5d-8e9f-0a1b2c3d4e5f'; // the web's reauth popup (ssoReturnPath)
+    expect(safeReturn(popup)).toBe(popup);
+    for (const bad of ['/%2e%2e/api/v1/tokens', '/x?a b', '/x?a\\b', '/x?a#b']) expect(safeReturn(bad), bad).toBe('/');
     const none = new Map<string, string>();
     expect(mapGroups([{ group: 'a', role: 'viewer' }, { group: 'b', role: 'maintainer' }], ['a', 'b'], none).role).toBe('maintainer');
     expect(mapGroups([{ group: 'a', role: 'viewer' }], 'a', none).role).toBe('viewer');

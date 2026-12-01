@@ -771,6 +771,8 @@
   "or": "or",
   "signInSso": "Sign in with {name}",
   "reauthSso": "Confirm with {name}",
+  "ssoReturnTitle": "Done",
+  "ssoReturnText": "You can close this window and continue in the original one.",
   "ssoSubtitle": "Sign-in through your company IdP (Keycloak, Microsoft Entra ID, Google, Okta). The account is created at the first sign-in, its role follows the groups.",
   "ssoAdd": "Add provider",
   "ssoNone": "No provider yet.",

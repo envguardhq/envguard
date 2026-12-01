@@ -86,9 +86,19 @@ export function grantTargets(grants: NonNullable<Me['grants']>) {
   return [...out.values()];
 }
 
-/** Where the browser goes to start an SSO flow (a full-page redirect to the IdP and back). */
+/** Where the browser goes to start an SSO flow (to the IdP and back to `ret`). */
 export const ssoStart = (slug: string, mode?: 'reauth', ret = location.pathname + location.search) =>
   `/api/v1/auth/sso/${encodeURIComponent(slug)}/start${mode ? `?${mode}=1&return=${encodeURIComponent(ret)}` : ''}`;
+
+/** An SSO re-authentication in a popup comes back here; `n` names the channel its result goes over (one prompt, one tab). */
+export const SSO_RETURN = '/sso-return';
+export const ssoReturnPath = (n: string) => `${SSO_RETURN}?n=${encodeURIComponent(n)}`;
+export const ssoChannel = (n: string) => `envguard-sso-${n}`;
+/** What the popup's return page reports: the `sso_error` code the server appended, or null when it went through. */
+export const ssoResult = (search: string) => {
+  const q = new URLSearchParams(search);
+  return { n: q.get('n') ?? '', error: q.get('sso_error') };
+};
 
 export const can = (me: Me, permission: string) => me.permissions.includes(permission);
 /** The permission in a project / environment: the global role or a grant. undefined = in any project / environment. */

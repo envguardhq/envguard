@@ -783,6 +783,8 @@
   "or": "alebo",
   "signInSso": "Prihlásiť cez {name}",
   "reauthSso": "Potvrdiť cez {name}",
+  "ssoReturnTitle": "Hotovo",
+  "ssoReturnText": "Toto okno môžeš zavrieť a pokračovať v pôvodnom okne.",
   "ssoSubtitle": "Prihlásenie cez firemný IdP (Keycloak, Microsoft Entra ID, Google, Okta). Účet vznikne pri prvom prihlásení, rola podľa skupín.",
   "ssoAdd": "Pridať poskytovateľa",
   "ssoNone": "Zatiaľ žiadny poskytovateľ.",

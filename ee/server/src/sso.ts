@@ -42,8 +42,9 @@ export interface SsoOptions {
 
 /** Only a path on this site, never `//host` or a scheme – the return address comes from the browser. */
 export const safeReturn = (v: unknown): string =>
-  // no dot segments or escapes either: "/./api/…" or "/%2e/…" would turn into an API path in the browser
-  typeof v === 'string' && /^\/(?![/\\])[^\s\\%]{0,500}$/.test(v) && !/(^|\/)\.\.?(\/|$|\?)/.test(v) && !v.startsWith('/api/') ? v : '/';
+  // no dot segments or escapes in the path: "/./api/…" or "/%2e/…" would turn into an API path in the browser.
+  // The query may hold escapes (a client project is "acme%2Fshop"); no fragment – back() appends to the query.
+  typeof v === 'string' && v.length <= 501 && /^\/(?![/\\])[^\s\\%?#]*(\?[^\s\\#]*)?$/.test(v) && !/(^|\/)\.\.?(\/|$|\?)/.test(v) && !v.startsWith('/api/') ? v : '/';
 
 /**
  * What the user's IdP groups give: the highest global role (null when no global rule matches) and per customer the
