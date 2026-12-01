@@ -3,6 +3,7 @@
  * copy without showing, where a value is used and whether each environment already has it, versions with rollback.
  */
 import { Fragment, useEffect, useMemo, useState } from 'react';
+import { projectOptions } from '../model.js';
 import { Badge, Message, PageHeader, Loader } from '../ui.js';
 import { Select } from '../Select.js';
 import { useProject } from './useProject.js';
@@ -18,7 +19,7 @@ interface VaultStatus {
   /** null without system:manage (round 6) */
   provider: string | null;
   encryption: string;
-  projects: { slug: string; enabled: boolean; customer: string | null }[];
+  projects: { slug: string; ref: string; enabled: boolean; customer: string | null }[];
 }
 interface Item {
   env: string;
@@ -83,8 +84,8 @@ export function Vault({ s }: { s: Screen }) {
   const [knownEnvs, setKnownEnvs] = useState<string[]>([]);
   const [reload, setReload] = useState(0);
   // an Enterprise grant may cover only some projects – the others would only answer 403
-  const readable = useMemo(() => status?.projects.filter((p) => canIn(me, 'vault:read', p.slug)) ?? null, [status, me]);
-  const [project, setProject, visible] = useProject(readable, (p) => p.enabled, () => {
+  const readable = useMemo(() => status?.projects.filter((p) => canIn(me, 'vault:read', p.ref)) ?? null, [status, me]);
+  const [project, setProject, visible, grouped] = useProject(readable, (p) => p.enabled, () => {
     setSelected(null);
     setData(null);
     setEnableError(null);
@@ -127,7 +128,7 @@ export function Vault({ s }: { s: Screen }) {
   }
   if (status.state === 'locked') return <>{header}<Message title={t('vaultLocked')} text={`${status.problem ?? ''} ${t('vaultLockedText')}`} /></>;
   if (visible && !visible.length) return <>{header}<NoProjects t={t} any={!!readable?.length} /></>;
-  const enabled = status.projects.find((p) => p.slug === project)?.enabled;
+  const enabled = status.projects.find((p) => p.ref === project)?.enabled;
 
   return (
     <>
@@ -136,7 +137,7 @@ export function Vault({ s }: { s: Screen }) {
           {visible && visible.length > 1 && (
             <label className="flex flex-col gap-1.5 text-xs font-semibold text-ink-2">
               {t('project')}
-              <Select label={t('project')} mono className="min-w-40 min-h-11 px-3.5 rounded-[10px] bg-white text-[15px] font-semibold text-ink border border-[#D0D5DD]" value={project ?? ''} onChange={(x) => { setProject(x); setSelected(null); setEnableError(null); }} options={visible.map((p) => p.slug)} />
+              <Select label={t('project')} mono className="min-w-40 min-h-11 px-3.5 rounded-[10px] bg-white text-[15px] font-semibold text-ink border border-[#D0D5DD]" value={project ?? ''} onChange={(x) => { setProject(x); setSelected(null); setEnableError(null); }} options={projectOptions(visible, grouped, t('noCustomer'))} />
             </label>
           )}
           {enabled && canIn(me, 'vault:write', project ?? '') && <button type="button" className={btn.primary} onClick={() => setAdding({ path: '', env: 'prod' })}>+ {t('vaultAdd')}</button>}

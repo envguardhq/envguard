@@ -1,16 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { ALL_CUSTOMERS, NO_CUSTOMER, customerForProject, customerSlug, filterByCustomer, groupByCustomer, showCustomerPicker } from '../src/model.js';
+import { ALL_CUSTOMERS, NO_CUSTOMER, customerForProject, customerSlug, filterByCustomer, groupByCustomer, inProjects, projectOptions, projectRefs, showCustomerPicker } from '../src/model.js';
 
 const projects = [
-  { slug: 'shop', customer: { slug: 'acme', name: 'ACME' } },
-  { slug: 'blog', customer: null },
-  { slug: 'crm', customer: { slug: 'beta', name: 'Beta' } },
-  { slug: 'api', customer: { slug: 'acme', name: 'ACME' } },
+  { slug: 'shop', ref: 'acme/shop', customer: { slug: 'acme', name: 'ACME' } },
+  { slug: 'blog', ref: 'blog', customer: null },
+  { slug: 'crm', ref: 'beta/crm', customer: { slug: 'beta', name: 'Beta' } },
+  { slug: 'api', ref: 'acme/api', customer: { slug: 'acme', name: 'ACME' } },
 ];
 // GET /api/v1/vault lists the customer as a slug
 const vault = [
-  { slug: 'shop', customer: 'acme' },
-  { slug: 'blog', customer: null },
+  { slug: 'shop', ref: 'acme/shop', customer: 'acme' },
+  { slug: 'blog', ref: 'blog', customer: null },
 ];
 
 describe('filterByCustomer', () => {
@@ -30,12 +30,42 @@ describe('filterByCustomer', () => {
 
 describe('customerForProject', () => {
   it('the customer of the project from the URL', () => {
-    expect(customerForProject(projects, 'crm')).toBe('beta');
-    expect(customerForProject(vault, 'shop')).toBe('acme');
+    expect(customerForProject(projects, 'beta/crm')).toBe('beta');
+    expect(customerForProject(vault, 'acme/shop')).toBe('acme');
+    expect(customerForProject(projects, 'crm')).toBe('beta'); // an old bare-slug link
+    expect(customerForProject([...projects, { slug: 'shop', ref: 'globex/shop', customer: { slug: 'globex', name: 'Globex' } }], 'shop')).toBeNull(); // ambiguous: not guessed
   });
   it('NO_CUSTOMER for a project without a customer, null for an unknown project', () => {
     expect(customerForProject(projects, 'blog')).toBe(NO_CUSTOMER);
     expect(customerForProject(projects, 'nope')).toBeNull();
+  });
+});
+
+describe('projectOptions', () => {
+  it('under All: grouped by client name, projects without a client last; the value is the full name', () => {
+    expect(projectOptions(projects, true, 'Bez zákazníka')).toEqual([
+      { value: 'acme/shop', group: 'ACME' },
+      { value: 'acme/api', group: 'ACME' },
+      { value: 'beta/crm', group: 'Beta' },
+      { value: 'blog', group: 'Bez zákazníka' },
+    ]);
+  });
+  it('a client given as a slug (vault) is headed by the slug', () => {
+    expect(projectOptions(vault, true, 'none')).toEqual([{ value: 'acme/shop', group: 'acme' }, { value: 'blog', group: 'none' }]);
+  });
+  it('not grouped: plain full names, no group', () => {
+    expect(projectOptions(filterByCustomer(projects, 'acme'), false, 'none')).toEqual(['acme/shop', 'acme/api']);
+  });
+});
+
+describe('rows of a client’s projects (tokens, audit, approvals carry the full name)', () => {
+  it('matches the project field against the full names, not the short slugs', () => {
+    const refs = projectRefs(filterByCustomer(projects, 'acme'));
+    expect(inProjects(refs, 'acme/shop')).toBe(true);
+    expect(inProjects(refs, 'shop')).toBe(false);
+    expect(inProjects(refs, 'blog')).toBe(false);
+    expect(inProjects(refs, null)).toBe(false);
+    expect(inProjects(projectRefs(filterByCustomer(projects, NO_CUSTOMER)), 'blog')).toBe(true);
   });
 });
 

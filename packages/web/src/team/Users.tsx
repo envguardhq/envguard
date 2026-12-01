@@ -149,7 +149,7 @@ function Invite({ s, roles, onDone }: { s: Screen; roles: string[]; onDone: (ema
 
 interface GrantRow {
   id: string;
-  /** exactly one of project / customer (slugs) */
+  /** exactly one of project (its full name) / customer (its slug) */
   project: string | null;
   customer: string | null;
   env: string | null;
@@ -181,10 +181,10 @@ function Grants({ s, users }: { s: Screen; users: UserRow[] }) {
   const customerName = (slug: string) => customers.find((c) => c.slug === slug)?.name ?? slug;
 
   useEffect(() => {
-    Promise.all([api.get<{ projects: { slug: string }[] }>('/api/v1/projects'), api.get<{ customers: { slug: string; name: string }[] }>('/api/v1/customers')]).then(([p, c]) => {
-      setProjects(p.projects.map((x) => x.slug));
+    Promise.all([api.get<{ projects: { ref: string }[] }>('/api/v1/projects'), api.get<{ customers: { slug: string; name: string }[] }>('/api/v1/customers')]).then(([p, c]) => {
+      setProjects(p.projects.map((x) => x.ref));
       setCustomers([...c.customers].sort((a, b) => a.name.localeCompare(b.name)));
-      setScope((x) => x || (p.projects[0] ? PROJECT + p.projects[0].slug : c.customers[0] ? CLIENT + c.customers[0].slug : ''));
+      setScope((x) => x || (p.projects[0] ? PROJECT + p.projects[0].ref : c.customers[0] ? CLIENT + c.customers[0].slug : ''));
     }, (e: Error) => setError(e));
   }, []);
   useEffect(() => {

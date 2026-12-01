@@ -5,7 +5,7 @@ import { Select } from '../Select.js';
 import { ago, api, can, canAt, canIn } from './api.js';
 import { useProject } from './useProject.js';
 import { useCustomer } from './useCustomer.js';
-import { ALL_CUSTOMERS, filterByCustomer } from '../model.js';
+import { ALL_CUSTOMERS, filterByCustomer, inProjects, projectOptions, projectRefs } from '../model.js';
 import type { Screen } from './TeamApp.js';
 import { EnvField, ErrorText, Field, Panel, Table, btn, input, td } from './ui.js';
 
@@ -23,8 +23,9 @@ interface TokenRow {
 }
 interface Project {
   slug: string;
+  ref: string;
   latestVersion: string | null;
-  customer: { slug: string } | null;
+  customer: { slug: string; name: string } | null;
 }
 const SCOPE_HINT: Record<string, string> = {
   'manifest:read': 'scopeManifestRead',
@@ -43,8 +44,8 @@ export function Tokens({ s }: { s: Screen }) {
   const [reload, setReload] = useState(0);
   // the menu's customer: tokens of its projects (and those for no single project)
   const [customer] = useCustomer();
-  const ofCustomer = customer === ALL_CUSTOMERS ? null : new Set(filterByCustomer(projects ?? [], customer).map((p) => p.slug));
-  const mine = (r: TokenRow) => !ofCustomer || !r.project || ofCustomer.has(r.project);
+  const ofCustomer = customer === ALL_CUSTOMERS ? null : projectRefs(filterByCustomer(projects ?? [], customer));
+  const mine = (r: TokenRow) => !ofCustomer || !r.project || inProjects(ofCustomer, r.project);
 
   useEffect(() => {
     api.get<{ tokens: TokenRow[] }>('/api/v1/tokens').then((r) => setRows(r.tokens), (e: Error) => setError(e));
@@ -117,7 +118,7 @@ function NewToken({ s, projects, reload, onCreated, allowed }: { s: Screen; proj
   const [type, setType] = useState<'deploy' | 'pat'>('deploy');
   const [name, setName] = useState('');
   // UX-16: the same remembered project as Diff, Vault and Inspector
-  const [project, setProject, visible] = useProject(projects, (p) => p.latestVersion !== null);
+  const [project, setProject, visible, grouped] = useProject(projects, (p) => p.latestVersion !== null);
   const [env, setEnv] = useState('prod');
   const [scopes, setScopes] = useState<string[]>(['manifest:read', 'env:report']);
   const [days, setDays] = useState(90);
@@ -128,7 +129,7 @@ function NewToken({ s, projects, reload, onCreated, allowed }: { s: Screen; proj
   const globalManager = can(s.me, 'tokens:manage');
   const options = Object.keys(SCOPE_HINT).filter((x) => allowed.includes(x) || (!globalManager && type === 'deploy' && canAt(s.me, x, proj, ENV_SCOPES.has(x) ? env || null : null)));
   // the server's default name for the same body (manage.ts, POST /api/v1/tokens)
-  const defaultName = [type, env, proj].filter(Boolean).join('-');
+  const defaultName = [type, env, proj.split('/').pop()].filter(Boolean).join('-');
   // UX-11: the same known environments as the Vault form (snapshots ∪ vault ∪ tokens); a new token adds its own
   const [knownEnvs, setKnownEnvs] = useState<string[]>([]);
   useEffect(() => {
@@ -160,7 +161,7 @@ function NewToken({ s, projects, reload, onCreated, allowed }: { s: Screen; proj
         </Field>
         <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-3">
           <Field label={t('project')}>
-            <Select label={t('project')} className={input} mono value={proj} onChange={setProject} options={(visible ?? []).filter((p) => globalManager || canIn(s.me, 'tokens:manage', p.slug)).map((p) => p.slug)} />
+            <Select label={t('project')} className={input} mono value={proj} onChange={setProject} options={projectOptions((visible ?? []).filter((p) => globalManager || canIn(s.me, 'tokens:manage', p.ref)), grouped, t('noCustomer'))} />
           </Field>
           <EnvField label={t('environment')} newHint={t('environmentNew')} value={env} onChange={setEnv} known={knownEnvs} none={t('environmentNone')} />
         </div>

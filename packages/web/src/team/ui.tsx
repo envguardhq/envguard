@@ -4,7 +4,7 @@ import { Message, card } from '../ui.js';
 import { ApiFailure } from './api.js';
 import type { Key } from '../i18n.js';
 import type { Screen, T } from './TeamApp.js';
-import { ALL_CUSTOMERS, NO_CUSTOMER } from '../model.js';
+import { ALL_CUSTOMERS, NO_CUSTOMER, inProjects } from '../model.js';
 import { useCustomer, useCustomers } from './useCustomer.js';
 
 /** In place of an action the user may not take: who can, and the user's own role – not a silently missing button. */
@@ -24,14 +24,14 @@ export function NoProjects({ t, any }: { t: T; any: boolean }) {
  */
 export function useCustomerFilter(t: T): [string | null, ((project: string | null) => boolean) | null, ReactNode] {
   const [customer, , ready] = useCustomer();
-  const { customers, looseSlugs } = useCustomers();
+  const { customers, looseRefs } = useCustomers();
   const [off, setOff] = useState(false);
   const one = ready && customer !== ALL_CUSTOMERS && customer !== NO_CUSTOMER ? customers.find((c) => c.slug === customer) : undefined;
   const loose = ready && customer === NO_CUSTOMER;
   const keep = useMemo(() => {
-    const slugs = new Set(looseSlugs);
-    return (project: string | null) => project !== null && slugs.has(project);
-  }, [looseSlugs]);
+    const refs = new Set(looseRefs);
+    return (project: string | null) => inProjects(refs, project);
+  }, [looseRefs]);
   const chip = one || loose ? (
     <button type="button" aria-pressed={!off} onClick={() => setOff((x) => !x)} className={`min-h-10 px-3.5 rounded-full text-sm font-medium cursor-pointer ${off ? 'border border-line bg-white text-ink' : 'border-2 border-accent bg-renamed-bg text-accent'}`}>
       {t('customer')}: {one ? one.name : t('noCustomer')}

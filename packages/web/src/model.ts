@@ -1,6 +1,7 @@
 /** Pure view logic for the screens (tested in test/model.test.ts; components only render). */
 import { compareVersions, type ChangeAction } from '@envguardhq/core';
 import type { CompareResponse, CompareRow, DiffRow, ProfileInfo, ReleaseDiffResponse } from './types.js';
+import type { Option } from './Select.js';
 
 export const v = (version: string) => (version.startsWith('v') ? version : `v${version}`);
 
@@ -95,10 +96,19 @@ export function withQuery(search: string, patch: Record<string, string | null>):
   return out ? `?${out}` : '';
 }
 
-/** The project to show: the first wanted one (picked, URL, remembered) that still exists, else the first with data, else the first. */
-export function chooseProject(projects: { slug: string; hasData: boolean }[], wanted: (string | null | undefined)[]): string | null {
-  for (const w of wanted) if (w && projects.some((p) => p.slug === w)) return w;
-  return (projects.find((p) => p.hasData) ?? projects[0])?.slug ?? null;
+/**
+ * The project (its full name, `client/project` or a bare slug) to show: the first wanted one (picked, URL, remembered)
+ * that still exists, else the first with data, else the first. An old bare `shop` opens `acme/shop` while it is the only
+ * one; with several it is not guessed (the next wanted one, then the default, is used).
+ */
+export function chooseProject(projects: { ref: string; hasData: boolean }[], wanted: (string | null | undefined)[]): string | null {
+  for (const w of wanted) {
+    if (!w) continue;
+    if (projects.some((p) => p.ref === w)) return w;
+    const same = projects.filter((p) => p.ref.endsWith(`/${w}`));
+    if (same.length === 1) return same[0]!.ref;
+  }
+  return (projects.find((p) => p.hasData) ?? projects[0])?.ref ?? null;
 }
 
 /* ---------- Environment Inspector ---------- */
@@ -195,10 +205,30 @@ export function filterByCustomer<P extends HasCustomer>(projects: P[], customer:
   return customer === ALL_CUSTOMERS ? projects : projects.filter((p) => customerOf(p) === customer);
 }
 
-/** The customer of a project (NO_CUSTOMER without one), null for an unknown project – an old `?project=` link. */
-export function customerForProject(projects: (HasCustomer & { slug: string })[], project: string): string | null {
-  const p = projects.find((x) => x.slug === project);
+/** The customer of a project (NO_CUSTOMER without one), null for an unknown project – an old `?project=` link; a bare slug counts as in chooseProject. */
+export function customerForProject(projects: (HasCustomer & { ref: string })[], project: string): string | null {
+  const same = projects.filter((x) => x.ref === project);
+  const p = same[0] ?? (projects.filter((x) => x.ref.endsWith(`/${project}`)).length === 1 ? projects.find((x) => x.ref.endsWith(`/${project}`)) : undefined);
   return p ? customerOf(p) : null;
+}
+
+/** The full names of projects – what the `project` field of tokens, audit events and approvals holds. */
+export const projectRefs = (projects: { ref: string }[]): Set<string> => new Set(projects.map((p) => p.ref));
+
+/** A row's `project` (a full name) is among `refs`; a row without a project is not. */
+export const inProjects = (refs: ReadonlySet<string>, project: string | null): boolean => project !== null && refs.has(project);
+
+/**
+ * Select options of a project picker (value = the full name). Grouped (all clients): a heading per client – its name,
+ * or the slug when only that is known – then the projects without one, last; the groups are kept together.
+ */
+export function projectOptions(projects: { ref: string; customer: string | { slug: string; name: string } | null }[], grouped: boolean, noCustomer: string): Option[] {
+  if (!grouped) return projects.map((p) => p.ref);
+  const group = (p: (typeof projects)[number]) => (p.customer === null ? noCustomer : typeof p.customer === 'string' ? p.customer : p.customer.name);
+  const rank = (p: (typeof projects)[number]) => (p.customer === null ? 1 : 0);
+  return [...projects]
+    .sort((a, b) => rank(a) - rank(b) || group(a).localeCompare(group(b)))
+    .map((p) => ({ value: p.ref, group: group(p) }));
 }
 
 /** A customer slug from a typed name (= SLUG in packages/server/src/routes/manage.ts); '' when nothing is left. */

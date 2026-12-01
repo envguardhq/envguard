@@ -8,18 +8,19 @@ import { Select } from '../Select.js';
 import { api } from './api.js';
 import type { Screen } from './TeamApp.js';
 import { NoProjects } from './ui.js';
+import { projectOptions } from '../model.js';
 import { replaceQuery, useProject } from './useProject.js';
 
 const PROFILES = [{ name: 'prod', env: 'prod', confirm: true }];
 
 interface ProjectList {
-  projects: { slug: string; name: string; latestVersion: string | null; customer: { slug: string } | null }[];
+  projects: { slug: string; ref: string; name: string; latestVersion: string | null; customer: { slug: string; name: string } | null }[];
 }
 
 export function TeamDiff({ s }: { s: Screen }) {
   const { t } = s;
   const [projects, setProjects] = useState<ProjectList['projects'] | null>(null);
-  const [project, setProject, visible] = useProject(projects, (p) => p.latestVersion !== null, () => replaceQuery({ from: null, to: null }));
+  const [project, setProject, visible, grouped] = useProject(projects, (p) => p.latestVersion !== null, () => replaceQuery({ from: null, to: null }));
   const [info, setInfo] = useState<Info | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -73,7 +74,7 @@ export function TeamDiff({ s }: { s: Screen }) {
               replaceQuery({ from: null, to: null }); // versions of the previous project
               setProject(x);
             }}
-            options={visible.map((p) => p.slug)}
+            options={projectOptions(visible, grouped, t('noCustomer'))}
             mono
             className="min-w-40 min-h-11 px-3.5 rounded-[10px] bg-white text-[15px] font-semibold text-ink border border-[#D0D5DD]"
           />

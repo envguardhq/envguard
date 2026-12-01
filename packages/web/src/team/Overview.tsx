@@ -5,7 +5,7 @@
  */
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { Badge, card, Message, PageHeader, Loader } from '../ui.js';
-import { ALL_CUSTOMERS, NO_CUSTOMER, customerSlug, filterByCustomer, groupByCustomer } from '../model.js';
+import { ALL_CUSTOMERS, NO_CUSTOMER, customerSlug, filterByCustomer, groupByCustomer, inProjects, projectRefs } from '../model.js';
 import { Select } from '../Select.js';
 import { ApiFailure, ago, api, can } from './api.js';
 import { auditTitle, type AuditEvent } from './Audit.js';
@@ -15,6 +15,8 @@ import { reloadCustomers, useCustomer, useCustomers, type Customer } from './use
 
 interface Project {
   slug: string;
+  /** the full name `client/project` (a bare slug without a client) – what identifies the project */
+  ref: string;
   name: string;
   customer: { slug: string; name: string } | null;
   versions: number;
@@ -81,16 +83,16 @@ export function Overview({ s }: { s: Screen }) {
     reloadCustomers();
   };
   const one = customer !== ALL_CUSTOMERS && customer !== NO_CUSTOMER ? customer : null;
-  const { looseSlugs } = useCustomers();
+  const { looseRefs } = useCustomers();
 
   useEffect(() => {
     api.get<{ projects: Project[] }>('/api/v1/projects').then((r) => setProjects(r.projects), (e: Error) => setError(e.message));
   }, [me, reload]);
   useEffect(() => {
     // "no client": the server has no such filter – a longer page, filtered here by the projects without a client
-    const loose = customer === NO_CUSTOMER ? new Set(looseSlugs) : null;
+    const loose = customer === NO_CUSTOMER ? new Set(looseRefs) : null;
     let live = true; // an answer for the previous client must not overwrite this one
-    if (can(me, 'audit:read')) api.get<{ events: AuditEvent[] }>(`/api/v1/audit?limit=${loose ? 200 : 6}${one ? `&customer=${encodeURIComponent(one)}` : ''}`).then((r) => live && setEvents(r.events.filter((e) => !loose || (e.project !== null && loose.has(e.project))).slice(0, 6)), () => {});
+    if (can(me, 'audit:read')) api.get<{ events: AuditEvent[] }>(`/api/v1/audit?limit=${loose ? 200 : 6}${one ? `&customer=${encodeURIComponent(one)}` : ''}`).then((r) => live && setEvents(r.events.filter((e) => !loose || inProjects(loose, e.project)).slice(0, 6)), () => {});
     if (can(me, 'tokens:manage')) {
       api.get<{ tokens: TokenRow[] }>('/api/v1/tokens').then((r) => {
         const soon = Date.now() + 30 * 86_400_000;
@@ -100,22 +102,22 @@ export function Overview({ s }: { s: Screen }) {
     return () => {
       live = false;
     };
-  }, [me, reload, one, customer, looseSlugs]);
+  }, [me, reload, one, customer, looseRefs]);
 
   if (error) return <Message title={t('errorTitle')} text={error} />;
   if (!projects) return <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} />;
   const shown = filterByCustomer(projects, customer);
-  const slugs = new Set(shown.map((p) => p.slug));
+  const refs = projectRefs(shown);
   // all customers: grouped under the customer's name (from the projects themselves), without a customer last
   const groups =
     customer === ALL_CUSTOMERS && projects.some((p) => p.customer)
       ? groupByCustomer(projects, [...new Map(projects.flatMap((p) => (p.customer ? [[p.customer.slug, p.customer] as const] : []))).values()])
       : [{ customer: null, projects: shown }];
   const card_ = (p: Project) => (
-    <article key={p.slug} className={`${card} p-5 flex flex-col gap-3`} data-testid={`project-${p.slug}`}>
+    <article key={p.ref} className={`${card} p-5 flex flex-col gap-3`} data-testid={`project-${p.ref}`}>
       <div className="flex items-start justify-between gap-2">
         <div>
-          <h2 className="m-0 font-mono text-[17px] font-semibold">{p.slug}</h2>
+          <h2 className="m-0 font-mono text-[17px] font-semibold">{p.ref}</h2>
           <p className="m-0 mt-1 text-[13px] text-ink-2">
             {p.latestVersion ? <>{t('latestManifest')} <strong className="font-mono text-ink">v{p.latestVersion}</strong></> : t('noManifestYet')}
           </p>
@@ -126,19 +128,19 @@ export function Overview({ s }: { s: Screen }) {
       {(p.customer || customers.length > 0) && (
         <div className="flex items-center justify-between gap-2 text-[13px] text-ink-2">
           <span className="min-w-0 truncate">{p.customer ? t('projectCustomer', { name: p.customer.name }) : t('noCustomer')}</span>
-          {manage && moving !== p.slug && (
-            <button type="button" className={`${btn.secondary} shrink-0 min-h-9 px-3 text-[13px]`} onClick={() => setMoving(p.slug)}>
+          {manage && moving !== p.ref && (
+            <button type="button" className={`${btn.secondary} shrink-0 min-h-9 px-3 text-[13px]`} onClick={() => setMoving(p.ref)}>
               {t('moveProject')}
             </button>
           )}
         </div>
       )}
-      {moving === p.slug && <MoveProject s={s} project={p} customers={customers} onCancel={() => setMoving(null)} onDone={() => { setMoving(null); changed(); }} />}
+      {moving === p.ref && <MoveProject s={s} project={p} customers={customers} onCancel={() => setMoving(null)} onDone={() => { setMoving(null); changed(); }} />}
       <p className="m-0 text-[13px] text-ink-2 border-t border-line-2 pt-3">
         {p.lastPublishedAt ? t('lastPublish', { when: ago(p.lastPublishedAt, lang) }) : t('publishHint')}
       </p>
       {p.versions > 1 && (
-        <button type="button" className="min-h-10 rounded-[10px] border-0 bg-renamed-bg text-renamed text-sm font-semibold cursor-pointer" onClick={() => go(`/diff?project=${encodeURIComponent(p.slug)}`)}>
+        <button type="button" className="min-h-10 rounded-[10px] border-0 bg-renamed-bg text-renamed text-sm font-semibold cursor-pointer" onClick={() => go(`/diff?project=${encodeURIComponent(p.ref)}`)}>
           {t('openReleaseDiff')}
         </button>
       )}
@@ -176,7 +178,7 @@ export function Overview({ s }: { s: Screen }) {
             <Panel title={t('expiringTokens')}>
               <div className="px-5 pb-5 flex flex-col gap-2">
                 {!expiring.length && <span className="text-sm text-ink-2">{t('noExpiring')}</span>}
-                {expiring.filter((x) => customer === ALL_CUSTOMERS || !x.project || slugs.has(x.project)).map((x) => (
+                {expiring.filter((x) => customer === ALL_CUSTOMERS || !x.project || inProjects(refs, x.project)).map((x) => (
                   <div key={x.id} className="flex justify-between text-sm">
                     <span className="font-mono">{x.name}</span>
                     <Badge tone="removed">{ago(x.expiresAt, lang)}</Badge>
@@ -327,7 +329,7 @@ function MoveProject({ s, project, customers, onCancel, onDone }: { s: Screen; p
     ...(project.customer ? [{ value: NO_CUSTOMER, label: t('noCustomer') }] : []),
     ...customerOptions(t, customers).filter((o) => o.value && o.value !== project.customer?.slug),
   ];
-  const path = `/api/v1/projects/${encodeURIComponent(project.slug)}`;
+  const path = `/api/v1/projects/${encodeURIComponent(project.ref)}`;
   useEffect(() => {
     setImpact(null);
     setError(null);
@@ -343,8 +345,8 @@ function MoveProject({ s, project, customers, onCancel, onDone }: { s: Screen; p
     s.run(() => api.patch(path, { customer: target || null })).then(onDone, (e: Error) => setError(e));
   };
   return (
-    <div role="group" aria-label={t('moveProjectTitle', { slug: project.slug })} className="flex flex-col gap-2.5 bg-changed-bg border border-[#FEDF89] rounded-[10px] p-3 text-sm text-ink">
-      <strong className="font-semibold">{t('moveProjectTitle', { slug: project.slug })}</strong>
+    <div role="group" aria-label={t('moveProjectTitle', { slug: project.ref })} className="flex flex-col gap-2.5 bg-changed-bg border border-[#FEDF89] rounded-[10px] p-3 text-sm text-ink">
+      <strong className="font-semibold">{t('moveProjectTitle', { slug: project.ref })}</strong>
       <Select label={t('moveTarget')} value={to} onChange={setTo} options={options} placeholder={t('moveTargetPick')} className="min-h-10 px-3 rounded-lg border border-[#D0D5DD] bg-white text-sm text-ink" />
       {to && <span aria-live="polite" className="font-semibold text-changed">{impact ? t('moveImpact', { ...impact }) : t('moveImpactLoading')}</span>}
       <span className="text-[13px] text-ink-2">{t('moveImpactText')}</span>

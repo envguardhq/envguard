@@ -1,7 +1,7 @@
 /** Schema Inspector in team mode: manifests from the registry, redacted in the browser (the server returns them raw). */
 import { compareVersions, parseManifest, redactSensitiveDefaults, type Manifest } from '@envguardhq/core';
 import { useEffect, useState } from 'react';
-import { v } from '../model.js';
+import { projectOptions, v } from '../model.js';
 import { SchemaInspector } from '../SchemaInspector.js';
 import { Select } from '../Select.js';
 import { Loader, Message, PageHeader } from '../ui.js';
@@ -11,7 +11,7 @@ import { NoProjects } from './ui.js';
 import { replaceQuery, useProject } from './useProject.js';
 
 interface ProjectList {
-  projects: { slug: string; name: string; latestVersion: string | null; customer: { slug: string } | null }[];
+  projects: { slug: string; ref: string; name: string; latestVersion: string | null; customer: { slug: string; name: string } | null }[];
 }
 interface Loaded {
   project: string;
@@ -36,7 +36,7 @@ export function TeamSchema({ s }: { s: Screen }) {
     setSelected(null);
     setData(null);
   };
-  const [project, setProject, visible] = useProject(projects, () => true, reset);
+  const [project, setProject, visible, grouped] = useProject(projects, () => true, reset);
   const cache = useState(() => new Map<string, Promise<Manifest>>())[0];
 
   useEffect(() => {
@@ -125,7 +125,7 @@ export function TeamSchema({ s }: { s: Screen }) {
         reset();
         setProject(x);
       }}
-      options={visible.map((p) => p.slug)}
+      options={projectOptions(visible, grouped, t('noCustomer'))}
       mono
       className="min-w-40 min-h-11 px-3.5 rounded-[10px] bg-white text-[15px] font-semibold text-ink border border-[#D0D5DD]"
     />

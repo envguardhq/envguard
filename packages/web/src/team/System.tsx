@@ -83,7 +83,7 @@ interface VaultInfo {
   backupMethod: string | null;
   confirmedAt: string | null;
   lastRecoveryTestAt: string | null;
-  projects: { slug: string; enabled: boolean }[];
+  projects: { ref: string; enabled: boolean }[];
 }
 
 const LICENSE_TONE = { none: 'neutral', invalid: 'removed', valid: 'added', grace: 'changed', expired: 'removed' } as const;
@@ -205,7 +205,7 @@ function VaultCard({ s }: { s: Screen }) {
         )}
         <span className="mt-4 text-sm font-semibold">{t('vaultProjects')}</span>
         {v.projects.map((p) => (
-          <Row key={p.slug} label={p.slug}>{p.enabled ? '✓' : '—'}</Row>
+          <Row key={p.ref} label={p.ref}>{p.enabled ? '✓' : '—'}</Row>
         ))}
         <span className="mt-3 text-xs text-ink-2">{t('vaultRotationLater')}</span>
       </div>

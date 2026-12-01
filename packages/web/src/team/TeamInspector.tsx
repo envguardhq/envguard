@@ -6,7 +6,7 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { isSensitive, parseManifest, type Manifest } from '@envguardhq/core';
-import { pickEnvs, snapshotRows, syncCommand, type SnapshotItem } from '../model.js';
+import { pickEnvs, projectOptions, snapshotRows, syncCommand, type SnapshotItem } from '../model.js';
 import { Badge, Message, PageHeader, Loader } from '../ui.js';
 import { Select } from '../Select.js';
 import { ago, api } from './api.js';
@@ -32,14 +32,15 @@ interface Snapshot {
 
 interface ProjectRow {
   slug: string;
+  ref: string;
   latestVersion: string | null;
-  customer: { slug: string } | null;
+  customer: { slug: string; name: string } | null;
 }
 
 export function TeamInspector({ s }: { s: Screen }) {
   const { t, lang } = s;
   const [projects, setProjects] = useState<ProjectRow[] | null>(null);
-  const [project, setProject, visible] = useProject(projects, (p) => p.latestVersion !== null);
+  const [project, setProject, visible, grouped] = useProject(projects, (p) => p.latestVersion !== null);
   const [envs, setEnvs] = useState<EnvRow[] | null>(null);
   const [left, setLeft] = useState('');
   const [right, setRight] = useState('');
@@ -63,7 +64,7 @@ export function TeamInspector({ s }: { s: Screen }) {
       setLeft(l);
       setRight(rt);
     }, (e: Error) => live && setError(e.message));
-    const latest = projects?.find((p) => p.slug === project)?.latestVersion;
+    const latest = projects?.find((p) => p.ref === project)?.latestVersion;
     if (latest) {
       fetch(`/api/v1/projects/${encodeURIComponent(project)}/manifests/${encodeURIComponent(latest)}`, { credentials: 'same-origin' })
         .then((r) => r.text())
@@ -121,7 +122,7 @@ export function TeamInspector({ s }: { s: Screen }) {
           {visible.length > 1 && (
             <label className="flex flex-col gap-1.5 text-xs font-semibold text-ink-2">
               {t('project')}
-              <Select label={t('project')} className={`${input} w-auto min-w-40 font-semibold`} mono value={project ?? ''} onChange={setProject} options={visible.map((p) => p.slug)} />
+              <Select label={t('project')} className={`${input} w-auto min-w-40 font-semibold`} mono value={project ?? ''} onChange={setProject} options={projectOptions(visible, grouped, t('noCustomer'))} />
             </label>
           )}
           {envs.length > 1 && pick(left, right, setLeft, setRight, t('inspLeft'))}

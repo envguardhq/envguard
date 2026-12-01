@@ -129,12 +129,25 @@ describe('URL state', () => {
     expect(withQuery('', { project: 'shop backend' })).toBe('?project=shop+backend');
   });
   it('chooses the project', () => {
-    const ps = [{ slug: 'empty', hasData: false }, { slug: 'shop', hasData: true }];
-    expect(chooseProject(ps, [null, 'empty', 'shop'])).toBe('empty'); // the URL wins, even when empty
-    expect(chooseProject(ps, [null, 'gone', 'shop'])).toBe('shop'); // then the remembered one
-    expect(chooseProject(ps, ['gone', undefined])).toBe('shop'); // else the first with data
-    expect(chooseProject([{ slug: 'a', hasData: false }], [])).toBe('a');
+    const ps = [{ ref: 'empty', hasData: false }, { ref: 'acme/shop', hasData: true }];
+    expect(chooseProject(ps, [null, 'empty', 'acme/shop'])).toBe('empty'); // the URL wins, even when empty
+    expect(chooseProject(ps, [null, 'gone', 'acme/shop'])).toBe('acme/shop'); // then the remembered one
+    expect(chooseProject(ps, ['gone', undefined])).toBe('acme/shop'); // else the first with data
+    expect(chooseProject([{ ref: 'a', hasData: false }], [])).toBe('a');
     expect(chooseProject([], ['a'])).toBe(null);
+  });
+  it('an old bare slug (link, localStorage) opens its client project while it is unambiguous', () => {
+    const ps = [{ ref: 'acme/shop', hasData: false }, { ref: 'blog', hasData: true }];
+    expect(chooseProject(ps, ['shop'])).toBe('acme/shop');
+    expect(chooseProject(ps, [null, 'shop', 'blog'])).toBe('acme/shop');
+    expect(chooseProject(ps, ['hop'])).toBe('blog'); // not a suffix match of a name part
+    expect(chooseProject([{ ref: 'acme/blog', hasData: false }, { ref: 'blog', hasData: false }], ['blog'])).toBe('blog'); // exact wins
+  });
+  it('an ambiguous bare slug is not guessed: the next wanted one, else the first with data', () => {
+    const ps = [{ ref: 'acme/shop', hasData: false }, { ref: 'globex/shop', hasData: true }, { ref: 'blog', hasData: false }];
+    expect(chooseProject(ps, ['shop'])).toBe('globex/shop');
+    expect(chooseProject(ps, ['shop', 'blog'])).toBe('blog');
+    expect(chooseProject(ps, ['globex/shop', 'acme/shop'])).toBe('globex/shop');
   });
 });
 
