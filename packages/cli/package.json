@@ -1,6 +1,6 @@
 {
   "name": "@envguardhq/cli",
-  "version": "1.1.4",
+  "version": "1.1.5",
   "license": "AGPL-3.0-only",
   "description": "EnvGuard CLI – keep your .env in sync with every release: schema in code, immutable manifest per version, safe check & sync at deploy time.",
   "keywords": [
