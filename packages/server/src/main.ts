@@ -13,7 +13,7 @@
  * ENVGUARD_TRUST_PROXY=1 behind a reverse proxy that sets X-Forwarded-For (client IP for sessions and rate limits).
  * Enterprise build only (ee/server): ENVGUARD_LICENSE, else ENVGUARD_LICENSE_FILE or <ENVGUARD_DATA_DIR>/license.key. Exit codes: 0 OK, 1 error, 2 usage.
  */
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
 import { assertBareNameFree, createProject, defaultOrganization, findCustomer, lockProjectNames, resolveProject } from './admin.js';
 import { PROJECT_SLUG, parseProjectRef } from '@envguardhq/core';
@@ -290,7 +290,7 @@ export async function main(argv: string[], io: ServerIo, extension?: ServerExten
         await conn.db.insert(auditEvents).values({ organizationId, occurredAt: io.now(), actorType: 'system', action: 'vault.kms_wrap', key: `${r.provider} ${r.keyRef}` });
         io.stdout(`Root key wrapped with ${wrapper.describe()}.\n`);
         io.stdout(`Organization ID: ${organizationId} (AWS IAM condition kms:EncryptionContext:organization_id)\n`);
-        if (r.from !== 'kms' && provider instanceof FileKeyProvider) io.stdout(`The key file ${provider.path} is no longer needed – delete it so the KMS is the only way to unlock; EnvGuard never deletes it.\n`);
+        if (provider instanceof FileKeyProvider && existsSync(provider.path)) io.stdout(`The key file ${provider.path} is no longer needed – delete it so the KMS is the only way to unlock; EnvGuard never deletes it.\n`);
       } finally {
         await conn.close();
       }

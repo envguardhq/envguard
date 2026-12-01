@@ -296,7 +296,8 @@ describe('envguard-server', () => {
     const rootB64 = readFileSync(keyFile, 'utf8').trim();
     const everything = h.out.join('') + h.err.join('') + JSON.stringify((await h.pg.query('select * from audit_events')).rows);
     for (const secret of [bundle, rootB64, ...blobs]) expect(everything).not.toContain(secret);
-    // a second run (a KMS vault gets a new wrapper) needs no key-file note
+    // a second run (a KMS vault gets a new wrapper) with the key file gone needs no key-file note
+    unlinkSync(keyFile);
     expect(await h.run('kms-wrap')).toBe(0);
     expect(h.out.join('')).not.toContain('no longer needed');
   });
@@ -367,6 +368,20 @@ describe('envguard-server', () => {
     expect(h.out.join('')).toContain('The root key in place already matches this database.');
     expect(h.out.join('')).toContain('The vault now unlocks from the key file; run envguard-server kms-wrap to wrap it with KMS again.');
     expect(w.calls.unwrap).toBe(calls);
+  });
+
+  it('kms-wrap after recover on a KMS vault still asks to delete the key file recover wrote', async () => {
+    const h = await harness();
+    const w = fakeWrapper();
+    const { bundle, keyFile } = await bundleVault(h, 'kms', w);
+    h.setExtension(enterprise(w));
+    h.setStdin(bundle);
+    expect(await h.run('recover')).toBe(0);
+    expect(existsSync(keyFile)).toBe(true);
+    expect(await h.run('kms-wrap')).toBe(0);
+    expect(h.out.join('')).toContain(`The key file ${keyFile} is no longer needed – delete it so the KMS is the only way to unlock; EnvGuard never deletes it.`);
+    expect(existsSync(keyFile)).toBe(true);
+    expect(h.out.join('') + h.err.join('')).not.toContain(readFileSync(keyFile, 'utf8').trim());
   });
 
   it('serve names the KMS next to the vault root key', async () => {
