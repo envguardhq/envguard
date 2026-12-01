@@ -4,6 +4,7 @@
  * nonce, expiry, auth_time) are done by openid-client – JWT verification is the one place outside libsodium, as with
  * passkeys (@simplewebauthn). An account is found by (provider, sub) only; linking by e-mail is an explicit setting.
  */
+import { PROJECT_SLUG } from '@envguardhq/core';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
@@ -480,7 +481,7 @@ export function ssoRoutes(app: Hono<Env>, ctx: AppCtx, opts: SsoOptions = {}) {
     }
     if (has('roleMap')) {
       const m = b.roleMap;
-      const isCustomer = (v: unknown) => v === undefined || v === null || (typeof v === 'string' && v.length <= 100);
+      const isCustomer = (v: unknown) => v === undefined || v === null || v === '' || (typeof v === 'string' && PROJECT_SLUG.test(v)); // a slug only: a NUL never reaches SQL
       if (!Array.isArray(m) || m.length > 100 || m.some((r) => !r || typeof r.group !== 'string' || !r.group || r.group.length > 200 || !(GRANT_ROLES as readonly string[]).includes(r.role) || !isCustomer(r.customer))) {
         throw bad('roleMap', `up to 100 rules { group, role: ${GRANT_ROLES.join(' | ')}, customer?: slug }`);
       }

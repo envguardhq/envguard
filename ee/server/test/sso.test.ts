@@ -414,7 +414,7 @@ describe('SSO configuration', () => {
   it('validates input; the client secret is sealed and never returned; changes are audited; expired licence = read-only', async () => {
     const w = await world();
     await w.reauth();
-    for (const [field, value] of [['issuer', 'http://idp.test'], ['issuer', 'https://u:p@idp.test'], ['slug', 'Corp!'], ['roleMap', [{ group: 'x', role: 'admin' }]], ['defaultRole', 'admin']] as const) {
+    for (const [field, value] of [['issuer', 'http://idp.test'], ['issuer', 'https://u:p@idp.test'], ['slug', 'Corp!'], ['roleMap', [{ group: 'x', role: 'admin' }]], ['roleMap', [{ group: 'x', role: 'viewer', customer: 'a\u0000b' }]], ['roleMap', [{ group: 'x', role: 'viewer', customer: 'Acme' }]], ['defaultRole', 'admin']] as const) {
       const r = await w.ab.req('POST', '/api/v1/sso/providers', { slug: 'x2', name: 'X', issuer: 'https://x.test', clientId: 'c', clientSecret: 's', [field]: value });
       expect(r.json, `${field}=${JSON.stringify(value)}`).toMatchObject({ code: 'sso_field_invalid', field });
     }
