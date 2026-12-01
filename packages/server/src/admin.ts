@@ -65,14 +65,21 @@ export async function resolveProject(db: Db, organizationId: string, ref: string
   return rows.length > 1 ? 'ambiguous' : undefined;
 }
 
+/** A bare name several clients use; only for a caller who sees every project. The clients are never named. */
+export const projectAmbiguous = (ref: string) => fail(409, `Project ${ref} exists for several clients; use <client>/${ref}`, { code: 'project_ambiguous' });
+
 /**
- * resolveProject without a token binding; an ambiguous name is not found. A caller without the global permission
- * (`global` false: a grant only) must give the full name – a bare-name alias is not found either, so the answer never
- * depends on projects of other clients.
+ * resolveProject without a token binding; an ambiguous bare name is 409 project_ambiguous. A caller without the global
+ * permission (`global` false: a grant only) must give the full name – a bare-name alias, ambiguous or not, is not
+ * found, so the answer never depends on projects of other clients.
  */
 export async function findProject(db: Db, organizationId: string, ref: string, global = true): Promise<FoundProject | undefined> {
   const p = await resolveProject(db, organizationId, ref);
-  return p === 'ambiguous' || (!global && p?.viaAlias) ? undefined : p;
+  if (p === 'ambiguous') {
+    if (global) throw projectAmbiguous(ref);
+    return undefined;
+  }
+  return !global && p?.viaAlias ? undefined : p;
 }
 
 /** A project without a client may not take a slug client projects use (the bare name is their alias); a moved project does not block itself. */

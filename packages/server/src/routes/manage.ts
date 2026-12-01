@@ -2,7 +2,7 @@
 import { and, count, desc, eq, gte, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { ROLE_PERMISSIONS, hashPassword, removePasskeys, revokeSessions, ssoEnforced, ssoRequired, temporaryPassword } from '../auth.js';
-import { assertBareNameFree, createProject, findCustomer, findProject, lockProjectNames, projectRefSql, resolveProject } from '../admin.js';
+import { assertBareNameFree, createProject, findCustomer, findProject, lockProjectNames, projectAmbiguous, projectRefSql, resolveProject } from '../admin.js';
 import { AUDIT_ACTIONS, ROLES, SCOPES, auditEvents, customers, manifests, passkeys, projects, sessions, snapshots, tokens, users, vaultValues, type Role, type Scope } from '../db/schema.js';
 import { ENV, UUID, fail, isUniqueViolation, type AppCtx, type Ctx, type Env } from '../http.js';
 import { createToken, type TokenType } from '../tokens.js';
@@ -214,7 +214,7 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
   const projectOf = async (c: Ctx, organizationId: string) => {
     const ref = c.req.param('p') ?? '';
     const found = await resolveProject(db, organizationId, ref);
-    if (found === 'ambiguous') throw fail(409, `Project ${ref} exists for several clients; use <client>/${ref}`, { code: 'project_ambiguous' });
+    if (found === 'ambiguous') throw projectAmbiguous(ref);
     const [p] = found ? await projectRows(organizationId, found.id) : [];
     if (!p) throw fail(404, 'Project not found', { code: 'project_not_found' });
     c.header('EnvGuard-Project', p.ref);

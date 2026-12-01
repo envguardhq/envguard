@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import sodium from 'libsodium-wrappers';
 import { and, eq } from 'drizzle-orm';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { auditEvents, customers, roleGrants, tokens, users } from '../../../packages/server/src/db/schema.js';
+import { auditEvents, customers, projects, roleGrants, tokens, users } from '../../../packages/server/src/db/schema.js';
 import type { EditionInfo, ServerExtension } from '../../../packages/server/src/edition.js';
 import { setup } from '../../../packages/server/test/helpers.js';
 import { admin, browser, code } from '../../../packages/server/test/session.js';
@@ -240,6 +240,18 @@ describe('customer grants and role none', () => {
     expect((await w.vb.req('GET', '/api/v1/projects/acme%2Fshop/manifests')).status).toBe(403);
     const audit = (await w.db.select().from(auditEvents).where(eq(auditEvents.targetId, w.viewerId))).filter((e) => e.action.startsWith('grant.'));
     expect(audit.map((e) => [e.action, e.projectId, e.customerId !== null, e.fromVersion, e.toVersion])).toEqual([['grant.set', null, true, null, 'viewer'], ['grant.remove', null, true, 'viewer', null]]);
+  });
+
+  it('a bare project name shared by two clients is 409 project_ambiguous (no client names); the full name works', async () => {
+    const w = await world();
+    await w.acme();
+    const [g] = await w.db.insert(customers).values({ organizationId: w.org, slug: 'globex', name: 'Globex' }).returning({ id: customers.id });
+    const gshop = await w.createProject('shop', w.org);
+    await w.db.update(projects).set({ customerId: g!.id }).where(eq(projects.id, gshop.id));
+    const r = await w.grant({ project: 'shop', role: 'viewer' });
+    expect(r).toMatchObject({ status: 409, json: { code: 'project_ambiguous' } });
+    expect(JSON.stringify(r.json)).not.toMatch(/acme|globex/i);
+    expect((await w.grant({ project: 'globex/shop', role: 'viewer' })).json).toMatchObject({ project: 'globex/shop', changed: true });
   });
 
   it('manual and sso grant on one scope', async () => {

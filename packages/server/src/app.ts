@@ -11,7 +11,7 @@ import { Hono } from 'hono';
 import { getCookie } from 'hono/cookie';
 import { HTTPException } from 'hono/http-exception';
 import { REAUTH_MS, SESSION_COOKIE, safeEqual, sessionPrincipal, type Principal } from './auth.js';
-import { resolveProject } from './admin.js';
+import { projectAmbiguous, resolveProject } from './admin.js';
 import { ensureAuditPartitions } from './db/audit-partitions.js';
 import type { Db } from './db/client.js';
 import type { SqlClient } from './db/migrate.js';
@@ -133,7 +133,7 @@ export function createApp(opts: AppOptions) {
       // no project names to probe without access: a project-bound token meets the same 403 for another project and for a missing one
       const wrongProject = () => fail(403, 'Token is not valid for this project', { code: 'token_wrong_project' });
       // ambiguous is only a bare name (valid slug) of a global caller; the clients are never named
-      if (p === 'ambiguous') throw principal.projectId ? wrongProject() : fail(409, `Project ${ref} exists for several clients; use <client>/${ref}`, { code: 'project_ambiguous' });
+      if (p === 'ambiguous') throw principal.projectId ? wrongProject() : projectAmbiguous(ref);
       if (!p) throw principal.projectId ? wrongProject() : global ? fail(404, 'Project not found', { code: 'project_not_found' }) : refuse();
       if (principal.projectId && principal.projectId !== p.id) throw wrongProject();
       const grants: Grant[] = grantsApply ? await loadGrants(db, principal.organizationId, principal.id, p.id) : [];

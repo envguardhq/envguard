@@ -272,6 +272,21 @@ describe('the full name in outputs, project creation and the move', () => {
     expect(await w.b.req('GET', '/api/v1/projects/x/move-preview')).toMatchObject({ status: 409, json: { code: 'project_ambiguous' } });
   });
 
+  it('a bare name shared by two clients is 409 project_ambiguous on POST /tokens and /audit?project= too (global caller), without client names', async () => {
+    const w = await world();
+    await w.add('shop', w.globex);
+    await w.reauth();
+    for (const r of [
+      await w.b.req('POST', '/api/v1/tokens', { type: 'deploy', project: 'shop', env: 'prod', scopes: ['manifest:read'] }),
+      await w.b.req('GET', '/api/v1/audit?project=shop'),
+    ]) {
+      expect(r).toMatchObject({ status: 409, json: { code: 'project_ambiguous', error: 'Project shop exists for several clients; use <client>/shop' } });
+      expect(JSON.stringify(r.json)).not.toMatch(/acme|globex/);
+    }
+    expect((await w.b.req('GET', '/api/v1/audit?project=nope')).json.code).toBe('project_not_found');
+    expect((await w.b.req('GET', '/api/v1/audit?project=globex%2Fshop')).status).toBe(200);
+  });
+
   it('a token created without a name is named after the short project slug, not client/project', async () => {
     const w = await world();
     await w.reauth();
