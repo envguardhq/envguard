@@ -449,10 +449,10 @@ describe('injection through names', () => {
     for (const slug of ["acme' or '1'='1", 'acm_', 'acm%', '%']) expect(await findCustomer(t.db, org, slug), slug).toBeUndefined();
   });
 
-  // FINDING (Low, NS-2): a NUL byte in a client slug reaches PostgreSQL as a text parameter ("invalid byte sequence for
-  // encoding UTF8: 0x00") and answers 500 instead of 404 customer_not_found: findCustomer does not check the slug format
-  // (resolveProject does, through parseProjectRef). Observed 500 on all five below; ?project= is fine (404).
-  it.fails('a NUL in a client slug answers 4xx, never 500 (move-preview, POST/PATCH project, audit ?customer=, PATCH customer)', async () => {
+  // NS-2 (fixed): a NUL byte in a client slug reached PostgreSQL as a text parameter ("invalid byte sequence for
+  // encoding UTF8: 0x00") and answered 500. findCustomer now checks the slug format first (as resolveProject does,
+  // through parseProjectRef), so an invalid slug is a missing client.
+  it('a NUL in a client slug answers 4xx, never 500 (move-preview, POST/PATCH project, audit ?customer=, PATCH customer)', async () => {
     const w = await world();
     await w.reauth();
     const statuses = [

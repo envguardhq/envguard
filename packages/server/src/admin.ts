@@ -1,6 +1,6 @@
 /** Setup operations used by `envguard-server create-project` / `create-token` (before users and the admin UI exist). */
 import { randomBytes } from 'node:crypto';
-import { parseProjectRef } from '@envguardhq/core';
+import { PROJECT_SLUG, parseProjectRef } from '@envguardhq/core';
 import { and, asc, eq, isNotNull, ne, sql } from 'drizzle-orm';
 import type { Db } from './db/client.js';
 import { customers, organizations, projects } from './db/schema.js';
@@ -86,6 +86,7 @@ export async function assertBareNameFree(db: Db, organizationId: string, slug: s
 }
 
 export async function findCustomer(db: Db, organizationId: string, slug: string) {
+  if (!PROJECT_SLUG.test(slug)) return undefined; // a client slug has the project slug's form; anything else (a NUL too) is no client
   const [row] = await db
     .select({ id: customers.id, slug: customers.slug, name: customers.name })
     .from(customers)
