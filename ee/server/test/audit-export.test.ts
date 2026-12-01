@@ -115,6 +115,25 @@ describe('audit export (SIEM webhook)', () => {
     expect(events.map((e) => [e.action, e.project, e.customer]).sort()).toEqual([['grant.set', null, 'acme'], ['project.create', null, null], ['publish', 'shop', 'acme']]);
   });
 
+  it('same-slug projects of two clients tell apart by customer even when the event names no client', async () => {
+    const w = await world();
+    await w.b.req('POST', '/api/v1/audit/exports', { name: 'SIEM', url: 'https://siem.test/hook' });
+    const at = new Date(w.clock.now.getTime() + 1000);
+    await w.ctx().prepareAudit(at);
+    for (const slug of ['acme', 'globex']) {
+      const [cu] = await w.db.insert(customers).values({ organizationId: w.org, slug, name: slug }).returning({ id: customers.id });
+      // the bare-name rule lives in the API; the raw DB allows two `shop` rows in different clients
+      const p = await w.createProject(`tmp-${slug}`, w.org);
+      await w.db.update(projects).set({ slug: 'shop', customerId: cu!.id }).where(eq(projects.id, p.id));
+      // an ordinary event: vault.reveal sets no customerId
+      await w.ctx().audit({ organizationId: w.org, actorType: 'user', actorId: null, action: 'vault.reveal', projectId: p.id, env: 'prod', key: 'K', occurredAt: at });
+    }
+    w.clock.now = new Date(at.getTime() + 61_000);
+    expect(await w.deliver()).toBe(2);
+    const events = JSON.parse(w.rcv.got.at(-1)!.body).events as { action: string; project: string | null; customer: string | null }[];
+    expect(events.map((e) => [e.action, e.project, e.customer]).sort()).toEqual([['vault.reveal', 'shop', 'acme'], ['vault.reveal', 'shop', 'globex']]);
+  });
+
   it('deleting a client: customer.delete and the grant.remove rows carry its slug in key (customer is gone by then)', async () => {
     const w = await world();
     await w.b.req('POST', '/api/v1/audit/exports', { name: 'SIEM', url: 'https://siem.test/hook' });

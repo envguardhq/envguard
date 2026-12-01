@@ -7,7 +7,8 @@
 import { createHmac } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
-import { and, asc, eq, gt, lte, or } from 'drizzle-orm';
+import { and, asc, eq, gt, lte, or, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import type { Hono } from 'hono';
 import sodium from 'libsodium-wrappers';
 import { UUID, auditEvents, auditExports, customers, fail, open, projects, seal, users, uuidv7, type AppCtx, type Ctx, type Env } from '@envguardhq/server';
@@ -95,6 +96,8 @@ async function post(ctx: AppCtx, e: Export, body: string, f: typeof fetch): Prom
   }
 }
 
+const projectCustomer = alias(customers, 'project_customer');
+
 /** One delivery round over every enabled export (all organizations). Returns how many events were delivered. */
 export async function deliverAuditExports(ctx: AppCtx, f: typeof fetch = fetch): Promise<number> {
   if (ctx.edition().edition !== 'enterprise') return 0;
@@ -107,11 +110,13 @@ export async function deliverAuditExports(ctx: AppCtx, f: typeof fetch = fetch):
         ? or(gt(auditEvents.occurredAt, cur.at), and(eq(auditEvents.occurredAt, cur.at), gt(auditEvents.id, cur.id)))
         : gt(auditEvents.occurredAt, cur.at);
       const rows = await ctx.db
-        .select({ ev: auditEvents, actor: users.email, project: projects.slug, customer: customers.slug })
+        // customer: the event's own client, else the project's current client – same-slug projects of two clients stay apart
+        .select({ ev: auditEvents, actor: users.email, project: projects.slug, customer: sql<string | null>`coalesce(${customers.slug}, ${projectCustomer.slug})` })
         .from(auditEvents)
         .leftJoin(users, and(eq(users.organizationId, auditEvents.organizationId), eq(users.id, auditEvents.actorId)))
         .leftJoin(projects, and(eq(projects.organizationId, auditEvents.organizationId), eq(projects.id, auditEvents.projectId)))
         .leftJoin(customers, and(eq(customers.organizationId, auditEvents.organizationId), eq(customers.id, auditEvents.customerId)))
+        .leftJoin(projectCustomer, and(eq(projectCustomer.organizationId, projects.organizationId), eq(projectCustomer.id, projects.customerId)))
         .where(and(eq(auditEvents.organizationId, e.organizationId), after, lte(auditEvents.occurredAt, new Date(ctx.now().getTime() - SETTLE_MS))))
         .orderBy(asc(auditEvents.occurredAt), asc(auditEvents.id))
         .limit(BATCH);
