@@ -63,6 +63,8 @@
   "code_nothing_to_change": "Nie je čo zmeniť.",
   "code_project_not_found": "Projekt sa nenašiel.",
   "code_project_exists": "Projekt s týmto názvom už existuje.",
+  "code_project_ambiguous": "Projekt s týmto názvom existuje u viacerých zákazníkov; zadajte zákazník/projekt.",
+  "code_project_name_taken_by_alias": "Tento názov používajú projekty zákazníkov; zvoľte iný názov alebo zákazníka.",
   "code_customer_not_found": "Zákazník sa nenašiel.",
   "code_customer_exists": "Zákazník s týmto názvom už existuje.",
   "code_customer_not_empty": "Zákazník má ešte projekty – najprv ich presuňte k inému zákazníkovi.",

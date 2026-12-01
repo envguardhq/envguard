@@ -63,6 +63,8 @@
   "code_nothing_to_change": "Nothing to change.",
   "code_project_not_found": "Project not found.",
   "code_project_exists": "A project with this name already exists.",
+  "code_project_ambiguous": "Several clients have a project with this name; use client/project.",
+  "code_project_name_taken_by_alias": "Client projects use this name; pick another name or a client.",
   "code_customer_not_found": "Client not found.",
   "code_customer_exists": "A client with this name already exists.",
   "code_customer_not_empty": "The client still has projects – move them to another client first.",

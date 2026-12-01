@@ -11,7 +11,7 @@ import { Hono } from 'hono';
 import { getCookie } from 'hono/cookie';
 import { HTTPException } from 'hono/http-exception';
 import { REAUTH_MS, SESSION_COOKIE, safeEqual, sessionPrincipal, type Principal } from './auth.js';
-import { findProject } from './admin.js';
+import { resolveProject } from './admin.js';
 import { ensureAuditPartitions } from './db/audit-partitions.js';
 import type { Db } from './db/client.js';
 import type { SqlClient } from './db/migrate.js';
@@ -125,14 +125,18 @@ export function createApp(opts: AppOptions) {
       // tokens and Community: the global role (or the token's scopes) decide before the project is even looked up
       const grantsApply = principal.kind === 'user' && ctx.edition().edition === 'enterprise';
       if (!global && !grantsApply) throw refuse();
-      const p = await findProject(db, principal.organizationId, c.req.param('p') ?? '');
+      const ref = c.req.param('p') ?? '';
+      const p = await resolveProject(db, principal.organizationId, ref, principal.projectId);
       // no project names to probe without access: a project-bound token meets the same 403 for another project and for a missing one
       const wrongProject = () => fail(403, 'Token is not valid for this project', { code: 'token_wrong_project' });
+      // ambiguous is only a bare name (valid slug); the clients are never named
+      if (p === 'ambiguous') throw principal.projectId ? wrongProject() : global ? fail(409, `Project ${ref} exists for several clients; use <client>/${ref}`, { code: 'project_ambiguous' }) : refuse();
       if (!p) throw principal.projectId ? wrongProject() : global ? fail(404, 'Project not found', { code: 'project_not_found' }) : refuse();
       if (principal.projectId && principal.projectId !== p.id) throw wrongProject();
       const grants: Grant[] = grantsApply ? await loadGrants(db, principal.organizationId, principal.id, p.id) : [];
       if (!global && !wanted.some((x) => grantAllows(grants, x, p.id, env))) throw refuse();
       const can = (perm: string, at?: EnvScope) => principal.permissions.has(perm) || grantAllows(grants, perm, p.id, at);
+      c.header('EnvGuard-Project', p.ref);
       return { ...p, organizationId: principal.organizationId, principal, can };
     },
     async grants(c) {

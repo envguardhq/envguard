@@ -1,8 +1,10 @@
 /** Setup operations used by `envguard-server create-project` / `create-token` (before users and the admin UI exist). */
 import { randomBytes } from 'node:crypto';
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { parseProjectRef } from '@envguardhq/core';
+import { and, asc, eq, isNotNull, sql } from 'drizzle-orm';
 import type { Db } from './db/client.js';
 import { customers, organizations, projects } from './db/schema.js';
+import { fail } from './http.js';
 
 /**
  * Taken first in every transaction that writes SSO role rules or deletes a client (client DELETE, provider POST / PATCH):
@@ -29,13 +31,46 @@ export async function createProject(db: Db, input: { slug: string; name?: string
   return { id: (row as { id: string }).id, organizationId };
 }
 
-export async function findProject(db: Db, organizationId: string, slug: string) {
-  const [row] = await db
-    .select({ id: projects.id, slug: projects.slug })
+export type FoundProject = { id: string; slug: string; customerId: string | null; ref: string; viaAlias: boolean };
+
+/** The full name `<client>/<project>` (bare slug without a client); needs `leftJoin(customers, …)`. */
+export const projectRefSql = sql<string>`coalesce(${customers.slug} || '/', '') || ${projects.slug}`;
+
+/**
+ * A project by its full name: `a/b` = project b of client a; bare `b` = project b without a client, else (alias for
+ * the old name) the project-bound token's own project b, else the only client project b – several = 'ambiguous'.
+ * An invalid name is not found.
+ */
+export async function resolveProject(db: Db, organizationId: string, ref: string, boundProjectId?: string | null): Promise<FoundProject | 'ambiguous' | undefined> {
+  const name = parseProjectRef(ref);
+  if (!name) return undefined;
+  // every project with this slug: at most one per client and one without
+  const rows = await db
+    .select({ id: projects.id, slug: projects.slug, customerId: projects.customerId, ref: projectRefSql })
     .from(projects)
-    .where(and(eq(projects.organizationId, organizationId), eq(projects.slug, slug)))
+    .leftJoin(customers, eq(customers.id, projects.customerId))
+    .where(and(eq(projects.organizationId, organizationId), eq(projects.slug, name.slug)));
+  const exact = rows.find((r) => r.ref === ref);
+  if (exact || name.customer !== null) return exact && { ...exact, viaAlias: false };
+  const alias = rows.find((r) => r.id === boundProjectId) ?? (rows.length === 1 ? rows[0] : undefined);
+  if (alias) return { ...alias, viaAlias: true };
+  return rows.length > 1 ? 'ambiguous' : undefined;
+}
+
+/** resolveProject without a token binding; an ambiguous name is not found. */
+export async function findProject(db: Db, organizationId: string, ref: string): Promise<FoundProject | undefined> {
+  const p = await resolveProject(db, organizationId, ref);
+  return p === 'ambiguous' ? undefined : p;
+}
+
+/** A project without a client may not take a slug client projects use (the bare name is their alias). */
+export async function assertBareNameFree(db: Db, organizationId: string, slug: string): Promise<void> {
+  const [row] = await db
+    .select({ id: projects.id })
+    .from(projects)
+    .where(and(eq(projects.organizationId, organizationId), eq(projects.slug, slug), isNotNull(projects.customerId)))
     .limit(1);
-  return row;
+  if (row) throw fail(409, `${slug} is used by client projects; pick another name or a client`, { code: 'project_name_taken_by_alias' });
 }
 
 export async function findCustomer(db: Db, organizationId: string, slug: string) {
