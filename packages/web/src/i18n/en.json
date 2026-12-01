@@ -294,6 +294,7 @@
   "action_vault.reveal": "Value revealed",
   "action_vault.read": "Value read by sync",
   "action_vault.rollback": "Rolled back",
+  "action_vault.kms_wrap": "Vault wrapped with KMS",
   "action_send.create": "Send created",
   "action_send.open": "Send opened",
   "action_send.revoke": "Send revoked",

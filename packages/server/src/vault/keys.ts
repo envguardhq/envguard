@@ -18,6 +18,29 @@ export interface KeyProvider {
   describe(): string;
 }
 
+export const KMS_PROVIDERS = ['aws', 'transit', 'azure'] as const;
+export type KmsProvider = (typeof KMS_PROVIDERS)[number];
+export interface KmsContext {
+  organizationId: string;
+}
+/** Wraps the root key with an external KMS (backup C). Enterprise supplies it through ServerExtension.keyWrapper. */
+export interface KeyWrapper {
+  readonly provider: KmsProvider;
+  readonly keyRef: string;
+  wrap(key: Uint8Array, ctx: KmsContext): Promise<string>;
+  unwrap(wrapped: string, keyRef: string, ctx: KmsContext): Promise<Uint8Array>;
+  describe(): string;
+  /** Set by a wrapper built from invalid ENVGUARD_KMS settings: every call fails, describe() says why. */
+  readonly misconfigured?: boolean;
+}
+/** A provider failure. message = safe for admins (no key, blob, token, response body). */
+export class KmsError extends Error {
+  constructor(readonly provider: KmsProvider, message: string) {
+    super(message);
+    this.name = 'KmsError';
+  }
+}
+
 export class FileKeyProvider implements KeyProvider {
   readonly kind = 'file';
   constructor(readonly path: string) {}

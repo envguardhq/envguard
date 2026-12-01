@@ -4,6 +4,7 @@
  */
 import type { Hono } from 'hono';
 import type { AppCtx, Ctx, Env } from './http.js';
+import type { KeyWrapper } from './vault/keys.js';
 
 export type LicenseState = 'none' | 'invalid' | 'valid' | 'grace' | 'expired';
 export type LicenseProblem = 'malformed' | 'bad_signature' | 'no_trusted_keys' | 'unsupported_version' | 'wrong_edition' | 'unreadable';
@@ -47,6 +48,8 @@ export interface ServerExtension {
   projectAccessChanged?(ctx: AppCtx, c: Ctx, organizationId: string, projectId: string, formerCustomerId: string | null): Promise<void>;
   /** What moving the project to `toCustomerId` (null = no customer) would do – computed, nothing written. Without it: zeros. */
   previewProjectMove?(ctx: AppCtx, organizationId: string, projectId: string, toCustomerId: string | null): Promise<MoveImpact>;
+  /** The KMS that wraps the vault root key (backup C), built from ENVGUARD_KMS*; null = none configured. */
+  keyWrapper?(): KeyWrapper | null;
   /** Background jobs (audit export) – started by `serve` only, never in tests; returns a stop function. */
   background?(ctx: AppCtx): () => void;
 }
@@ -70,3 +73,9 @@ export const AUDIT_DAYS = 90;
 
 /** Audit retention in days, null = keep everything. Enterprise keeps it after expiry too: a lapsed licence never deletes data. */
 export const auditRetentionDays = (e: EditionInfo): number | null => (e.edition === 'enterprise' ? null : AUDIT_DAYS);
+
+/** Mirrors ee/server/src/guard.ts requireWritable (not reducing): why Enterprise settings cannot be changed now, or null. */
+export function enterpriseWritable(e: EditionInfo): null | 'enterprise_required' | 'license_expired' {
+  if (e.edition !== 'enterprise') return 'enterprise_required';
+  return e.license?.state === 'expired' ? 'license_expired' : null;
+}

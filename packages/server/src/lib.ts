@@ -3,6 +3,8 @@ export { main, type ServerIo } from './main.js';
 export { nodeIo } from './node-io.js';
 export type { EditionInfo, Intercepted, LicenseInfo, LicenseProblem, LicenseState, MoveImpact, ServerExtension } from './edition.js';
 // building blocks for Enterprise routes (ee/server) – the same checks and tables the core uses
+export { KMS_PROVIDERS, KmsError, type KeyWrapper, type KmsContext, type KmsProvider } from './vault/keys.js';
+export { enterpriseWritable } from './edition.js';
 export { fail, ENV, UUID, type AppCtx, type Ctx, type Env, type ProjectAccess } from './http.js';
 export { findCustomer, findProject, lockClientsSso, projectRefSql } from './admin.js';
 export { ANY_ENV, GLOBAL_ONLY, effectivePermissions, grantAllows, grantRows, grantsWithSlugs, loadGrants, visibleProjectIds, type Grant } from './access.js';

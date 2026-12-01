@@ -298,6 +298,7 @@
   "action_vault.reveal": "Hodnota zobrazená",
   "action_vault.read": "Hodnota prečítaná pri sync",
   "action_vault.rollback": "Návrat na verziu",
+  "action_vault.kms_wrap": "Vault prebalený cez KMS",
   "action_send.create": "Send vytvorený",
   "action_send.open": "Send otvorený",
   "action_send.revoke": "Send zrušený",

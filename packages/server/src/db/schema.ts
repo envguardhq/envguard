@@ -25,7 +25,7 @@ export const AUDIT_ACTIONS = [
   'login', 'login.failed', 'logout', 'reauth', 'totp.enroll', 'totp.reset', 'password.change', 'passkey.add', 'passkey.remove', 'session.revoke',
   'user.create', 'user.update', 'project.create',
   'snapshot', 'fingerprint_key.read', 'env.reveal',
-  'vault.setup', 'vault.recover', 'vault.recovery_test', 'vault.write', 'vault.reveal', 'vault.read', 'vault.rollback',
+  'vault.setup', 'vault.recover', 'vault.recovery_test', 'vault.write', 'vault.reveal', 'vault.read', 'vault.rollback', 'vault.kms_wrap',
   'send.create', 'send.open', 'send.revoke',
   'grant.set', 'grant.remove',
   'sso.provider.set', 'sso.provider.remove', 'sso.enforce', 'sso.link',
@@ -470,6 +470,12 @@ export const vaultConfig = pgTable(
     id: id(),
     backupMethod: text('backup_method').notNull(),
     keyCheck: text('key_check').notNull(),
+    /** Backup C: the root key wrapped by an external KMS (kms_key_ref says by which key; unwrapping uses it, never the env). */
+    kmsProvider: text('kms_provider'),
+    kmsKeyRef: text('kms_key_ref'),
+    wrappedRootKey: text('wrapped_root_key'),
+    /** Another backup (bundle/Shamir) was made alongside KMS. */
+    emergencyBundle: boolean('emergency_bundle').notNull().default(false),
     confirmedAt: timestamp('confirmed_at', { withTimezone: true }).notNull(),
     lastRecoveryTestAt: timestamp('last_recovery_test_at', { withTimezone: true }),
     createdByUserId: uuid('created_by_user_id'),
@@ -480,6 +486,8 @@ export const vaultConfig = pgTable(
     uniqueIndex('vault_config_org').on(t.organizationId),
     check('vault_config_backup_method', sql`${t.backupMethod} in ('bundle', 'shamir', 'kms')`),
     check('vault_config_key_check', sql`${t.keyCheck} ~ '^[0-9a-f]{64}$'`),
+    check('vault_config_kms_provider', sql`${t.kmsProvider} in ('aws', 'transit', 'azure')`),
+    check('vault_config_kms_complete', sql`(${t.backupMethod} = 'kms') = (${t.kmsProvider} is not null and ${t.kmsKeyRef} is not null and ${t.wrappedRootKey} is not null)`),
   ],
 );
 
