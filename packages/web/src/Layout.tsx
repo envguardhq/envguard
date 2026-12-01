@@ -11,6 +11,12 @@ export interface NavItem {
   byClient?: boolean;
 }
 
+/** The menu split: the client picker's framed group plus the org-level pages (empty for a Viewer); null = one plain list. */
+export function navGroups(nav: NavItem[], picker: boolean): { client: NavItem[]; org: NavItem[] } | null {
+  const client = nav.filter((n) => n.byClient);
+  return picker && client.length ? { client, org: nav.filter((n) => !n.byClient) } : null;
+}
+
 function Logo() {
   return (
     <svg width="30" height="30" viewBox="0 0 24 24" fill="none" aria-hidden="true" className="shrink-0">
@@ -78,7 +84,7 @@ export function Layout(props: {
   const [open, setOpen] = useState(false);
   const menuId = useId();
   const orgId = useId();
-  const grouped = !!props.top && nav.some((n) => n.byClient);
+  const grouped = navGroups(nav, !!props.top);
   const link = (item: NavItem) => (
     <a
       key={item.id}
@@ -159,12 +165,14 @@ export function Layout(props: {
             <nav className="flex flex-col gap-[18px]" aria-label={t('navLabel')}>
               <div role="group" aria-label={t('customer')} className="flex flex-col gap-1 pt-2.5 px-2 pb-2 border border-[#243049] rounded-xl bg-[#0F1729]">
                 {props.top}
-                {nav.filter((n) => n.byClient).map(link)}
+                {grouped.client.map(link)}
               </div>
-              <div role="group" aria-labelledby={orgId} className="flex flex-col gap-1 px-2">
-                <span id={orgId} className="px-2 pb-1 text-[11px] text-side-dim uppercase tracking-[0.06em]">{t('navOrgGroup')}</span>
-                {nav.filter((n) => !n.byClient).map(link)}
-              </div>
+              {grouped.org.length > 0 && (
+                <div role="group" aria-labelledby={orgId} className="flex flex-col gap-1 px-2">
+                  <span id={orgId} className="px-2 pb-1 text-[11px] text-side-dim uppercase tracking-[0.06em]">{t('navOrgGroup')}</span>
+                  {grouped.org.map(link)}
+                </div>
+              )}
             </nav>
           ) : (
             <>
