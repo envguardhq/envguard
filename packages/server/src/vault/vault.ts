@@ -118,6 +118,7 @@ export class Vault {
     if (!u?.pending && (!u || this.now().getTime() - u.at >= KMS_RETRY_MS)) {
       const next: Unwrap = { at: this.now().getTime(), problem: u?.problem };
       this.unwraps.set(org, next);
+      // .finally runs after the assignment, even when unwrap throws synchronously
       next.pending = (async () => {
         try {
           const key = await w.unwrap(config.wrappedRootKey as string, config.kmsKeyRef as string, { organizationId: org });
@@ -130,10 +131,10 @@ export class Vault {
           }
         } catch (e) {
           next.problem = kmsMessage(e, w.provider);
-        } finally {
-          next.pending = undefined;
         }
-      })();
+      })().finally(() => {
+        next.pending = undefined;
+      });
       u = next;
     }
     await u?.pending;

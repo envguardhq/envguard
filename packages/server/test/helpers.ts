@@ -119,7 +119,7 @@ let fakeKmsKey: Uint8Array | undefined;
  * A KMS stand-in: libsodium seal/open with a fixed random key, aad = kms:<org>:<keyRef> (another org or key ref fails).
  * fail() = the KmsError text the fake KMS fails with right now (null = works); throwPlain() = an unexpected library error.
  */
-export function fakeWrapper(opts: { provider?: KmsProvider; keyRef?: string; fail?: () => string | null; throwPlain?: () => string | null } = {}): KeyWrapper & { calls: { wrap: number; unwrap: number } } {
+export function fakeWrapper(opts: { provider?: KmsProvider; keyRef?: string; fail?: () => string | null; throwPlain?: () => string | null; delay?: () => Promise<void> } = {}): KeyWrapper & { calls: { wrap: number; unwrap: number } } {
   const provider = opts.provider ?? 'aws';
   const keyRef = opts.keyRef ?? 'fake-key-1';
   const calls = { wrap: 0, unwrap: 0 };
@@ -142,6 +142,7 @@ export function fakeWrapper(opts: { provider?: KmsProvider; keyRef?: string; fai
     },
     async unwrap(wrapped, ref, ctx) {
       calls.unwrap += 1;
+      await opts.delay?.(); // a gate: holds the unwrap in flight
       check();
       await ready;
       fakeKmsKey ??= newKey();

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { enterpriseWritable, type EditionInfo } from '../src/edition.js';
 import { vaultConfig } from '../src/db/schema.js';
 import { bundleGroups, decodeBundle, newKey, ready } from '../src/vault/crypto.js';
-import { EnvKeyProvider, type KeyProvider, type KeyWrapper } from '../src/vault/keys.js';
+import { EnvKeyProvider, KmsError, type KeyProvider, type KeyWrapper } from '../src/vault/keys.js';
 import { Vault, VaultError } from '../src/vault/vault.js';
 import { fakeWrapper, setup } from './helpers.js';
 
@@ -190,11 +190,36 @@ describe('vault with a KMS key wrapper (backup C)', () => {
     const org = await t.org('A');
     const w = fakeWrapper();
     await kmsVault(t, org, w);
+    let open = () => {};
+    const gate = new Promise<void>((r) => (open = r));
+    const gated = fakeWrapper({ delay: () => gate });
+    const v = vaultOf(t, gated);
+    const all = Promise.all([1, 2, 3, 4, 5].map(() => v.state(org)));
+    await new Promise((r) => setTimeout(r, 100)); // all five are in flight, the first unwrap is held at the gate
+    expect(gated.calls.unwrap).toBe(1);
+    open();
+    expect((await all).map((s) => s.state)).toEqual(['ready', 'ready', 'ready', 'ready', 'ready']);
+    expect(gated.calls.unwrap).toBe(1);
+  });
+
+  it('a wrapper whose unwrap throws synchronously is still retried after 30 s', async () => {
+    const t = await setup();
+    const org = await t.org('A');
+    const base = fakeWrapper();
+    await kmsVault(t, org, base);
+    let throws = true;
+    const w: KeyWrapper = {
+      ...base,
+      unwrap: (wrapped, ref, ctx) => {
+        if (throws) throw new KmsError('aws', 'Down');
+        return base.unwrap(wrapped, ref, ctx);
+      },
+    };
     const v = vaultOf(t, w);
-    const before = w.calls.unwrap;
-    const states = await Promise.all([1, 2, 3, 4, 5].map(() => v.state(org)));
-    expect(states.map((s) => s.state)).toEqual(['ready', 'ready', 'ready', 'ready', 'ready']);
-    expect(w.calls.unwrap - before).toBe(1);
+    expect(await v.state(org)).toMatchObject({ state: 'locked', problem: 'Down' });
+    throws = false;
+    later(t, 30);
+    expect((await v.state(org)).state).toBe('ready');
   });
 
   it('an unexpected wrapper error is reported as a generic KMS failure', async () => {
