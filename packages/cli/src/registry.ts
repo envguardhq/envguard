@@ -122,8 +122,10 @@ export async function call<T>(reg: Registry, method: string, path: string, body?
   if ((data as { code?: unknown }).code === 'approval_pending') throw new CliError(ExitCode.ApprovalPending, `Registry: ${msg}. Ask for approval with envguard sync (without --dry-run) or in the web (Approvals).`);
   if (res.status === 401 || res.status === 403) throw new CliError(ExitCode.AuthFailed, `Registry refused the token: ${msg}`);
   if (res.status === 404) {
-    // a reverse proxy that decodes %2F turns acme%2Fshop into two segments: a 404 that is not ours (no JSON code)
-    const hint = sent?.includes('/') && (data as { code?: unknown }).code === undefined ? ' (a reverse proxy may decode %2F in the URL – Apache: AllowEncodedSlashes NoDecode)' : '';
+    // a reverse proxy that decodes %2F turns acme%2Fshop into two segments: a 404 from the proxy (no JSON code) or from the
+    // server's catch-all (bare `not_found` – every route's own 404 names a specific code)
+    const code = (data as { code?: unknown }).code;
+    const hint = sent?.includes('/') && (code === undefined || code === 'not_found') ? ' (a reverse proxy may decode %2F in the URL – Apache: AllowEncodedSlashes NoDecode)' : '';
     throw new CliError(ExitCode.ManifestNotFound, `Registry: ${msg}${hint}`);
   }
   if (res.status === 423) throw new CliError(ExitCode.TargetUnreachable, `Registry: ${msg}`);

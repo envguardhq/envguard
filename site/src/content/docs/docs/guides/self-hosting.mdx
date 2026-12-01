@@ -78,7 +78,7 @@ On start the server applies pending database migrations, then listens on port 80
 
 Serve it over HTTPS: the CLI sends tokens only to `https://` registries (plain `http://` only to localhost), and sessions and passkeys need a secure origin.
 
-**The reverse proxy must pass `%2F` unchanged.** A project with a client is addressed as one URL segment, `/api/v1/projects/acme%2Fproject-one/…`. A proxy that decodes `%2F` to `/` turns it into two segments and the server answers 404 without JSON; the CLI then adds a hint to check the proxy.
+**The reverse proxy must pass `%2F` unchanged.** A project with a client is addressed as one URL segment, `/api/v1/projects/acme%2Fproject-one/…`. A proxy that decodes `%2F` to `/` turns it into two segments: the request then misses every project route and gets a 404 (the proxy's own page, or the server's generic `not_found`); for such a 404 on a name with `/` the CLI adds a hint to check the proxy.
 
 ```apache
 # Apache

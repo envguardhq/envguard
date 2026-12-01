@@ -384,4 +384,22 @@ describe('envguard ↔ registry: client/project names', () => {
     expect(r.code).toBe(7);
     expect(r.stderr).toContain('AllowEncodedSlashes');
   });
+
+  it('nginx decoding %2F reaches the server catch-all (404 {code: not_found}) – the hint shows too', async () => {
+    const w = await world();
+    const fetch = (async () => Response.json({ error: 'Not found', code: 'not_found' }, { status: 404 })) as unknown as typeof globalThis.fetch;
+    writeFileSync(join(w.root, '.envguardrc'), readFileSync(join(w.root, '.envguardrc'), 'utf8').replace('project = shop-backend', 'project = acme/shop-backend'));
+    const r = await w.cli(['check', '--profile', 'prod', '--to', '1.30.0'], { fetch, env: { ENVGUARD_REGISTRY: URL0, ENVGUARD_TOKEN: w.pat } });
+    expect(r.code).toBe(7);
+    expect(r.stderr).toContain('AllowEncodedSlashes');
+  });
+
+  it('a project the server does not know (404 project_not_found) gets no proxy hint', async () => {
+    const w = await world();
+    const fetch = (async () => Response.json({ error: 'Project not found', code: 'project_not_found' }, { status: 404 })) as unknown as typeof globalThis.fetch;
+    writeFileSync(join(w.root, '.envguardrc'), readFileSync(join(w.root, '.envguardrc'), 'utf8').replace('project = shop-backend', 'project = acme/shop-backend'));
+    const r = await w.cli(['check', '--profile', 'prod', '--to', '1.30.0'], { fetch, env: { ENVGUARD_REGISTRY: URL0, ENVGUARD_TOKEN: w.pat } });
+    expect(r.code).toBe(7);
+    expect(r.stderr).not.toContain('AllowEncodedSlashes');
+  });
 });
