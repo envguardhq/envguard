@@ -359,14 +359,14 @@ describe('envguard-server', () => {
     h.setStdin(bundle);
     expect(await h.run('recover')).toBe(0);
     expect(h.out.join('')).toContain('Root key verified and written');
-    expect(h.out.join('')).toContain('The vault now unlocks from the key file; run envguard-server kms-wrap to wrap it with KMS again.');
+    expect(h.out.join('')).toContain('The key file is now a fallback when the KMS fails. If you are changing the KMS, set ENVGUARD_KMS* and run envguard-server kms-wrap, then delete the key file.');
     expect(h.out.join('') + h.err.join('')).not.toContain(bundle);
     // a second recover finds the key in place: the same note, read from the database – the KMS is not called (M3)
     const calls = w.calls.unwrap;
     h.setStdin(bundle);
     expect(await h.run('recover')).toBe(0);
     expect(h.out.join('')).toContain('The root key in place already matches this database.');
-    expect(h.out.join('')).toContain('The vault now unlocks from the key file; run envguard-server kms-wrap to wrap it with KMS again.');
+    expect(h.out.join('')).toContain('The key file is now a fallback when the KMS fails. If you are changing the KMS, set ENVGUARD_KMS* and run envguard-server kms-wrap, then delete the key file.');
     expect(w.calls.unwrap).toBe(calls);
   });
 

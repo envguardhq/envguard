@@ -1,7 +1,7 @@
 /**
  * KeyProvider (docs/ANALYSIS.md → „Súbory a kľúče idú cez rozhrania BlobStore a KeyProvider“).
  * Community: a file with mode 0400 outside the database volume, or ENVGUARD_ROOT_KEY (read-only).
- * Enterprise later: KMS. A root key is never overwritten.
+ * Enterprise: backup C wraps it with a KMS (KeyWrapper below). A root key is never overwritten.
  */
 import { chmodSync, existsSync, linkSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';

@@ -262,7 +262,7 @@ export async function main(argv: string[], io: ServerIo, extension?: ServerExten
         await ensureAuditPartitions(conn.sql, io.now());
         await conn.db.insert(auditEvents).values({ organizationId, occurredAt: io.now(), actorType: 'system', action: 'vault.recover' });
         io.stdout(r === 'written' ? `Root key verified and written to ${vault.provider.describe()}. The vault unlocks on the next request.\n` : 'The root key in place already matches this database.\n');
-        if ((await vault.config(organizationId))?.backupMethod === 'kms') io.stdout('The vault now unlocks from the key file; run envguard-server kms-wrap to wrap it with KMS again.\n');
+        if ((await vault.config(organizationId))?.backupMethod === 'kms') io.stdout('The key file is now a fallback when the KMS fails. If you are changing the KMS, set ENVGUARD_KMS* and run envguard-server kms-wrap, then delete the key file.\n');
       } finally {
         await conn.close();
       }
