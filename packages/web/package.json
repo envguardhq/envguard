@@ -1,6 +1,6 @@
 {
   "name": "@envguardhq/web",
-  "version": "1.1.5",
+  "version": "1.2.0",
   "license": "AGPL-3.0-only",
   "private": true,
   "description": "EnvGuard web UI – local mode (envguard ui): Release Diff and Environment Inspector.",
