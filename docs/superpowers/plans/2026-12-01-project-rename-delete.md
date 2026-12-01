@@ -1,5 +1,7 @@
 # Premenovanie a zmazanie projektu – plán implementácie
 
+> Historický plán – konečný stav pozri spec a `docs/ANALYSIS.md` (odchýlky: `deleteImpact` = `{items}` + kľúče po položkách, `auditProjectSlug`, `Menu({ label, items, className })`, doplnené `project_changed` a ochrana pred dvojklikom).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Admin (globálne `project:create`) vo webe premenuje projekt (zmena slugu) a natrvalo ho zmaže, s náhľadom dopadu, 2FA a potvrdením menom.

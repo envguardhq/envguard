@@ -1,6 +1,6 @@
 # Premenovanie a zmazanie projektu – návrh
 
-Dátum: 1. 12. 2026 · Stav: implementované
+Dátum: 1. 12. 2026 · Stav: implementované (doplnené: `project_changed`, ochrana pred dvojklikom)
 
 ## Zámer
 Projekt sa dnes dá len založiť a presunúť k inému zákazníkovi. Admin (globálne `project:create`) potrebuje vo webe aj **premenovať** projekt (zmeniť jeho meno, teda slug) a **zmazať** projekt, ktorý sa už nepoužíva. Pred oboma akciami musí jasne vidieť, čo sa stane, a zmazanie musí potvrdiť napísaním mena projektu.
@@ -57,9 +57,9 @@ Menu Spravovať ▾ namiesto troch tlačidiel: tri tlačidlá sa do úzkej karty
 - Náhľad vráti aj `oldNameGoesTo: string | null` – plné meno projektu, na ktorý povedie staré holé meno po zmene: len ak projekt nemá zákazníka, slug sa mení (premenovanie; pri samotnom presune k zákazníkovi to nenastane – presunutý projekt sám zostane jedným z projektov zákazníkov s tým slugom, takže holé meno vedie naň alebo je nejednoznačné) a existuje **práve jeden iný** projekt zákazníka s pôvodným slugom; inak `null` (pri viacerých dostane staré meno 409 `project_ambiguous`, nič sa nepresmeruje). Volajúci má globálne `project:create`, vidí všetky projekty – meno môže byť v odpovedi.
 
 ### Zmazanie
-- `GET /api/v1/projects/:p/delete-preview` (globálne `project:create`, len relácia, nič nezapisuje) → `{ ref, manifests, snapshots, vaultValues, deployTokens, personalTokens, grants, approvals, oldNameGoesTo }` – počty a `oldNameGoesTo` podľa rovnakého pravidla ako pri premenovaní. `vaultValues` = počet rôznych (prostredie, cesta), nie verzií; tokeny len nezrušené a neexpirované; schválenia len čakajúce. Zvyšok (zrušené tokeny, staré verzie, vybavené schválenia) sa zmaže tiež, len sa nepočíta.
+- `GET /api/v1/projects/:p/delete-preview` (globálne `project:create`, len relácia, nič nezapisuje) → `{ ref, manifests, snapshots, vaultValues, deployTokens, personalTokens, grants, approvals, oldNameGoesTo }` – počty a `oldNameGoesTo` podľa rovnakého pravidla ako pri premenovaní. `vaultValues` = počet rôznych (prostredie, cesta), nie verzií; tokeny len nezrušené a neexpirované; schválenia len čakajúce a neexpirované. Zvyšok (zrušené tokeny, staré verzie, vybavené schválenia) sa zmaže tiež, len sa nepočíta.
 - `DELETE /api/v1/projects/:p` s telom `{ confirm: "<plné meno>" }`:
-  - Poradie (ako postavené): `ctx.user(c, 'project:create')`, potom kontrola `confirm`, až potom `ctx.requireReauth(c)` – preklep v mene nikdy nežiada kód z 2FA.
+  - Poradie (ako postavené): `ctx.user(c, 'project:create')`, projekt podľa `:p` (404 `project_not_found`, 409 `project_ambiguous`), potom kontrola `confirm`, až potom `ctx.requireReauth(c)` – preklep v mene nikdy nežiada kód z 2FA. Nakoniec transakcia: `lockProjectNames` a projekt znova `FOR UPDATE` (404, ak ho medzitým niekto zmazal, 409 `project_changed`, ak ho premenoval alebo presunul).
   - `confirm` sa musí presne rovnať `p.ref` (nie alias, nie holý slug projektu zákazníka) – inak 400 `confirm_mismatch`. Projekt nájdený cez alias holého mena sa nezmaže, kým `confirm` nie je plné meno.
   - V jednej transakcii zmaže riadky s `project_id` projektu: `vault_values`, `vault_keys`, `snapshots`, `manifests`, `approval_requests`, `role_grants`, `tokens` (všetky typy viazané na projekt, aj zrušené), potom `projects`. `audit_events` sa nemaže (nemá cudzí kľúč).
   - Audit `project.delete` (nová akcia), `projectId` = id zmazaného projektu, `key` = plné meno, `customerId` = jeho zákazník (ak bol). Zapíše sa v tej istej transakcii.
@@ -68,8 +68,8 @@ Menu Spravovať ▾ namiesto troch tlačidiel: tri tlačidlá sa do úzkej karty
 - Staré udalosti auditu zmazaného projektu stratia meno projektu (ako pri zmazanom zákazníkovi, ANALYSIS → Zákazníci); meno nesie len udalosť `project.delete` v `key`.
 
 ## Web (karta projektu na Prehľade)
-- Pre `project:create`: v riadku so zákazníkom (riadok sa teraz ukazuje vždy, aj bez zákazníkov) namiesto tlačidla Presunúť… menu **Spravovať ▾** (EN *Manage*). Položky: *Presunúť…* (len ak existuje cieľ, ako dnes), *Premenovať…*, *Zmazať…* (červený text). Menu sa správa ako *+ Vytvoriť ▾* (`CreateMenu`: fokus na prvú položku, šípky, Esc vráti fokus na spúšťač, klik mimo zavrie) – stavbár ho zovšeobecní, nie skopíruje.
-- Naraz je otvorený najviac jeden panel v jednej karte.
+- Pre `project:create`: v riadku so zákazníkom (riadok sa teraz ukazuje vždy, aj bez zákazníkov) namiesto tlačidla Presunúť… menu **Spravovať ▾** (EN *Manage*). Položky: *Presunúť…* (len ak existuje cieľ, ako dnes), *Premenovať…*, *Zmazať…* (červený text). Menu sa správa ako *+ Vytvoriť ▾* (fokus na prvú položku, šípky, Esc vráti fokus na spúšťač, klik mimo zavrie) – obe sú jeden všeobecný komponent `Menu` (pôvodný `CreateMenu` zovšeobecnený, nie skopírovaný).
+- Na celom Prehľade je naraz otvorený najviac jeden panel (presun, premenovanie alebo zmazanie); menu Spravovať jeho karty je počas neho skryté.
 
 ```
 Premenovať projekt acme/shop                      (žltý pás ako presun)
@@ -84,7 +84,7 @@ Deploy tokeny, prístupy a vault zostanú.
 
 ```
 Zmazať projekt acme/shop natrvalo?                (červený pás)
-Zanikne: 5 manifestov · 8 snapshotov · 12 hodnôt vo vaulte · 2 deploy tokeny ·
+Zanikne: 5 verzií · 8 snímok · 12 hodnôt vo vaulte · 2 deploy tokeny ·
 1 osobný token · 1 prístup · 0 čakajúcich schválení
 ⚠ Hodnoty vo vaulte sa nedajú obnoviť – ak ich nemáte inde, stratíte ich.   len ak vaultValues > 0
 Deploy tokeny prestanú fungovať hneď, CI s týmto projektom zlyhá. Audit log zostane.
@@ -93,14 +93,20 @@ Pre potvrdenie napíšte acme/shop: [________________]
                               [Zrušiť]  [Zmazať natrvalo]   zapne sa až pri presnej zhode (a po načítaní náhľadu)
 ```
 - Pole potvrdenia: bez automatického dopĺňania, rozlišuje veľkosť písmen, medzery na okrajoch sa neorezávajú (presná zhoda).
-- Po premenovaní: zoznam sa obnoví; ak bol projekt vybraný v menu/URL, výber prejde na nové meno. Po zmazaní: zoznam sa obnoví a výber, ktorý ukazoval na zmazaný projekt, sa zruší.
+- Po premenovaní aj zmazaní sa zoznam obnoví. Po premenovaní zapamätaný projekt (`envguard.project` v prehliadači) prejde na nové meno, po zmazaní sa zabudne; výber projektu a `?project=` na ďalších stránkach z neho vychádzajú.
 - Počty s pluralizáciou SK/EN ako zvyšok webu; položky s nulou sa zobrazia (aby bolo jasné, že nič).
 
 ## Testy (najprv test)
 - Server: premenovanie (OK, 2FA, obsadené meno, alias pravidlo, rovnaký slug bez 2FA, neplatný slug, audit, tokeny ďalej fungujú pod novým menom, staré meno 404/403 – a s existujúcim `x/shop` vedie na `x/shop` a náhľad vráti `oldNameGoesTo`, pri dvoch projektoch zákazníkov `null`); zmazanie (bez 2FA, zlé/holé `confirm`, len globálne `project:create` – grant nestačí, tokeny projektu po zmazaní neplatia, všetky tabuľky prázdne pre projekt, audit ostal + `project.delete`, náhľad počíta správne a nič nezapíše).
 - Bezpečnostné pravidlo: náhľad ani odpoveď neobsahujú hodnotu secretu (test s hodnotou vo vaulte).
 - Hranica `packages/` ↛ `ee/` ostáva.
-- Web: menu (klávesnica), premenovanie (chyba obsadeného mena, odoslanie), zmazanie (tlačidlo zakázané do presnej zhody, upozornenie na vault len pri > 0), upozornenie na alias len pri `oldNameGoesTo`.
+- Web: pomocné funkcie (`renameRef`, `deleteConfirmed`, `rememberedAfterRename`, `deleteImpactLine`) a riadky auditu majú testy; správanie panelov overené ručne v prehliadači (Playwright, screenshoty).
+
+## Doplnené po kontrole (1. 12. 2026)
+- `PATCH` (pri presune a premenovaní po `lockProjectNames`) aj `DELETE` načítajú projekt v transakcii znova (`FOR UPDATE`): ak ho medzitým niekto zmazal, 404 `project_not_found`, ak ho premenoval alebo presunul, 409 `project_changed` – zápis zo staršieho načítania by tú zmenu potichu vrátil. Súbežný druhý `DELETE` (dvojklik) tak dostane 404 a v audite je jedno `project.delete`.
+- `PATCH` bez `name` ponechá súčasný názov z čerstvo načítaného riadku (nie zo staršieho načítania).
+- Web: *Premenovať* a *Zmazať natrvalo* pošlú pri dvojkliku jednu požiadavku (kým beží, tlačidlo je zakázané).
+- Web: menu Spravovať je na karte skryté, kým je otvorený jej panel.
 
 ## Ponechané na stavbára
 - Presné názvy i18n kľúčov a rozdelenie komponentov v `Overview.tsx`.
