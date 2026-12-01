@@ -43,7 +43,7 @@ Output of `envguard export --version 2.5.0` for a schema with one rename and one
 | Field | Meaning |
 | --- | --- |
 | `manifestVersion` | Version of the file format (currently `1`). |
-| `project` | Project name (`--project`, else `project` in `.envguardrc`, else the directory name). May be the full name `<client>/<project>`; the manifest format is unchanged. |
+| `project` | Project name (`--project`, else `project` in `.envguardrc`, else the directory name). May be the full name `<client>/<project>`; the manifest format is unchanged. On publish the registry accepts the project's full name or its short slug (a manifest built with the bare name still publishes); any other name is refused with `manifest_wrong_project`. |
 | `version` | Release version (semver). |
 | `gitSha` | Commit the manifest was built from, when known. |
 | `createdAt` | Build time (ISO 8601). |

@@ -119,9 +119,9 @@ At the first sign-in you set a new password and enrol an authenticator app. Then
 | Command | Does |
 | --- | --- |
 | `migrate [--dry-run]` | Apply (or list) pending migrations. `serve` does this on start. |
-| `create-project <slug>` or `<client>/<slug>` | Create a project before any user exists, e.g. `create-project acme/shop` (the client must exist). |
+| `create-project <slug>` or `<client>/<slug>` | Create a project from the server shell, e.g. `create-project acme/shop` (the client must exist – clients are created in the web UI). |
 | `create-token --project <slug or client/slug> --scopes a,b [--env prod]` | Create a deploy token from the server shell (printed once). |
-| `seed-demo` | Demo data; only on an empty database. |
+| `seed-demo` | Demo data; only on an empty database. Its project has no client: `--project` takes a bare slug, a `client/project` name is refused. |
 | `recover` | Restore the vault root key from stdin, see [Vault](/docs/guides/vault/#backup-and-recovery). |
 | `reset-2fa --email <e-mail>` | Clear a user's TOTP, passkeys and sessions (lost phone, lost server key). |
 

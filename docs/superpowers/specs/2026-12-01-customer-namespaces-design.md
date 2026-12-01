@@ -11,7 +11,7 @@ Návrh „viac organizácií a hostia“ (`2026-12-01-organizations-design.md`) 
 - Zápis **`<zákazník>/<projekt>`**, oddeľovač `/`, bez predpony (`@` by v PowerShell a YAML vyžadoval úvodzovky).
 - **Zákazník je voliteľný:** projekt bez zákazníka sa volá ako dnes (`project-one`).
 - **Staré holé meno funguje s varovaním,** kým je jednoznačné.
-- **Presun k inému zákazníkovi:** náhľad presunu upozorní na zmenu mena; staré meno zanikne.
+- **Presun k inému zákazníkovi:** náhľad presunu upozorní na zmenu mena; staré meno zanikne. Výnimka: projekt, ktorý zákazníka nemal, je pod starým holým menom ďalej dostupný ako alias (s varovaním, kým je jednoznačné). *Zmena 1. 12. 2026 pri implementácii.*
 - Názov entity ostáva **Zákazník / Client**.
 - Menný priestor je v jadre (**Community**), rovnako ako zákazníci. Enterprise naďalej pridáva len prístup podľa zákazníka.
 
@@ -35,7 +35,7 @@ Návrh „viac organizácií a hostia“ (`2026-12-01-organizations-design.md`) 
 - Záväzné rozhodnutia z `CLAUDE.md` (migrácie len dopredu, expand/contract; `organization_id` prvý stĺpec indexov).
 - Formát manifestu sa **nemení**: `project` je už dnes ľubovoľný reťazec (`packages/core/src/schema/manifest.ts`). Mení sa len jeho dokumentovaný význam. `env.schema.yaml` meno projektu neobsahuje, `schema/envguard-schema-v1.json` sa nemení.
 - Slug zákazníka aj projektu: `^[a-z0-9][a-z0-9._-]{0,99}$` – `/` v ňom nie je, plné meno je preto jednoznačne rozdeliteľné.
-- Vyhľadanie projektu je na jednom mieste – `findProject` (`packages/server/src/admin.ts`), volá ho `ctx.project` (všetkých 22 ciest `/api/v1/projects/:p…`), správa projektov, granty a CLI servera.
+- Vyhľadanie projektu je na jednom mieste – `resolveProject` (`packages/server/src/admin.ts`); volá ho `ctx.project` (21 ciest `/api/v1/projects/:p…`), správa projektov (náhľad presunu a `PATCH`) a CLI servera, cez `findProject` (bez väzby na token, 409 pri nejednoznačnosti) granty, tokeny a filter auditu. *Skutočnosť 1. 12. 2026.*
 
 ## Návrh
 
@@ -49,7 +49,7 @@ Vstup je plné meno z URL, `.envguardrc` alebo tela požiadavky:
 1. `acme/project-one` → zákazník `acme` (v organizácii) a jeho projekt `project-one`.
 2. `project-one` (bez `/`) → projekt **bez zákazníka** s týmto slugom.
 3. Ak taký nie je (**alias pre staré meno**): token viazaný na projekt (deploy token) → jeho projekt, ak má tento slug. Inak práve jeden projekt so slugom `project-one` u niektorého zákazníka → ten. Viac takých → chyba (nižšie).
-   Alias platí len pre volajúceho s globálnou rolou a pre deploy token (jeho vlastný projekt). Používateľ bez globálnej roly (rola „Len pridelené“) musí použiť plné meno – inak by z rozdielu odpovedí zistil, či iný zákazník má projekt s rovnakým slugom (bezpečnostný nález NS-1, *zmena 1. 12. 2026*). Nejednoznačné holé meno vráti 409 `project_ambiguous` rovnako na všetkých cestách (aj v telách požiadaviek a filtroch), volajúci bez globálnej roly dostane rovnakú odpoveď ako pri neexistujúcom projekte.
+   Alias platí len pre volajúceho, ktorý má oprávnenie danej cesty globálne (nie len cez grant), a pre deploy token (jeho vlastný projekt). Kto má oprávnenie cesty len z grantu (rola „Len pridelené“, ale aj napr. globálny Viewer s grantom Maintainer pri zápise do vaultu), musí použiť plné meno – inak by z rozdielu odpovedí zistil, či iný zákazník má projekt s rovnakým slugom (bezpečnostný nález NS-1, *zmena 1. 12. 2026*). Nejednoznačné holé meno vráti 409 `project_ambiguous` rovnako na všetkých cestách (aj v telách požiadaviek a filtroch), volajúci s oprávnením len z grantu dostane rovnakú odpoveď ako pri neexistujúcom projekte.
 - Výsledok nesie **kanonické meno** a príznak `viaAlias`.
 - Neznámy, cudzí aj nejednoznačný projekt bez prístupu: rovnaká 403/404 ako dnes. Nejednoznačné holé meno s prístupom: 409 `project_ambiguous` – „Project project-one exists for several clients; use <client>/project-one“ **bez vymenovania** zákazníkov.
 
@@ -65,21 +65,21 @@ Vstup je plné meno z URL, `.envguardrc` alebo tela požiadavky:
 ### CLI
 - Bez novej syntaxe: `project = acme/project-one` v `.envguardrc`, `envguard export --project acme/project-one`, manifest `"project": "acme/project-one"`. `init` zapisuje ako dnes (`project = <priečinok>`).
 - Ak sa hlavička `EnvGuard-Project` líši od mena, ktoré CLI poslalo, vypíše **raz na beh na stderr**: `warning: project project-one is now acme/project-one – set project = acme/project-one in .envguardrc`. Nikdy do stdout ani `--json`.
-- Manifest publikovaný so starým menom ostáva platný (manifest je nemenný; server ho priraďuje podľa `:p`, nie podľa `manifest.project`).
-- `login`, `sync`, `check` vypisujú plné meno z odpovede servera.
-- CLI servera: `create-project acme/project-one` (zákazník musí existovať), `create-token --project acme/project-one`, `seed-demo` (porovnanie `m.project` s menom).
+- Manifest publikovaný so starým menom ostáva platný (manifest je nemenný; server ho priraďuje podľa `:p`). Pri publikovaní server prijme `manifest.project` = plné meno alebo krátky slug projektu z `:p`, iné meno odmietne (400 `manifest_wrong_project`).
+- `login` vypisuje meno projektu z odpovede servera (`/api/v1/whoami`); `sync` a `check` v hlavičke vypisujú nastavené meno (`project` z `.envguardrc`, inak `manifest.project`), lebo manifest môže niesť krátky slug. *Zmena 1. 12. 2026 pri implementácii.*
+- CLI servera: `create-project acme/project-one` (zákazník musí existovať), `create-token --project acme/project-one`; `seed-demo` zakladá projekt bez zákazníka a meno `zákazník/projekt` odmietne ako chybné použitie. *Zmena 1. 12. 2026 pri implementácii.*
 
 ### Web
 - Všade plné meno (výber projektu, karty, tokeny, vault, audit, granty). URL `?project=acme%2Fproject-one`.
-- Výber projektu pri zákazníkovi „Všetci“ je zoskupený podľa zákazníka (`group` v `Select`), projekty bez zákazníka v skupine „Bez zákazníka“.
+- Výber projektu pri zákazníkovi „Všetci“ je zoskupený podľa zákazníka (`group` v `Select`), projekty bez zákazníka v skupine „Bez zákazníka“ – len keď niektorý projekt zákazníka má, inak plochý zoznam.
 - Formulár nového projektu: zvolený zákazník sa ukáže ako predpona pred slugom (`acme / project-one`); kontrola unikátnosti v rámci zákazníka.
-- Potvrdenie presunu: „Projekt sa bude volať **globex/project-one**. Upravte `project` v `.envguardrc` a CI – staré meno prestane fungovať.“ (SK/EN slovníky).
+- Potvrdenie presunu: „Projekt sa bude volať **globex/project-one**. Upravte `project` v `.envguardrc` a CI – staré meno prestane fungovať.“; pri projekte bez zákazníka „… staré meno project-one bude fungovať s varovaním, kým bude jednoznačné.“ (SK/EN slovníky, `moveNewName` / `moveNewNameBare`).
 - **Vault – kam sa zapisuje:** výber projektu a cesta v hlavičke ukazujú plné meno (`acme/project-one / Vault`). Formulár novej hodnoty a novej verzie má v nadpise projekt aj prostredie („Nová hodnota · acme/project-one · prod“), lebo dnes ukazuje len cestu a prostredie a projekt je vidieť len hore na stránke.
-- **Bočné menu v dvoch skupinách** (náčrt `internal/design/static/sk/Namespaces.html`): rámček so zákazníkom navrchu a obrazovkami, ktoré filtruje (Prehľad, Schéma, Release Diff, Inspector, Vault, Schvaľovanie, Audit, Tokeny); pod ním skupina **„Celá organizácia“** (Používatelia, Send, Systém), ktorú zákazník nefiltruje. Výber zákazníka je viditeľný stále (dnes sa na Používateľoch, Sende a Systéme skrýva) – je to nadpis skupiny, nie prvok stránky. Rámček sa zobrazí, len keď sa výber zákazníka zobrazuje dnes (`showCustomerPicker`); inak je menu jeden zoznam ako dnes.
+- **Bočné menu v dvoch skupinách** (náčrt `internal/design/static/sk/Namespaces.html`): rámček so zákazníkom navrchu a obrazovkami, ktoré filtruje (Prehľad, Schéma, Release Diff, Inspector, Vault, Schvaľovanie, Audit, Tokeny); pod ním skupina **„Celá organizácia“** (Používatelia, Send, Systém), ktorú zákazník nefiltruje. Výber zákazníka je viditeľný stále (dnes sa na Používateľoch, Sende a Systéme skrýva) – je to nadpis skupiny, nie prvok stránky. Rámček sa zobrazí, len keď sa výber zákazníka zobrazuje dnes (`showCustomerPicker`); inak je menu jeden zoznam ako dnes. Skupina „Celá organizácia“ sa ukáže, len keď má používateľ aspoň jednu z jej stránok.
 - Bez zmeny: logika filtra (`useCustomer`, `useProject`, `?customer=`).
 
 ### Audit
-- Popisky projektu v audite (`manage.ts`, štítky) ukazujú plné meno. Export do SIEM bez zmeny formátu.
+- Popisky projektu v audite (`manage.ts`, štítky) ukazujú plné meno. Export do SIEM bez zmeny formátu; `customer` je zákazník udalosti, inak súčasný zákazník projektu, takže rovnaké slugy dvoch zákazníkov sa dajú rozlíšiť. *Zmena 1. 12. 2026 pri implementácii.*
 
 ## Testy (najprv test)
 - `findProject`: `acme/x`, holé `x` bez zákazníka, alias (jeden zákazník), alias s deploy tokenom pri dvoch zákazníkoch, nejednoznačné → 409 bez mien, cudzí → rovnaká 403 ako neexistujúci.
