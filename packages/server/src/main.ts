@@ -6,6 +6,7 @@
  *   create-token --project <client>/<slug> --scopes a,b [--type deploy|pat --user E] [--env E] [--name N] [--expires-days 90]
  *   seed-demo [--manifest f.json]…            empty database only: admin, project, manifests, tokens (printed once)
  *   recover < recovery-key.txt              writes a verified vault root key (never overwrites another)
+ *   kms-wrap                                Enterprise: wraps the vault root key with the KMS from ENVGUARD_KMS (backup C; also swaps the KMS key)
  *   reset-2fa --email E                     clears the user's TOTP, passkeys and sessions (lost phone, lost server key); new enrollment at the next login
  *   serve [--port 8080] [--host 127.0.0.1] [--web dir]   migrate, prepare audit partitions, serve the API and the web
  * Configuration: DATABASE_URL; ENVGUARD_DATA_DIR for files (Send ciphertexts in <dir>/send, server.key, default ./data); ENVGUARD_SERVER_KEY;
@@ -26,12 +27,12 @@ import { and, eq } from 'drizzle-orm';
 import { hashPassword, removePasskeys, revokeSessions, sealPlainTotpSecrets, ssoRequired, temporaryPassword } from './auth.js';
 import { auditEvents, manifests, projects, SCOPES, users, type Scope } from './db/schema.js';
 import { checkManifest } from './routes/registry.js';
-import { keyProviderFrom, serverKeyFrom } from './vault/keys.js';
+import { FileKeyProvider, keyProviderFrom, serverKeyFrom } from './vault/keys.js';
 import { ready } from './vault/crypto.js';
 import { Vault, VaultError } from './vault/vault.js';
 import { cleanupSends } from './routes/send.js';
 import { createToken, type TokenType } from './tokens.js';
-import { COMMUNITY, auditRetentionDays, type ServerExtension } from './edition.js';
+import { COMMUNITY, auditRetentionDays, enterpriseWritable, type ServerExtension } from './edition.js';
 
 export interface Connection {
   db: Db;
@@ -77,7 +78,7 @@ export async function main(argv: string[], io: ServerIo, extension?: ServerExten
   const [command, ...rest] = argv;
   try {
     if (!command || command === '--help' || command === 'help') {
-      io.stdout('Usage: envguard-server migrate [--dry-run] | create-admin --email E | create-project <client>/<slug> | create-token --project <client>/<slug> --scopes a,b | seed-demo | serve [--port 8080]\n');
+      io.stdout('Usage: envguard-server migrate [--dry-run] | create-admin --email E | create-project <client>/<slug> | create-token --project <client>/<slug> --scopes a,b | seed-demo | recover | kms-wrap | serve [--port 8080]\n');
       return command ? 0 : 2;
     }
     const url = io.env.DATABASE_URL;
@@ -250,7 +251,7 @@ export async function main(argv: string[], io: ServerIo, extension?: ServerExten
       const conn = await io.connect(url);
       try {
         const organizationId = await defaultOrganization(conn.db);
-        const vault = new Vault(conn.db, keyProviderFrom(io.env, io.cwd), io.now);
+        const vault = new Vault(conn.db, keyProviderFrom(io.env, io.cwd), io.now, extension?.keyWrapper?.() ?? null);
         let r: 'written' | 'already';
         try {
           r = await vault.recover(organizationId, bundle);
@@ -261,6 +262,34 @@ export async function main(argv: string[], io: ServerIo, extension?: ServerExten
         await ensureAuditPartitions(conn.sql, io.now());
         await conn.db.insert(auditEvents).values({ organizationId, occurredAt: io.now(), actorType: 'system', action: 'vault.recover' });
         io.stdout(r === 'written' ? `Root key verified and written to ${vault.provider.describe()}. The vault unlocks on the next request.\n` : 'The root key in place already matches this database.\n');
+        if ((await vault.state(organizationId)).config?.backupMethod === 'kms') io.stdout('The vault now unlocks from the key file; run envguard-server kms-wrap to wrap it with KMS again.\n');
+      } finally {
+        await conn.close();
+      }
+      return 0;
+    }
+
+    if (command === 'kms-wrap') {
+      parse({});
+      if (enterpriseWritable(extension?.edition(io.now()) ?? COMMUNITY)) throw new UsageError('kms-wrap needs a valid Enterprise licence');
+      const wrapper = extension?.keyWrapper?.() ?? null;
+      if (!wrapper) throw new UsageError('ENVGUARD_KMS is not set');
+      const conn = await io.connect(url);
+      try {
+        const organizationId = await defaultOrganization(conn.db);
+        const provider = keyProviderFrom(io.env, io.cwd);
+        const vault = new Vault(conn.db, provider, io.now, wrapper);
+        let r;
+        try {
+          r = await vault.kmsWrap(organizationId);
+        } catch (e) {
+          if (e instanceof VaultError) throw new UsageError(e.status === 423 ? `The vault is locked: ${e.message}` : e.message);
+          throw e;
+        }
+        await ensureAuditPartitions(conn.sql, io.now());
+        await conn.db.insert(auditEvents).values({ organizationId, occurredAt: io.now(), actorType: 'system', action: 'vault.kms_wrap', key: `${r.provider} ${r.keyRef}` });
+        io.stdout(`Root key wrapped with ${wrapper.describe()}.\n`);
+        if (r.from !== 'kms' && provider instanceof FileKeyProvider) io.stdout(`The key file ${provider.path} is no longer needed – keep or delete it; EnvGuard never deletes it.\n`);
       } finally {
         await conn.close();
       }
@@ -356,7 +385,8 @@ export async function main(argv: string[], io: ServerIo, extension?: ServerExten
         const keyProvider = keyProviderFrom(io.env, io.cwd);
         const app = createApp({ db: conn.db, sql: conn.sql, now: io.now, log: (l) => io.stderr(`${l}\n`), keyProvider, sendBlobs, serverKey: serverKey.key, ...(webDir ? { webDir } : {}), ...(io.env.ENVGUARD_PUBLIC_URL ? { publicUrl: io.env.ENVGUARD_PUBLIC_URL } : {}), trustProxy: /^(1|true|yes)$/i.test(io.env.ENVGUARD_TRUST_PROXY ?? ''), ...(extension ? { extension, background: true } : {}) });
         io.stderr(`Edition: ${editionLine(extension?.edition(io.now()) ?? COMMUNITY)}\n`);
-        io.stderr(`Vault root key: ${keyProvider.describe()}\n`);
+        const kms = extension?.keyWrapper?.();
+        io.stderr(`Vault root key: ${keyProvider.describe()}${kms ? `; KMS: ${kms.describe()}` : ''}\n`);
         io.stderr(`Server key: ${serverKey.describe}\n`);
         await io.listen(app, port, host, (u) => io.stdout(`envguard-server listening on ${u}\n`));
         clearInterval(timer);
@@ -371,7 +401,10 @@ export async function main(argv: string[], io: ServerIo, extension?: ServerExten
       io.stderr(`error: ${e.message}\n`);
       return 2;
     }
-    io.stderr(`error: ${e instanceof MigrationError ? e.message : `${(e as Error).name}: ${(e as Error).message}`}\n`);
+    // Drizzle wraps driver errors with the SQL and its parameters (wrapped keys, token hashes…) – print only the innermost one
+    let root = e as Error;
+    while (root.cause instanceof Error) root = root.cause;
+    io.stderr(`error: ${e instanceof MigrationError ? e.message : `${root.name}: ${root.message}`}\n`);
     return 1;
   }
 }

@@ -1,9 +1,11 @@
 import { drizzle } from 'drizzle-orm/pglite';
-import { mkdtempSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, statSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { advisoryLocksIn, freshPg } from './helpers.js';
+import { advisoryLocksIn, fakeWrapper, freshPg } from './helpers.js';
+import type { EditionInfo, ServerExtension } from '../src/edition.js';
+import type { KeyWrapper } from '../src/vault/keys.js';
 import type { Db } from '../src/db/client.js';
 import * as schema from '../src/db/schema.js';
 import { main, type ServerIo } from '../src/main.js';
@@ -33,12 +35,13 @@ async function harness() {
       onReady(`http://${host}:${port}`);
     },
   };
+  let extension: ServerExtension | undefined;
   const run = async (...argv: string[]) => {
     out.length = 0;
     err.length = 0;
-    return main(argv, io);
+    return main(argv, io, extension);
   };
-  return { pg, db, io, out, err, run, now, listened, setStdin: (t: string) => void (stdinText = t) };
+  return { pg, db, io, out, err, run, now, listened, setStdin: (t: string) => void (stdinText = t), setExtension: (e: ServerExtension | undefined) => void (extension = e) };
 }
 
 describe('envguard-server', () => {
@@ -249,5 +252,121 @@ describe('envguard-server', () => {
     await h.pg.query(`update envguard_migrations set checksum = 'x'`);
     expect(await h.run('migrate')).toBe(1);
     expect(h.err.join('')).toMatch(/0000_init\.sql was changed after it was applied/);
+  });
+
+  const enterprise = (wrapper: KeyWrapper | null, edition: EditionInfo = { edition: 'enterprise', license: { state: 'valid' } }): ServerExtension => ({ edition: () => edition, keyWrapper: () => wrapper });
+  /** A migrated database with a bundle vault whose root key sits in <data dir>/root.key. */
+  async function bundleVault(h: Awaited<ReturnType<typeof harness>>, method: 'bundle' | 'kms' = 'bundle', wrapper: KeyWrapper | null = null) {
+    await h.run('migrate');
+    await h.run('create-admin', '--email', 'a@example.com');
+    const { Vault } = await import('../src/vault/vault.js');
+    const { FileKeyProvider } = await import('../src/vault/keys.js');
+    const { uuidv7 } = await import('../src/ids.js');
+    const keyFile = join(h.io.env.ENVGUARD_DATA_DIR as string, 'root.key');
+    const [org] = (await h.pg.query<{ id: string }>('select id from organizations')).rows;
+    const v = new Vault(h.db, new FileKeyProvider(keyFile), () => h.now, wrapper);
+    const userId = uuidv7();
+    const s = await v.startSetup(org?.id as string, userId, method);
+    const groups = (s.bundle as string).split('-').slice(1);
+    await v.confirmSetup(org?.id as string, userId, s.setupId, Object.fromEntries((s.ask as number[]).map((i) => [String(i), groups[i - 1] as string])));
+    return { bundle: s.bundle as string, keyFile, org: org?.id as string };
+  }
+
+  it('kms-wrap moves a bundle vault to KMS, audits vault.kms_wrap and never prints the key', async () => {
+    const h = await harness();
+    const { bundle, keyFile } = await bundleVault(h);
+    const blobs: string[] = [];
+    const w = fakeWrapper();
+    const wrap = w.wrap.bind(w);
+    w.wrap = async (key, ctx) => {
+      const blob = await wrap(key, ctx);
+      blobs.push(blob);
+      return blob;
+    };
+    h.setExtension(enterprise(w));
+    expect(await h.run('kms-wrap')).toBe(0);
+    expect(h.out.join('')).toContain('Root key wrapped with fake aws key fake-key-1.');
+    expect(h.out.join('')).toContain(`The key file ${keyFile} is no longer needed – keep or delete it; EnvGuard never deletes it.`);
+    expect(existsSync(keyFile)).toBe(true);
+    const [c] = (await h.pg.query<{ backup_method: string; kms_provider: string; kms_key_ref: string }>('select backup_method, kms_provider, kms_key_ref from vault_config')).rows;
+    expect(c).toEqual({ backup_method: 'kms', kms_provider: 'aws', kms_key_ref: 'fake-key-1' });
+    const audit = (await h.pg.query<{ actor_type: string; key: string }>(`select actor_type, key from audit_events where action = 'vault.kms_wrap'`)).rows;
+    expect(audit).toEqual([{ actor_type: 'system', key: 'aws fake-key-1' }]);
+    const rootB64 = readFileSync(keyFile, 'utf8').trim();
+    const everything = h.out.join('') + h.err.join('') + JSON.stringify((await h.pg.query('select * from audit_events')).rows);
+    for (const secret of [bundle, rootB64, ...blobs]) expect(everything).not.toContain(secret);
+    // a second run (a KMS vault gets a new wrapper) needs no key-file note
+    expect(await h.run('kms-wrap')).toBe(0);
+    expect(h.out.join('')).not.toContain('no longer needed');
+  });
+
+  it('kms-wrap without a licence or without ENVGUARD_KMS exits 2 with the reason', async () => {
+    const h = await harness();
+    await bundleVault(h);
+    expect(await h.run('kms-wrap')).toBe(2); // Community build
+    expect(h.err.join('')).toContain('kms-wrap needs a valid Enterprise licence');
+    h.setExtension(enterprise(fakeWrapper(), { edition: 'enterprise', license: { state: 'expired' } }));
+    expect(await h.run('kms-wrap')).toBe(2);
+    expect(h.err.join('')).toContain('kms-wrap needs a valid Enterprise licence');
+    h.setExtension(enterprise(null));
+    expect(await h.run('kms-wrap')).toBe(2);
+    expect(h.err.join('')).toContain('ENVGUARD_KMS is not set');
+    h.setExtension(enterprise(fakeWrapper()));
+    expect(await h.run('kms-wrap', 'extra')).toBe(2);
+    expect((await h.pg.query<{ backup_method: string }>('select backup_method from vault_config')).rows).toEqual([{ backup_method: 'bundle' }]);
+  });
+
+  it('kms-wrap on a locked vault exits 2 and says to run recover', async () => {
+    const h = await harness();
+    const { keyFile } = await bundleVault(h);
+    unlinkSync(keyFile);
+    h.setExtension(enterprise(fakeWrapper()));
+    expect(await h.run('kms-wrap')).toBe(2);
+    expect(h.err.join('')).toMatch(/vault is locked: unlock it first: run envguard-server recover/);
+  });
+
+  it('kms-wrap: a failing database update prints at most the driver error, never the wrapped key', async () => {
+    const h = await harness();
+    const { bundle, keyFile } = await bundleVault(h);
+    const blobs: string[] = [];
+    const w = fakeWrapper();
+    const wrap = w.wrap.bind(w);
+    w.wrap = async (key, ctx) => {
+      const blob = await wrap(key, ctx);
+      blobs.push(blob);
+      return blob;
+    };
+    h.setExtension(enterprise(w));
+    await h.pg.exec(`create function deny_update() returns trigger language plpgsql as $$ begin raise exception 'update denied by test'; end $$;
+      create trigger deny before update on vault_config for each row execute function deny_update()`);
+    expect(await h.run('kms-wrap')).toBe(1);
+    const shown = h.out.join('') + h.err.join('');
+    expect(shown).toContain('update denied by test');
+    expect(blobs.length).toBeGreaterThan(0);
+    for (const secret of [bundle, readFileSync(keyFile, 'utf8').trim(), ...blobs]) expect(shown).not.toContain(secret);
+    expect(shown).not.toMatch(/params/i);
+  });
+
+  it('recover on a KMS vault tells to run kms-wrap', async () => {
+    const h = await harness();
+    const w = fakeWrapper();
+    const { bundle, keyFile } = await bundleVault(h, 'kms', w);
+    expect(existsSync(keyFile)).toBe(false); // backup C writes no key file
+    h.setExtension(enterprise(w));
+    h.setStdin(bundle);
+    expect(await h.run('recover')).toBe(0);
+    expect(h.out.join('')).toContain('Root key verified and written');
+    expect(h.out.join('')).toContain('The vault now unlocks from the key file; run envguard-server kms-wrap to wrap it with KMS again.');
+    expect(h.out.join('') + h.err.join('')).not.toContain(bundle);
+  });
+
+  it('serve names the KMS next to the vault root key', async () => {
+    const h = await harness();
+    h.setExtension(enterprise(fakeWrapper()));
+    expect(await h.run('serve', '--port', '0')).toBe(0);
+    expect(h.err.join('')).toMatch(/Vault root key: file .*root\.key \(0400\); KMS: fake aws key fake-key-1\n/);
+    h.setExtension(undefined);
+    expect(await h.run('serve', '--port', '0')).toBe(0);
+    expect(h.err.join('')).not.toContain('KMS:');
   });
 });
