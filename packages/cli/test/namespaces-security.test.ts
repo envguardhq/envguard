@@ -30,10 +30,10 @@ describe('CLI warning and hint from a client/project name', () => {
     expect(String(e)).not.toContain(TOKEN.slice(4));
   });
 
-  // FINDING (Info, NS-3): the warning prints the server's EnvGuard-Project value as is. Fetch allows ESC/BEL in header
-  // values, so a malicious or compromised registry can write terminal control sequences (retitle, erase the line, fake
-  // output) to the user's stderr. Only a valid full name ([client/]slug) should be shown.
-  it.fails('a header that is not a valid full name (terminal escapes) is not echoed to stderr', async () => {
+  // NS-3 (fixed): fetch allows ESC/BEL in header values, so a malicious or compromised registry could write terminal
+  // control sequences (retitle, erase the line, fake output) to the user's stderr through EnvGuard-Project. Only a
+  // valid full name ([client/]slug) is shown.
+  it('a header that is not a valid full name (terminal escapes) is not echoed to stderr', async () => {
     const w = registry({ 'EnvGuard-Project': '\x1b]0;pwned\x07\x1b[2Kacme/shop' });
     await call(w.reg, 'GET', '/api/v1/projects/shop/manifests');
     expect(w.warnings.join('\n')).not.toContain('\x1b');

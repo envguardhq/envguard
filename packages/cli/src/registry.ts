@@ -4,7 +4,7 @@
  * Exit codes: unreachable → 6, 401/403 → 8, manifest/version not found → 7.
  */
 import { hostname } from 'node:os';
-import { createFingerprinter, entriesOf, getValue, parseManifest, type EnvDocument, type Manifest } from '@envguardhq/core';
+import { createFingerprinter, entriesOf, getValue, parseManifest, parseProjectRef, type EnvDocument, type Manifest } from '@envguardhq/core';
 import type { Context } from './context.js';
 import { ExitCode } from './exit-codes.js';
 import { CliError } from './io.js';
@@ -109,7 +109,8 @@ export async function call<T>(reg: Registry, method: string, path: string, body?
     }
   })();
   const canonical = res.headers.get('envguard-project');
-  if (sent && canonical && canonical !== sent) reg.warn?.(`project ${sent} is now ${canonical} – set project = ${canonical} in .envguardrc`);
+  // only a valid full name is echoed: a header from a hostile registry could carry terminal control sequences
+  if (sent && canonical && canonical !== sent && parseProjectRef(canonical)) reg.warn?.(`project ${sent} is now ${canonical} – set project = ${canonical} in .envguardrc`);
   let data: unknown;
   try {
     data = text ? JSON.parse(text) : {};
