@@ -127,6 +127,16 @@ At the first sign-in you set a new password and enrol an authenticator app. Then
 
 Run them with `docker compose run --rm server <command>`.
 
+### Rename or delete a project
+
+In Overview, a Maintainer or Admin (global role – a grant is not enough) opens **Manage ▾** on the project's card. This works in all editions.
+
+- **Rename…** gives the project a new short name; its client stays. The old name stops working, so update `project` in `.envguardrc` and in CI. Deploy tokens, grants and the vault stay.
+- **Delete…** removes the project for good. It first lists what goes – versions, snapshots, vault values, deploy and personal tokens, grants, pending approvals – and you type the project's full name to confirm. Vault values cannot be recovered; the audit log stays.
+- **Move…** changes the client, see [Clients](/docs/enterprise/).
+
+Rename and delete both need a fresh 2FA. When a project without a client is renamed or deleted and exactly one client project has the same short name, the old bare name then leads to that project; the panel warns about it. API: `PATCH /api/v1/projects/:p` with a changed `slug` (preview: `GET /api/v1/projects/:p/move-preview?slug=<new>`); `GET /api/v1/projects/:p/delete-preview`, then `DELETE /api/v1/projects/:p` with `{ "confirm": "<full name>" }`. There is no CLI command for either.
+
 ## Connect the CLI
 
 Create a personal token in the web (Tokens → Personal), then:
