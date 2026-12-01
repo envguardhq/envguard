@@ -1,6 +1,6 @@
 # Menný priestor zákazníka v mene projektu (`acme/project-one`) – návrh
 
-Dátum: 1. 12. 2026 · Stav: na schválenie
+Dátum: 1. 12. 2026 · Stav: implementované 1. 12. 2026
 
 ## Zámer
 Firma (typicky pár ľudí) spravuje na jednom serveri projekty viacerých klientov. Chce ich mať štruktúrované podľa klienta tak, aby dvaja klienti mohli mať projekt s rovnakým menom: `acme/project-one`, `globex/project-one`. Žiadne samostatné prihlasovanie, práva ani šifrovanie navyše – na to slúži zákazník (`2026-11-30-customers-design.md`), ktorý už existuje. Chýba len **menný priestor**: dnes je slug projektu unikátny v celej organizácii (`projects_org_slug`), takže druhý `project-one` sa založiť nedá.

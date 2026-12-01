@@ -78,6 +78,21 @@ On start the server applies pending database migrations, then listens on port 80
 
 Serve it over HTTPS: the CLI sends tokens only to `https://` registries (plain `http://` only to localhost), and sessions and passkeys need a secure origin.
 
+**The reverse proxy must pass `%2F` unchanged.** A project with a client is addressed as one URL segment, `/api/v1/projects/acme%2Fproject-one/…`. A proxy that decodes `%2F` to `/` turns it into two segments and the server answers 404 without JSON; the CLI then adds a hint to check the proxy.
+
+```apache
+# Apache
+AllowEncodedSlashes NoDecode
+ProxyPass / http://127.0.0.1:8080/ nocanon
+```
+
+```nginx
+# nginx: proxy_pass without a URI part (no trailing slash, no path) keeps the request as sent
+location / {
+  proxy_pass http://127.0.0.1:8080;
+}
+```
+
 ## Configuration
 
 | Variable | Meaning |
@@ -104,8 +119,8 @@ At the first sign-in you set a new password and enrol an authenticator app. Then
 | Command | Does |
 | --- | --- |
 | `migrate [--dry-run]` | Apply (or list) pending migrations. `serve` does this on start. |
-| `create-project <slug>` | Create a project before any user exists. |
-| `create-token --project <slug> --scopes a,b [--env prod]` | Create a deploy token from the server shell (printed once). |
+| `create-project <slug>` or `<client>/<slug>` | Create a project before any user exists, e.g. `create-project acme/shop` (the client must exist). |
+| `create-token --project <slug or client/slug> --scopes a,b [--env prod]` | Create a deploy token from the server shell (printed once). |
 | `seed-demo` | Demo data; only on an empty database. |
 | `recover` | Restore the vault root key from stdin, see [Vault](/docs/guides/vault/#backup-and-recovery). |
 | `reset-2fa --email <e-mail>` | Clear a user's TOTP, passkeys and sessions (lost phone, lost server key). |
@@ -121,7 +136,7 @@ envguard login --registry https://envguard.example.com
 envguard export --version 1.0.0 --publish
 ```
 
-Set `registry` and `project` in the project `.envguardrc`. In CI, use a deploy token in `ENVGUARD_TOKEN`; see [Deploy integration](/docs/guides/deploy/#publishing-manifests-at-release-time).
+Set `registry` and `project` in the project `.envguardrc` (`project = acme/project-one` when the project has a client). In CI, use a deploy token in `ENVGUARD_TOKEN`; see [Deploy integration](/docs/guides/deploy/#publishing-manifests-at-release-time).
 
 ## Backups
 

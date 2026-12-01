@@ -11,7 +11,7 @@ export const COMPARE: { feature: string; community: Cell; enterprise: Cell }[] =
   { feature: 'Server, web UI, manifest registry, snapshots', community: true, enterprise: true },
   { feature: 'Vault with versions and rollback, Send', community: true, enterprise: true },
   { feature: 'Local accounts, 2FA (TOTP, passkeys), enforceable 2FA', community: true, enterprise: true },
-  { feature: 'Clients: group projects per customer', community: true, enterprise: true },
+  { feature: 'Clients: group projects per customer (client/project names)', community: true, enterprise: true },
   { feature: 'Roles: Admin · Maintainer · Operator · Viewer', community: 'global', enterprise: 'per client, project & environment' },
   { feature: 'Audit log', community: 'last 90 days', enterprise: 'unlimited + export to SIEM (signed webhook)' },
   {

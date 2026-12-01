@@ -58,7 +58,7 @@ envguard config list --show-origin
 
 | Key | Meaning |
 | --- | --- |
-| `project` | Project name in the registry. `init` sets it to the directory name. |
+| `project` | Project name in the registry. `init` sets it to the directory name. On a server that groups projects by client it is the full name `<client>/<project>`, e.g. `project = acme/project-one`. A bare name such as `shop` still works while exactly one project has that slug, and the CLI prints a one-time warning on stderr: `warning: project shop is now acme/shop – set project = acme/shop in .envguardrc`. |
 | `registry` | URL of the EnvGuard server. Must be `https://`; plain `http://` is allowed only for `localhost`, `127.0.0.0/8` and `[::1]`. |
 | `manifest` | Path of the local manifest file. Default: `env.manifest.json`. |
 | `profile` | Default profile when `--profile` is not given. |
