@@ -13,7 +13,12 @@ export interface Registry {
   url: string;
   token: string;
   fetch: typeof fetch;
+  /** Soft notices (called on every occurrence; registryOf dedupes per run); stderr only, never stdout. */
+  warn?: (message: string) => void;
 }
+
+/** Messages already shown in this run – several Registry objects (check, then sync, …) share the one-time notice. */
+const warned = new WeakMap<Context, Set<string>>();
 
 /** `https://envguard.firma.sk/x` → `//envguard.firma.sk/x/` (the npm-style key prefix, always with a trailing slash). */
 export const registryKey = (url: string) => `//${url.replace(/^https?:\/\//, '').replace(/\/*$/, '/')}`;
@@ -71,7 +76,13 @@ export function registryOf(ctx: Context): Registry | undefined {
   checkRegistryUrl(url);
   const token = tokenFor(ctx, url);
   if (!token) throw new CliError(ExitCode.AuthFailed, 'No token for the registry: run envguard login, or set ENVGUARD_TOKEN');
-  return { url: url.replace(/\/+$/, ''), token, fetch: ctx.io.fetch ?? globalThis.fetch };
+  const warn = (m: string) => {
+    const seen = warned.get(ctx) ?? new Set<string>();
+    warned.set(ctx, seen);
+    if (!seen.has(m)) ctx.io.stderr(`warning: ${m}\n`);
+    seen.add(m);
+  };
+  return { url: url.replace(/\/+$/, ''), token, fetch: ctx.io.fetch ?? globalThis.fetch, warn };
 }
 
 export async function call<T>(reg: Registry, method: string, path: string, body?: unknown): Promise<T> {
@@ -88,6 +99,17 @@ export async function call<T>(reg: Registry, method: string, path: string, body?
     throw new CliError(ExitCode.TargetUnreachable, `Registry ${reg.url} is not reachable (${fetchFailure(e)})`);
   }
   const text = await res.text();
+  // the name as sent in /api/v1/projects/<name>; undefined for other paths or a malformed escape
+  const sent = (() => {
+    try {
+      const m = /^\/api\/v1\/projects\/([^/?]+)/.exec(path);
+      return m ? decodeURIComponent(m[1]!) : undefined;
+    } catch {
+      return undefined;
+    }
+  })();
+  const canonical = res.headers.get('envguard-project');
+  if (sent && canonical && canonical !== sent) reg.warn?.(`project ${sent} is now ${canonical} – set project = ${canonical} in .envguardrc`);
   let data: unknown;
   try {
     data = text ? JSON.parse(text) : {};
@@ -99,7 +121,11 @@ export async function call<T>(reg: Registry, method: string, path: string, body?
   // four-eyes (Enterprise): a protected environment's vault values need an approved release – its own exit code
   if ((data as { code?: unknown }).code === 'approval_pending') throw new CliError(ExitCode.ApprovalPending, `Registry: ${msg}. Ask for approval with envguard sync (without --dry-run) or in the web (Approvals).`);
   if (res.status === 401 || res.status === 403) throw new CliError(ExitCode.AuthFailed, `Registry refused the token: ${msg}`);
-  if (res.status === 404) throw new CliError(ExitCode.ManifestNotFound, `Registry: ${msg}`);
+  if (res.status === 404) {
+    // a reverse proxy that decodes %2F turns acme%2Fshop into two segments: a 404 that is not ours (no JSON code)
+    const hint = sent?.includes('/') && (data as { code?: unknown }).code === undefined ? ' (a reverse proxy may decode %2F in the URL – Apache: AllowEncodedSlashes NoDecode)' : '';
+    throw new CliError(ExitCode.ManifestNotFound, `Registry: ${msg}${hint}`);
+  }
   if (res.status === 423) throw new CliError(ExitCode.TargetUnreachable, `Registry: ${msg}`);
   if (!res.ok) throw new CliError(res.status >= 500 ? ExitCode.TargetUnreachable : ExitCode.Usage, `Registry: ${msg}`);
   return (path.includes('/manifests/') && method === 'GET' ? text : data) as T;

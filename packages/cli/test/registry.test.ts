@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:f
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { setup } from '../../server/test/helpers.js';
-import { snapshots, users } from '../../server/src/db/schema.js';
+import { customers, projects, snapshots, users } from '../../server/src/db/schema.js';
 import { run, tmpTree } from './helpers.js';
 
 const examples = new URL('../../../examples/shop-backend/', import.meta.url);
@@ -335,5 +335,53 @@ describe('registry transport (SEC-14) and per-environment fingerprint key (SEC-0
     lie = true;
     const sync2 = await w.cli(['sync', '--profile', 'prod', '--non-interactive'], { env: { ENVGUARD_TOKEN: prod.token }, fetch });
     expect(sync2.stdout + sync2.stderr).toMatch(/fingerprint key of another environment/);
+  });
+});
+
+describe('envguard ↔ registry: client/project names', () => {
+  const WARN = 'warning: project shop-backend is now acme/shop-backend – set project = acme/shop-backend in .envguardrc';
+
+  /** The project moves under client acme; a published manifest lets check/sync run without a local manifest file. */
+  async function moved(project = 'shop-backend') {
+    const w = await world();
+    await w.cli(['login', '--registry', URL0], { stdin: async () => w.pat });
+    expect((await w.cli(['export', '--version', '1.30.0', '--publish'])).code).toBe(0);
+    const [acme] = await w.t.db.insert(customers).values({ organizationId: w.org, slug: 'acme', name: 'ACME' }).returning({ id: customers.id });
+    await w.t.db.update(projects).set({ customerId: acme!.id }); // the world has this one project only
+    writeFileSync(join(w.root, '.envguardrc'), readFileSync(join(w.root, '.envguardrc'), 'utf8').replace('project = shop-backend', `project = ${project}`));
+    rmSync(join(w.root, 'env.manifest.json'));
+    return w;
+  }
+
+  it('an old bare name still works and warns exactly once on stderr', async () => {
+    const w = await moved();
+    const r = await w.cli(['sync', '--profile', 'prod', '--to', '1.30.0', '--accept-defaults', '--non-interactive', '--set', 'SENTRY_DSN=https://k@sentry.example.com/1']);
+    expect(r.code).toBe(0);
+    expect(r.stderr.split(WARN).length - 1).toBe(1);
+    expect(r.stdout).not.toContain('warning');
+  });
+
+  it('the full name gives no warning', async () => {
+    const w = await moved('acme/shop-backend');
+    const r = await w.cli(['check', '--profile', 'prod', '--to', '1.30.0']);
+    expect(r.code).toBe(3);
+    expect(r.stderr).not.toContain('warning');
+  });
+
+  it('check --json with the old name keeps stdout valid JSON', async () => {
+    const w = await moved();
+    const r = await w.cli(['check', '--profile', 'prod', '--to', '1.30.0', '--json']);
+    expect(r.stderr).toContain(WARN);
+    expect(() => JSON.parse(r.stdout)).not.toThrow();
+    expect(r.stdout).not.toContain('is now acme/shop-backend');
+  });
+
+  it('a proxy that decodes %2F (404 with an HTML body) gets a hint about AllowEncodedSlashes', async () => {
+    const w = await world();
+    const fetch = (async () => new Response('<html>Not Found</html>', { status: 404 })) as unknown as typeof globalThis.fetch;
+    writeFileSync(join(w.root, '.envguardrc'), readFileSync(join(w.root, '.envguardrc'), 'utf8').replace('project = shop-backend', 'project = acme/shop-backend'));
+    const r = await w.cli(['check', '--profile', 'prod', '--to', '1.30.0'], { fetch, env: { ENVGUARD_REGISTRY: URL0, ENVGUARD_TOKEN: w.pat } });
+    expect(r.code).toBe(7);
+    expect(r.stderr).toContain('AllowEncodedSlashes');
   });
 });
