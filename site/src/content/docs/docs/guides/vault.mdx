@@ -9,14 +9,13 @@ Your application still reads `.env`. The vault only removes copying keys by hand
 
 ## 1. Back up the root key
 
-Vault values are encrypted under a root key that is never stored in the database. Without it, a database backup is unreadable – nobody can recover the values. So the vault can be enabled only after an admin has confirmed a backup of the root key, in the web under **System → Set up the key backup**:
+Vault values are encrypted under a root key that is never stored in the database in readable form (with a KMS, only the key wrapped by the KMS is). Without it, a database backup is unreadable – nobody can recover the values. So the vault can be enabled only after an admin has confirmed a backup of the root key, in the web under **System → Set up the key backup**:
 
 | Option | How it works |
 | --- | --- |
 | A · Recovery key | The server shows the key once as text `EGRK1-…`. Store it in a safe or password manager, then confirm by retyping two random groups of characters. |
 | B · Shares | The key is split into 5 shares `EGRS1-…` for 5 people; any 3 restore it. Nobody holds the whole key. Confirm by entering 3 shares. |
-
-Root key in a KMS or HSM is on the Enterprise roadmap.
+| C · KMS (Enterprise) | The key is wrapped by AWS KMS or HashiCorp Vault / OpenBao Transit, which keeps it available and backed up. An emergency bundle is optional (ticked by default). Set-up and the `kms-wrap` command: [Self-hosting](/docs/guides/self-hosting/#vault-root-key-in-a-kms-enterprise). |
 
 ## 2. Enable the vault and store a value
 
@@ -82,7 +81,7 @@ Back up the data volume (`root.key`, `server.key`) separately from the database:
 
 ## On the roadmap
 
-Key rotation and reminders for old keys, a PDF of the recovery key (today: print from the browser), "secret requests" (a link through which a supplier puts a key straight into the vault), root key in KMS/HSM, external vaults as a source and automatic rotation through provider APIs (Enterprise).
+Key rotation and reminders for old keys, a PDF of the recovery key (today: print from the browser), "secret requests" (a link through which a supplier puts a key straight into the vault), external vaults as a source and automatic rotation through provider APIs (Enterprise).
 
 ## Related
 

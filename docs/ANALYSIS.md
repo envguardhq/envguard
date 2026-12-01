@@ -582,7 +582,7 @@ Pravidlo delenia: do Enterprise patrí to, čo si pýta ten, kto platí (bezpeč
 | Report hygieny secretov | staré, nepoužívané, duplicitné a medzi prostrediami zdieľané secrets, premenné mimo schémy – z existujúcich snapshotov a odtlačkov | F4b |
 | Politiky Sendu | pozri sekciu Send | F4b |
 | SAML 2.0 | | F4c |
-| Koreňový kľúč v KMS / HSM (záloha C) | | F4c |
+| Koreňový kľúč v KMS / HSM (záloha C) | AWS KMS a HashiCorp Vault / OpenBao Transit hotové (1. 12. 2026), Azure Key Vault zatiaľ len na požiadanie; pozri „Stav implementácie zálohy C“ v sekcii Záloha a obnova | F4c |
 | HA a offline inštalačný balík | viac inštancií servera, spoločné zámky v PostgreSQL; balík pre siete bez internetu | F4c |
 | Automatická rotácia cez API poskytovateľa, externý vault ako zdroj | | neskôr |
 
@@ -662,6 +662,20 @@ Bez koreňového kľúča sú secrets v zálohe databázy nečitateľné – nik
 - **Skúška obnovy:** admin raz za čas zadá kľúč alebo časti a server len overí, že sedia – bez akejkoľvek zmeny. Obrazovka Systém ukazuje dátum poslednej úspešnej skúšky. Pripomienka (napr. každých 6 mesiacov) je otvorená.
 - **Pravidlo:** kľúč ani jeho časti nikdy nie sú v čitateľnej podobe v zálohe databázy, v logoch ani v exporte organizácie. Výnimkou nie je ani KMS: v DB je len kľúč obalený KMS, prístup ku KMS (údaje, token) je len v premenných prostredia servera.
 
+**Stav implementácie zálohy C (1. 12. 2026, návrh `docs/superpowers/specs/2026-12-01-vault-kms-design.md`).** Hotové pre AWS KMS a HashiCorp Vault / OpenBao Transit. Azure Key Vault sa nepíše ako podporovaný, len „na požiadanie“ (`CHECK` na `kms_provider` ho povoľuje vopred; položka F4c ostáva otvorená).
+
+- **Kód:** rozhranie `KeyWrapper` v jadre (`packages/server/src/vault/`; jadro neimportuje `ee/` ani `@aws-sdk/*`), poskytovatelia v `ee/server/src/kms/` (`aws.ts`, `transit.ts`, nastavenie z prostredia v `index.ts`) cez háčik `ServerExtension.keyWrapper()`. Obal je v `vault_config` (`kms_provider`, `kms_key_ref`, `wrapped_root_key`, `emergency_bundle`). Kontext obalu je `organization_id`: AWS `EncryptionContext`, Transit `associated_data` s kľúčom `aes256-gcm96`. Rozbaľuje sa vždy kľúčom `kms_key_ref` z DB, nie hodnotou `ENVGUARD_KMS_KEY`.
+- **Premenné prostredia servera** (prístup ku KMS je len tu, nikdy v DB, vo webe, logu ani audite): `ENVGUARD_KMS` (`aws` | `transit`), `ENVGUARD_KMS_KEY` (AWS: ARN alebo alias; Transit: názov kľúča), `ENVGUARD_KMS_TRANSIT_ADDR` (`https://`; `http://` len pre `127.0.0.1`, `::1`, `localhost`; bez prihlasovacích údajov v adrese), `ENVGUARD_KMS_TRANSIT_MOUNT` (predvolene `transit`), `ENVGUARD_KMS_TRANSIT_TOKEN` alebo `ENVGUARD_KMS_TRANSIT_TOKEN_FILE` (súbor má prednosť a číta sa pri každom volaní, takže obnovený token platí bez reštartu), `ENVGUARD_KMS_TRANSIT_NAMESPACE` (voliteľné). AWS používa štandardný reťazec údajov SDK, región z `AWS_REGION`, inak z ARN kľúča. Región klienta sa určí pri štarte: obal kľúča z iného regiónu sa nerozbalí (bezpečná chyba), preto drž kľúč v regióne servera alebo nastav `AWS_REGION`. Transit nenasleduje presmerovania. Chybné nastavenie server nezastaví: vault je `locked` a Systém → Vault ukáže dôvod.
+- **Overenie:** Transit je overený proti OpenBao 2.7.3 (`ee/server/test/kms-openbao.test.ts`, spúšťa sa s `OPENBAO_ADDR`); samotný HashiCorp Vault zatiaľ nie. AWS je pokrytý testami s mock klientom a pred predajom sa raz ručne overí podľa `docs/RELEASE.md`.
+- **Licencia:** rozbalenie nikdy nezávisí od licencie (vault s KMS sa odomkne aj s expirovanou alebo chýbajúcou licenciou, ak je v image `ee/`). Zapnutie C vo webe a `envguard-server kms-wrap` vyžadujú licenciu `valid` alebo `grace` (`enterprise_required`, `license_expired`).
+- **Zamknutý vault:** rozbalenie sa skúša najviac raz za 30 s a súbežné požiadavky zdieľajú jeden pokus. Po výpadku KMS sa vault odomkne sám, bez reštartu. Ak sa `kms_provider` v DB nezhoduje s nastaveným poskytovateľom, rozbalenie sa neskúša a vault je `locked` s odkazom na `recover`. Záložná cesta: ak rozbalenie nevyjde, skúsi sa súborový/`env` provider, takže po `recover` s núdzovým balíkom vault funguje, aj keď KMS kľúč zmizol.
+- **Odobratie prístupu ku KMS za behu** sa prejaví až po reštarte: odomknutý kľúč je v pamäti servera, rovnako ako pri zmazaní `root.key` dnes.
+- **`envguard-server kms-wrap`** (Enterprise, licencia `valid`/`grace`): vezme koreňový kľúč z ktorejkoľvek odomknutej cesty (`root.key`, `ENVGUARD_ROOT_KEY`, už obalený KMS), overí `key_check`, `wrap` → `unwrap` → porovnanie a až potom `UPDATE vault_config`; audit `vault.kms_wrap`. Pokrýva A/B → C aj výmenu KMS kľúča u toho istého poskytovateľa. Server `root.key` nikdy sám nemaže, príkaz len povie, že súbor už netreba. Pri A/B sa `emergency_bundle` nastaví na `true` (pôvodný balík alebo časti ďalej platia).
+- **Zmena poskytovateľa (rozhodnutie 4)** ide len cez núdzový balík: `recover` (zapíše `root.key`) → zmena `ENVGUARD_KMS*` → `kms-wrap`. Vault bez núdzového balíka poskytovateľa zmeniť nevie. Server má naraz nastavený jeden KMS.
+- **Cesta späť z KMS na súbor sa nestavia (rozhodnutie 5).** Zákazník o secrets nepríde, kým beží image s `ee/` a má prístup ku KMS. S núdzovým balíkom sa `recover` dostane k dátam aj na Community buildu; `backup_method` ostáva `kms`.
+- **Web:** karta „C · KMS“ v Systém → Vault (vypnutá s dôvodom: licencia, `ENVGUARD_KMS` nenastavený, nesprávne nastavený), políčko „Uložiť aj núdzový balík“ (predvolene zapnuté). Pri C bez balíka Systém namiesto dátumu skúšky ukazuje „Zálohu rieši KMS“. Statické snímky `docs/design/screenshots/VaultSetup.png` a `System.png` sú zastarané (nemajú kartu C).
+- **IAM:** AWS `kms:Encrypt` a `kms:Decrypt` na kľúč s podmienkou `kms:EncryptionContext:organization_id` na ID organizácie; Transit politika s právom `update` na `<mount>/encrypt/<kľúč>` a `<mount>/decrypt/<kľúč>`.
+
 **Napojenie na manifest a sync**
 
 ```yaml
@@ -690,7 +704,7 @@ PAYMENT_API_KEY:
 | --- | --- | --- |
 | Šifrované uloženie, verzie, `source: vault:…` v sync | áno | áno |
 | Jednorazové odkazy na zdieľanie a požiadavky na secret | áno | áno |
-| Koreňový kľúč v KMS / HSM | – | áno (neskôr, F4c) |
+| Koreňový kľúč v KMS (AWS KMS, HashiCorp Vault / OpenBao Transit) | – | áno |
 | Schvaľovanie zmien produkčných secrets (štyri oči, zapína sa v organizácii) | – | áno |
 | Automatická rotácia cez API poskytovateľa | – | áno |
 | Externý vault ako zdroj (Infisical, HashiCorp Vault, 1Password Connect) | – | áno |
@@ -745,6 +759,7 @@ Najväčšie riziko je rozsah: fáza 3 (server, tokeny, audit, web) je práce vi
 
 | Dátum | Rozhodnutie | Dôsledok pre návrh |
 | --- | --- | --- |
+| 1. 12. 2026 | Záloha C (KMS): zmena KMS poskytovateľa len cez núdzový balík, cesta späť z KMS na súbor sa nestavia | `recover` s balíkom → zmena `ENVGUARD_KMS*` → `kms-wrap`; vault bez balíka poskytovateľa zmeniť nevie. Rozbalenie funguje aj bez licencie, takže zákazník o secrets nepríde, kým beží image s `ee/` a má prístup ku KMS; s balíkom sa dá `recover` aj na Community builde. |
 | 1. 12. 2026 | Záloha C (KMS): AWS KMS a HashiCorp Vault / OpenBao Transit pred predajom, Azure Key Vault povinne neskôr; obalený koreňový kľúč v DB | Spresňuje pravidlo „koreňový kľúč nikdy v DB“ na „nikdy v čitateľnej podobe“. Na obnovu stačí záloha DB a prístup ku KMS. Prístup ku KMS len v premenných prostredia, nikdy v DB ani vo webe. |
 | 26. 11. 2026 | Záloha koreňového kľúča: A obnovovací balík, voliteľne B delenie na časti, v Enterprise aj C KMS | Vault sa zapne až po potvrdenej zálohe. Kontrolná hodnota kľúča v DB, príkaz envguard-server recover a pravidelná skúška obnovy sú súčasťou fázy F3v. |
 | 26. 11. 2026 | Zápis predvolených hodnôt si vyberá používateľ | defaults = write \| skip v .envguardrc pre každý profil, predvolene write. Značka # envguard:default umožní neskôr aktualizovať nezmenené predvolené hodnoty. |
@@ -822,7 +837,7 @@ Celý projekt v TypeScripte; použiteľné MVP vznikne po fázach 1 a 2, zhruba 
 | F4 · Enterprise | 4–6 týždňov | licencia, SSO (OIDC), SCIM, roly podľa prostredia, schvaľovanie (štyri oči), audit do SIEM, device flow |
 | **Brána Pred predajom** | | externý pentest · licencia `ee/` a CLA · kontrola názvu · hranica `ee/` (pozri nižšie) |
 | F4b · Enterprise 2 | 5–7 týždňov | politiky, JIT a break-glass, prehľad prístupov a reporty, audit s hash reťazou, drift a upozornenia, viac organizácií, report hygieny, politiky Sendu |
-| F4c · Enterprise 3 | podľa záujmu zákazníkov | SAML, KMS/HSM, HA, offline balík |
+| F4c · Enterprise 3 | podľa záujmu zákazníkov | SAML, KMS/HSM (AWS a Transit hotové, Azure na požiadanie), HA, offline balík |
 | Neskôr | | rotácie kľúčov, automatická rotácia cez API, externý vault, cloud, import z iných nástrojov |
 
 Oproti pôvodnému plánu pribudla fáza 2b: lokálne `envguard ui` dodá Release Diff aj Inspector bez servera. Server (F3) príde hneď po MVP, keďže EnvGuard bude produkt.

@@ -260,8 +260,9 @@ const advisories = `${GITHUB_URL}/security/advisories/new`;
           <ol>
             <li>
               <b>Root key</b>
-              <span>256-bit, never in the database. A file <code>root.key</code> with mode 0400, outside the database
-                volume, or the <code>ENVGUARD_ROOT_KEY</code> variable. An existing key is never overwritten.</span>
+              <span>256-bit, never readable in the database. A file <code>root.key</code> with mode 0400, outside the database
+                volume, or the <code>ENVGUARD_ROOT_KEY</code> variable. An existing key is never overwritten. With a KMS
+                (Enterprise) only the key wrapped by the KMS is in the database.</span>
               <ol>
                 <li>
                   <b>Project key</b>
@@ -336,8 +337,12 @@ const advisories = `${GITHUB_URL}/security/advisories/new`;
               </tr>
               <tr>
                 <th scope="row">C · KMS</th>
-                <td>The key is wrapped by an external KMS or HSM, whose provider handles backup and availability.</td>
-                <td>Enterprise, <em>on the roadmap</em></td>
+                <td>
+                  The key is wrapped by AWS KMS or HashiCorp Vault / OpenBao Transit, whose provider handles backup and
+                  availability. Only the wrapped key is in the database; access to the KMS lives in the server's
+                  environment, never in the database. An emergency bundle as in A is optional. Azure Key Vault on request.
+                </td>
+                <td>Enterprise</td>
               </tr>
             </tbody>
           </table>
@@ -357,7 +362,10 @@ const advisories = `${GITHUB_URL}/security/advisories/new`;
             <b>Recovery test.</b> An admin can enter the key or shares at any time; the server only checks that they match
             and changes nothing. The System screen shows the date of the last successful test.
           </li>
-          <li>The key and its shares are never in a database backup, in logs or in an organisation export.</li>
+          <li>
+            The key and its shares are never readable in a database backup, in logs or in an organisation export. With a
+            KMS the backup holds only the wrapped key.
+          </li>
         </ul>
       </section>
 

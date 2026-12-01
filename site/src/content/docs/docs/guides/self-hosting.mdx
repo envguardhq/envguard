@@ -104,6 +104,7 @@ location / {
 | `ENVGUARD_SERVER_KEY`, `ENVGUARD_SERVER_KEY_FILE` | Provide the server key (encrypts TOTP secrets) instead of `<data dir>/server.key`, which is created on first start. |
 | `ENVGUARD_TRUST_PROXY` | `1`: take the client IP from `X-Forwarded-For`. Set it only behind a proxy that overwrites that header. |
 | `ENVGUARD_LICENSE`, `ENVGUARD_LICENSE_FILE` | Enterprise licence key, or a file with it; default `<data dir>/license.key`. See [Enterprise](/docs/enterprise/). |
+| `ENVGUARD_KMS`, `ENVGUARD_KMS_*` | Enterprise: wrap the vault root key with an external KMS instead of keeping it in a file. See [Vault root key in a KMS](#vault-root-key-in-a-kms-enterprise). |
 | `PORT`, `HOST` | Listen address. `8080` and `0.0.0.0` in the image. |
 
 ## First admin and projects
@@ -123,6 +124,7 @@ At the first sign-in you set a new password and enrol an authenticator app. Then
 | `create-token --project <slug or client/slug> --scopes a,b [--env prod]` | Create a deploy token from the server shell (printed once). |
 | `seed-demo` | Demo data; only on an empty database. Its project has no client: `--project` takes a bare slug, a `client/project` name is refused. |
 | `recover` | Restore the vault root key from stdin, see [Vault](/docs/guides/vault/#backup-and-recovery). |
+| `kms-wrap` | Enterprise: wrap the vault root key with the KMS from `ENVGUARD_KMS`, see [Vault root key in a KMS](#vault-root-key-in-a-kms-enterprise). |
 | `reset-2fa --email <e-mail>` | Clear a user's TOTP, passkeys and sessions (lost phone, lost server key). |
 
 Run them with `docker compose run --rm server <command>`.
@@ -148,6 +150,43 @@ envguard export --version 1.0.0 --publish
 
 Set `registry` and `project` in the project `.envguardrc` (`project = acme/project-one` when the project has a client). In CI, use a deploy token in `ENVGUARD_TOKEN`; see [Deploy integration](/docs/guides/deploy/#publishing-manifests-at-release-time).
 
+## Vault root key in a KMS (Enterprise)
+
+With an Enterprise licence the vault root key can be wrapped by your own **AWS KMS** or **HashiCorp Vault / OpenBao Transit** instead of lying in `root.key`. The database then holds only the wrapped key – useless without access to the KMS – and the server unwraps it by itself on start. Your KMS then keeps the key available and backed up, and your IAM policies and the KMS audit control who can use it. Azure Key Vault is available on request.
+
+Access to the KMS is configured only through environment variables of the server, never in the web UI and never stored in the database:
+
+| Variable | Meaning |
+| --- | --- |
+| `ENVGUARD_KMS` | `aws` or `transit`. Without it no KMS is set up. |
+| `ENVGUARD_KMS_KEY` | AWS: key ARN or alias. Transit: name of the transit key. |
+| `ENVGUARD_KMS_TRANSIT_ADDR` | Transit: address of Vault/OpenBao, e.g. `https://vault.example.com:8200`. Only `https://`; `http://` only for `127.0.0.1`, `::1` and `localhost`. No credentials in the URL. Redirects are not followed. |
+| `ENVGUARD_KMS_TRANSIT_MOUNT` | Transit: mount path of the secrets engine. Default `transit`. |
+| `ENVGUARD_KMS_TRANSIT_TOKEN`, `ENVGUARD_KMS_TRANSIT_TOKEN_FILE` | Transit: the token, or a file with it (the file wins). The file is read on every call, so a renewed token takes effect without a restart – keeping the token valid (a periodic token that your tooling renews) is up to you. |
+| `ENVGUARD_KMS_TRANSIT_NAMESPACE` | Transit: optional Vault Enterprise namespace. |
+
+**AWS** has no variables of its own: the server uses the SDK's standard credential chain (IAM role, IRSA, `AWS_*` variables). The region comes from `AWS_REGION`, otherwise from the key ARN. It is fixed when the server starts, so keep the vault's KMS key in the server's region (or set `AWS_REGION` accordingly): a key in another region cannot be unwrapped. Give the server's role only `kms:Encrypt` and `kms:Decrypt` on that key, with the condition `kms:EncryptionContext:organization_id` equal to your organisation's ID – the wrapped key is bound to the organisation, and a copy used for another organisation is refused. **Transit** needs a key of type `aes256-gcm96` (the organisation ID is bound as `associated_data`) and a token with the `update` capability on `<mount>/encrypt/<key>` and `<mount>/decrypt/<key>`. Transit was tested against OpenBao; HashiCorp Vault itself has not been tested yet.
+
+Wrong settings (a missing key, `http://` to a remote host, an unknown provider) never stop the server: the vault stays locked and **System → Vault** shows why.
+
+**Switch on KMS for a new vault.** In **System → Set up the key backup** choose **C · Cloud KMS** (the card is active when the licence is valid and the server has working KMS settings). Keep **Also keep an emergency bundle** ticked unless you have a reason not to (see below).
+
+**Move an existing vault from A or B to KMS.** Set the `ENVGUARD_KMS*` variables, restart, make sure the vault is unlocked and run:
+
+```bash
+docker compose run --rm server kms-wrap
+```
+
+It takes the root key from whichever way unlocks the vault now, wraps it, unwraps it again and compares, and only then switches the vault to KMS (audit event `vault.kms_wrap`; values are not re-encrypted). Your existing recovery key or shares stay valid. EnvGuard never deletes `root.key`: afterwards you no longer need it and can delete it yourself. The same command swaps the KMS key at the same provider when the current credentials can still unwrap the old one (for example a new key ARN in the same AWS account whose policy allows both). Turning KMS on and `kms-wrap` need a valid or grace licence.
+
+**Availability.** Unwrapping never depends on the licence: with the Enterprise image and access to the KMS the vault unlocks even when the licence has expired or is missing. If the KMS is unreachable at start or for a while, the vault is locked with the reason, everything else keeps running, and the server retries at most every 30 seconds and unlocks by itself. A running server keeps the root key in memory, so revoking its access to the KMS takes effect only after a restart (the same as deleting `root.key` today).
+
+**Emergency bundle, recovery and changing provider.**
+
+- With the bundle (`EGRK1-…`; for a vault moved from B the shares `EGRS1-…`) a deleted or lost KMS key is not the end: `recover` writes `root.key` from it and the vault unlocks from the file. Without the bundle your KMS is the only copy of the root key – if the KMS key is deleted, the vault values are gone for good.
+- Changing the KMS provider (or recovering after losing the KMS key) works only through the bundle: `recover` → change the `ENVGUARD_KMS*` variables → `kms-wrap`. A vault without a bundle cannot change provider. A server has one KMS configured at a time. When the server is set for another provider than the one that wrapped the key, the vault stays locked and says so.
+- There is no way back from KMS to a key file. Reading your data does not depend on that: while the Enterprise image can reach the KMS the vault works, and with the bundle `recover` gets to the data even on the Community build.
+
 ## Backups
 
 Back up two things, separately:
@@ -155,7 +194,7 @@ Back up two things, separately:
 - **The database** (`pg_dump`): projects, manifests, users, tokens (as hashes), audit log, encrypted vault values.
 - **The data volume** (`/data`): `root.key`, `server.key`, Send files. Keep it apart from database backups: a database backup alone cannot decrypt the vault.
 
-Before enabling the vault you also make a recovery backup of the root key (a recovery key or Shamir shares), see [Vault](/docs/guides/vault/).
+Before enabling the vault you also make a recovery backup of the root key (a recovery key or Shamir shares, or a KMS on Enterprise), see [Vault](/docs/guides/vault/). With the root key in a KMS, a database backup plus access to that KMS is enough to restore.
 
 ## Upgrades
 

@@ -72,4 +72,4 @@ Obnova vaultu na „novom serveri“: zastav server, zmaž `tmp/local/data/root.
 - `pnpm send:e2e` – databáza `envguard_send_e2e`, port 8091: Send textu aj súboru so súkromným kľúčom, otvorenie bez prihlásenia, druhé otvorenie, audit, rate limit, kontrola, že kľúč ani obsah neodišli na server.
 
 ## Čo zatiaľ nie je
-Rotácie kľúčov, PDF obnovovacieho kľúča (je len tlač z prehliadača), koreňový kľúč v KMS (Enterprise).
+Rotácie kľúčov, PDF obnovovacieho kľúča (je len tlač z prehliadača), koreňový kľúč v Azure Key Vault (AWS KMS a Transit sú v Enterprise hotové, pozri `docs/ANALYSIS.md`).

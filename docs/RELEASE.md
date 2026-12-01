@@ -67,3 +67,13 @@ Change visibility.
 - Názov a ochranná známka (EnvGuard je na npm/GitHub obsadený).
 - Repo verejné (inak sú vydania aj image dostupné len členom organizácie).
 - macOS binárky nie sú podpísané ani notarizované – stiahnuté prehliadačom ich Gatekeeper zablokuje (`curl` nie).
+
+## Pred prvým predajom Enterprise: AWS KMS (raz ručne)
+
+AWS KMS je v testoch len cez mock klienta, preto ho pred predajom raz overíme proti skutočnému AWS (OpenBao Transit pokrýva `ee/server/test/kms-openbao.test.ts`; samotný HashiCorp Vault zatiaľ nie je overený).
+
+1. Symetrický kľúč v AWS KMS a IAM politika pre rolu servera len s `kms:Encrypt` a `kms:Decrypt` na tento kľúč, s podmienkou `kms:EncryptionContext:organization_id` = ID organizácie (`StringEquals`). Iný kontext musí byť odmietnutý.
+2. Server s `ENVGUARD_KMS=aws`, `ENVGUARD_KMS_KEY=<ARN alebo alias>` a údajmi cez štandardný reťazec SDK (rola, `AWS_*`); región kľúča = región servera alebo `AWS_REGION`.
+3. Vault zapnutý metódou A alebo B, potom `envguard-server kms-wrap` (potrebuje licenciu `valid`/`grace`) → vo výstupe „Root key wrapped with AWS KMS …“.
+4. Reštart servera bez `root.key` (a bez `ENVGUARD_ROOT_KEY`): vault sa sám odomkne, hodnota sa dá zobraziť.
+5. Odobratie `kms:Decrypt` rolou, reštart: vault `locked` s dôvodom `AWS KMS decrypt failed: <názov chyby SDK>`; po vrátení práva sa do 30 s odomkne sám.

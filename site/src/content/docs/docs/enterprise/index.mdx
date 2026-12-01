@@ -20,6 +20,7 @@ EnvGuard is open core. Everything a developer needs to use the tool well is in C
 | Four-eyes approvals for vault changes and releases to protected environments | [Four-eyes approvals](/docs/enterprise/approvals/) |
 | Unlimited audit log and export to a SIEM (signed webhook) | [Audit export](/docs/enterprise/audit-export/) |
 | `envguard login --device` through the company IdP | [Device login](/docs/enterprise/device-login/) |
+| Vault root key wrapped by AWS KMS or HashiCorp Vault / OpenBao Transit (Azure Key Vault on request) | [Self-hosting → Vault root key in a KMS](/docs/guides/self-hosting/#vault-root-key-in-a-kms-enterprise) |
 | Roles per client, project and environment, and the role "Assigned only" (instead of only global roles); clients themselves are in Community | below |
 | LTS branch with security fixes, support with SLA | – |
 
@@ -64,4 +65,4 @@ Enterprise code lives in the `ee/` directory of the repository under the EnvGuar
 
 ## On the Enterprise roadmap
 
-Not available yet: organisation-wide schema policies, just-in-time access and break-glass for roles, access reviews and audit evidence, tamper-evident audit, fleet-wide drift alerts (Slack, Teams, PagerDuty), separate organisations per installation (own SSO, vault and audit – today clients share them), SAML 2.0, root key in KMS/HSM, HA and an offline installation bundle, Send policies, audit export over syslog.
+Not available yet: organisation-wide schema policies, just-in-time access and break-glass for roles, access reviews and audit evidence, tamper-evident audit, fleet-wide drift alerts (Slack, Teams, PagerDuty), separate organisations per installation (own SSO, vault and audit – today clients share them), SAML 2.0, HA and an offline installation bundle, Send policies, audit export over syslog.

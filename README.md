@@ -167,9 +167,10 @@ EnvGuard follows an **open-core** model. Anything a developer needs to use the t
 | SCIM 2.0 user provisioning and deprovisioning | | ✓ |
 | Four-eyes approvals for vault changes and releases to protected environments | | ✓ |
 | `envguard login` via the IdP device flow | | ✓ |
+| Vault root key wrapped by AWS KMS or HashiCorp Vault / OpenBao Transit | | ✓ |
 | LTS branch with security fixes, support with SLA | | ✓ |
 
-**On the Enterprise roadmap:** organisation-wide schema policies, just-in-time access and break-glass, access reviews and audit evidence, tamper-evident audit, fleet-wide drift alerts (Slack, Teams, PagerDuty), separate organisations per installation (own SSO, vault and audit), Send policies, audit export over syslog, SAML 2.0, root key in KMS/HSM, HA and offline installation bundle.
+**On the Enterprise roadmap:** organisation-wide schema policies, just-in-time access and break-glass, access reviews and audit evidence, tamper-evident audit, fleet-wide drift alerts (Slack, Teams, PagerDuty), separate organisations per installation (own SSO, vault and audit), Send policies, audit export over syslog, SAML 2.0, HA and offline installation bundle.
 
 Enterprise code lives in [`ee/`](ee/) under the [EnvGuard Enterprise licence](ee/LICENSE). You can use it free for development and testing. Production use requires a subscription. **Interested in Enterprise or a trial licence?** Write to [contact@ferkof.com](mailto:contact@ferkof.com?subject=EnvGuard%20Enterprise).
 

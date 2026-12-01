@@ -26,14 +26,14 @@ test('COMPARE starts with the Deployment row', () => {
 
 test('COMPARE keeps the README Editions table, row by row and in order', () => {
   const rows = readmeRows();
-  assert.equal(rows.length, 12);
+  assert.equal(rows.length, 13);
   assert.deepEqual(COMPARE.slice(1), rows);
 });
 
 test('ROADMAP lists the README "On the Enterprise roadmap" items', () => {
   const sentence = /\*\*On the Enterprise roadmap:\*\*\s*(.+?)\.\n/.exec(editions)?.[1];
   assert.ok(sentence);
-  assert.equal(ROADMAP.length, 11);
+  assert.equal(ROADMAP.length, 10);
   assert.equal(ROADMAP.join(', '), sentence);
 });
 

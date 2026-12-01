@@ -22,6 +22,7 @@ export const COMPARE: { feature: string; community: Cell; enterprise: Cell }[] =
   { feature: 'SCIM 2.0 user provisioning and deprovisioning', community: false, enterprise: true },
   { feature: 'Four-eyes approvals for vault changes and releases to protected environments', community: false, enterprise: true },
   { feature: 'envguard login via the IdP device flow', community: false, enterprise: true },
+  { feature: 'Vault root key wrapped by AWS KMS or HashiCorp Vault / OpenBao Transit', community: false, enterprise: true },
   { feature: 'LTS branch with security fixes, support with SLA', community: false, enterprise: true },
 ];
 
@@ -35,7 +36,6 @@ export const ROADMAP: string[] = [
   'Send policies',
   'audit export over syslog',
   'SAML 2.0',
-  'root key in KMS/HSM',
   'HA and offline installation bundle',
 ];
 
