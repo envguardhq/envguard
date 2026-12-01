@@ -639,7 +639,7 @@ Infisical začal ako E2EE, no nové projekty má [predvolene bez E2EE](https://i
 
 **Hierarchia kľúčov**
 
-1. **Koreňový kľúč** – 256-bit, nikdy v databáze. Community: premenná prostredia alebo súbor s právami 0400. Enterprise: obalený externým KMS alebo HSM (AWS KMS, Azure Key Vault, HashiCorp Vault Transit).
+1. **Koreňový kľúč** – 256-bit, nikdy v databáze v čitateľnej podobe. Community: premenná prostredia alebo súbor s právami 0400. Enterprise: obalený externým KMS alebo HSM (AWS KMS, HashiCorp Vault / OpenBao Transit; Azure Key Vault ako ďalší) – obalený kľúč (ciphertext, ktorý bez KMS nikto nerozbalí) je v DB, ako pri auto-unseal v HashiCorp Vault (rozhodnutie 1. 12. 2026).
 2. **Kľúč projektu** – náhodný, uložený zašifrovaný koreňovým kľúčom. Dá sa rotovať bez prepisu všetkých hodnôt.
 3. **Hodnota secretu** – šifrovaná kľúčom projektu (XChaCha20-Poly1305 cez libsodium); organizácia, projekt, prostredie, cesta a verzia sú viazané ako dodatočné dáta, takže ciphertext presunutý k inej hodnote, prostrediu, verzii či projektu sa nedešifruje. Každá hodnota nesie `key_version`.
 
@@ -655,12 +655,12 @@ Bez koreňového kľúča sú secrets v zálohe databázy nečitateľné – nik
 | --- | --- | --- |
 | A · Obnovovací balík | Server ukáže kľúč raz ako text `EGRK1-…` (base32 s kontrolným súčtom; tlač z prehliadača, PDF zatiaľ nie). Admin ho uloží do trezoru alebo správcu hesiel a potvrdí to prepísaním 2 náhodných skupín znakov. | Community, Enterprise |
 | B · Rozdelenie na časti | Shamirovo delenie: 5 častí `EGRS1-…` pre 5 ľudí, na obnovu stačia 3. Nikto sám nemá celý kľúč. Potvrdenie zálohy = vložiť späť 3 časti. Voliteľné namiesto A. | Community, Enterprise |
-| C · KMS | Kľúč obalí AWS alebo Azure KMS; zálohu a dostupnosť rieši poskytovateľ. | Enterprise |
+| C · KMS | Kľúč obalí AWS KMS alebo HashiCorp Vault / OpenBao Transit (Azure Key Vault neskôr); zálohu a dostupnosť rieši poskytovateľ. Voliteľne aj núdzový balík ako pri A (predvolene zapnutý). | Enterprise |
 
 - **Kontrolná hodnota:** databáza ukladá odtlačok kľúča (kľúčovaný BLAKE2b, nie kľúč), aby server pri obnove overil, že zadaný kľúč alebo zložené časti sú správne. Kým admin zálohu nepotvrdí, nový kľúč je len v pamäti servera a nič nešifruje.
 - **Obnova:** `envguard-server recover` na novom serveri načíta kľúč alebo časti zo štandardného vstupu (nikdy z argumentu – ostal by v histórii shellu), overí kontrolnú hodnotu a až potom zapíše súbor s kľúčom. Iný existujúci kľúč neprepíše. Zapíše sa do auditu.
 - **Skúška obnovy:** admin raz za čas zadá kľúč alebo časti a server len overí, že sedia – bez akejkoľvek zmeny. Obrazovka Systém ukazuje dátum poslednej úspešnej skúšky. Pripomienka (napr. každých 6 mesiacov) je otvorená.
-- **Pravidlo:** kľúč ani jeho časti nikdy nie sú v zálohe databázy, v logoch ani v exporte organizácie.
+- **Pravidlo:** kľúč ani jeho časti nikdy nie sú v čitateľnej podobe v zálohe databázy, v logoch ani v exporte organizácie. Výnimkou nie je ani KMS: v DB je len kľúč obalený KMS, prístup ku KMS (údaje, token) je len v premenných prostredia servera.
 
 **Napojenie na manifest a sync**
 
@@ -745,6 +745,7 @@ Najväčšie riziko je rozsah: fáza 3 (server, tokeny, audit, web) je práce vi
 
 | Dátum | Rozhodnutie | Dôsledok pre návrh |
 | --- | --- | --- |
+| 1. 12. 2026 | Záloha C (KMS): AWS KMS a HashiCorp Vault / OpenBao Transit pred predajom, Azure Key Vault povinne neskôr; obalený koreňový kľúč v DB | Spresňuje pravidlo „koreňový kľúč nikdy v DB“ na „nikdy v čitateľnej podobe“. Na obnovu stačí záloha DB a prístup ku KMS. Prístup ku KMS len v premenných prostredia, nikdy v DB ani vo webe. |
 | 26. 11. 2026 | Záloha koreňového kľúča: A obnovovací balík, voliteľne B delenie na časti, v Enterprise aj C KMS | Vault sa zapne až po potvrdenej zálohe. Kontrolná hodnota kľúča v DB, príkaz envguard-server recover a pravidelná skúška obnovy sú súčasťou fázy F3v. |
 | 26. 11. 2026 | Zápis predvolených hodnôt si vyberá používateľ | defaults = write \| skip v .envguardrc pre každý profil, predvolene write. Značka # envguard:default umožní neskôr aktualizovať nezmenené predvolené hodnoty. |
 | 26. 11. 2026 | Základ dátového modelu: UUIDv7, organization\_id v každej tabuľke, audit log rozdelený po mesiacoch | Platí od prvej migrácie. Migrácie len dopredu, expand/contract, bez PG enumov; postup v sekcii Migrácie databázy. |
