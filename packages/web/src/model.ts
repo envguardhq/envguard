@@ -230,11 +230,21 @@ export const deleteConfirmed = (typed: string, ref: string): boolean => typed ==
 /** The project remembered in the browser follows its rename; any other stays. */
 export const rememberedAfterRename = (stored: string | null, oldRef: string, newRef: string): string | null => (stored === oldRef ? newRef : stored);
 
+/** GET /projects/:p/delete-preview: what a delete takes with it (counts only) and where the old bare name then leads. */
+export interface DeletePreview {
+  ref: string;
+  manifests: number;
+  snapshots: number;
+  vaultValues: number;
+  deployTokens: number;
+  personalTokens: number;
+  grants: number;
+  approvals: number;
+  oldNameGoesTo: string | null;
+}
+
 /** What a delete removes (`delete-preview` counts) as one line: "Zanikne: 3 verzie · …". */
-export function deleteImpactLine(
-  c: { manifests: number; snapshots: number; vaultValues: number; deployTokens: number; personalTokens: number; grants: number; approvals: number },
-  t: (key: Key, params?: Record<string, string | number>) => string,
-): string {
+export function deleteImpactLine(c: Omit<DeletePreview, 'ref' | 'oldNameGoesTo'>, t: (key: Key, params?: Record<string, string | number>) => string): string {
   const items = [
     t('deleteManifests', { n: c.manifests }), t('deleteSnapshots', { n: c.snapshots }), t('deleteVaultValues', { n: c.vaultValues }),
     t('deleteDeployTokens', { n: c.deployTokens }), t('deletePersonalTokens', { n: c.personalTokens }), t('deleteGrants', { n: c.grants }), t('deleteApprovals', { n: c.approvals }),

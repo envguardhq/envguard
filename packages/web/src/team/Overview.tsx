@@ -1,17 +1,18 @@
 /**
  * Prehľad (docs/design/screenshots/Projects.png): projects (of the customer picked in the menu; all of them grouped by
  * customer), recent activity, expiring tokens, quick start; with project:create also the customers (rename, delete) and
- * Move… on a project card (another client only after a confirmation that shows the impact, and 2FA).
+ * Manage ▾ on a project card: Move… (another client), Rename…, Delete… – each after a preview of what changes, and 2FA.
  */
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Badge, card, Message, PageHeader, Loader } from '../ui.js';
-import { ALL_CUSTOMERS, NO_CUSTOMER, customerSlug, filterByCustomer, groupByCustomer, inProjects, moveNewNameKey, projectRefs } from '../model.js';
+import { ALL_CUSTOMERS, NO_CUSTOMER, customerSlug, deleteConfirmed, deleteImpactLine, filterByCustomer, groupByCustomer, inProjects, moveNewNameKey, projectRefs, rememberedAfterRename, renameRef, type DeletePreview } from '../model.js';
 import { Select } from '../Select.js';
 import { ApiFailure, ago, api, can } from './api.js';
 import { auditTitle, type AuditEvent } from './Audit.js';
 import type { Screen } from './TeamApp.js';
 import { AskAdmin, ErrorText, Field, NoProjects, Panel, btn, input } from './ui.js';
 import { reloadCustomers, useCustomer, useCustomers, type Customer } from './useCustomer.js';
+import { PROJECT_KEY } from './useProject.js';
 
 interface Project {
   slug: string;
@@ -30,6 +31,8 @@ interface MoveImpact {
   tokens: number;
   /** the full name after the move (`client/project`, a bare slug without a client) */
   newRef: string;
+  /** a rename of a project without a client: the client project the old bare name then leads to */
+  oldNameGoesTo?: string | null;
 }
 interface TokenRow {
   id: string;
@@ -73,8 +76,8 @@ export function Overview({ s }: { s: Screen }) {
   const [error, setError] = useState<string | null>(null);
   /** the create form open under the header (Create ▾) */
   const [creating, setCreating] = useState<'project' | 'customer' | null>(null);
-  /** the project whose Move panel is open (one at a time) */
-  const [moving, setMoving] = useState<string | null>(null);
+  /** the one Manage panel open (Move / Rename / Delete) and its project */
+  const [panel, setPanel] = useState<{ ref: string; kind: 'move' | 'rename' | 'delete' } | null>(null);
   const [reload, setReload] = useState(0);
   const [customer] = useCustomer();
   const { customers } = useCustomers();
@@ -126,18 +129,26 @@ export function Overview({ s }: { s: Screen }) {
         </div>
         <Badge tone={p.latestVersion ? 'added' : 'neutral'}>{t('versionsCount', { n: p.versions })}</Badge>
       </div>
-      {/* no clients at all (as the menu picker): no line; otherwise one, and Move… when there is a target – another client, or none */}
-      {(p.customer || customers.length > 0) && (
+      {/* the client text only when there are clients (as the menu picker); Manage ▾ always – Move… only with a target: another client, or none */}
+      {(manage || p.customer || customers.length > 0) && (
         <div className="flex items-center justify-between gap-2 text-[13px] text-ink-2">
-          <span className="min-w-0 truncate">{p.customer ? t('projectCustomer', { name: p.customer.name }) : t('noCustomer')}</span>
-          {manage && moving !== p.ref && (
-            <button type="button" className={`${btn.secondary} shrink-0 min-h-9 px-3 text-[13px]`} onClick={() => setMoving(p.ref)}>
-              {t('moveProject')}
-            </button>
+          <span className="min-w-0 truncate">{(p.customer || customers.length > 0) && (p.customer ? t('projectCustomer', { name: p.customer.name }) : t('noCustomer'))}</span>
+          {manage && panel?.ref !== p.ref && (
+            <Menu
+              label={t('manage')}
+              className={`${btn.secondary} shrink-0 min-h-9 px-3 text-[13px]`}
+              items={[
+                ...(p.customer || customers.length > 0 ? [{ key: 'move', label: t('moveProject'), onPick: () => setPanel({ ref: p.ref, kind: 'move' }) }] : []),
+                { key: 'rename', label: t('renameProject'), onPick: () => setPanel({ ref: p.ref, kind: 'rename' }) },
+                { key: 'delete', label: t('deleteProject'), danger: true, onPick: () => setPanel({ ref: p.ref, kind: 'delete' }) },
+              ]}
+            />
           )}
         </div>
       )}
-      {moving === p.ref && <MoveProject s={s} project={p} customers={customers} onCancel={() => setMoving(null)} onDone={() => { setMoving(null); changed(); }} />}
+      {panel?.ref === p.ref && panel.kind === 'move' && <MoveProject s={s} project={p} customers={customers} onCancel={() => setPanel(null)} onDone={() => { setPanel(null); changed(); }} />}
+      {panel?.ref === p.ref && panel.kind === 'rename' && <RenameProject s={s} project={p} onCancel={() => setPanel(null)} onDone={() => { setPanel(null); changed(); }} />}
+      {panel?.ref === p.ref && panel.kind === 'delete' && <DeleteProject s={s} project={p} onCancel={() => setPanel(null)} onDone={() => { setPanel(null); changed(); }} />}
       <p className="m-0 text-[13px] text-ink-2 border-t border-line-2 pt-3">
         {p.lastPublishedAt ? t('lastPublish', { when: ago(p.lastPublishedAt, lang) }) : t('publishHint')}
       </p>
@@ -151,7 +162,12 @@ export function Overview({ s }: { s: Screen }) {
   return (
     <>
       <PageHeader crumb={t('projectsCount', { n: shown.length })} title={t('navOverview')}>
-        {manage && <CreateMenu s={s} onPick={setCreating} />}
+        {manage && (
+          <Menu
+            label={<>+ {t('create')}</>}
+            items={(['project', 'customer'] as const).map((what) => ({ key: what, label: t(what), onPick: () => setCreating(what) }))}
+          />
+        )}
       </PageHeader>
       {creating === 'project' && <NewProject s={s} customers={customers} initial={one ?? ''} onDone={() => { setCreating(null); changed(); }} />}
       {creating === 'customer' && <NewCustomer s={s} customers={customers} onCancel={() => setCreating(null)} onDone={() => { setCreating(null); changed(); }} />}
@@ -203,13 +219,16 @@ export function Overview({ s }: { s: Screen }) {
   );
 }
 
-/** One Create ▾ button in the header: a project or a client – both forms open under the header. */
-function CreateMenu({ s, onPick }: { s: Screen; onPick: (what: 'project' | 'customer') => void }) {
-  const { t } = s;
+/**
+ * A button with a drop-down menu (Create ▾ in the header, Manage ▾ on a project card): focus lands on the first item,
+ * arrows move, Esc closes and gives the focus back to the button, a click outside closes.
+ */
+function Menu({ label, items, className = btn.secondary }: { label: ReactNode; items: { key: string; label: string; danger?: boolean; onPick: () => void }[]; className?: string }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const menuId = useId();
+  const triggerId = useId();
   useEffect(() => {
     if (!open) return;
     box.current?.querySelector<HTMLElement>('[role=menuitem]')?.focus();
@@ -217,32 +236,37 @@ function CreateMenu({ s, onPick }: { s: Screen; onPick: (what: 'project' | 'cust
     document.addEventListener('pointerdown', outside);
     return () => document.removeEventListener('pointerdown', outside);
   }, [open]);
-  const pick = (what: 'project' | 'customer') => {
-    setOpen(false);
-    onPick(what);
-  };
   const keys = (e: KeyboardEvent) => {
-    const items = [...(box.current?.querySelectorAll<HTMLElement>('[role=menuitem]') ?? [])];
-    const at = items.indexOf(document.activeElement as HTMLElement);
+    const all = [...(box.current?.querySelectorAll<HTMLElement>('[role=menuitem]') ?? [])];
+    const at = all.indexOf(document.activeElement as HTMLElement);
     if (e.key === 'Escape') {
       setOpen(false);
       trigger.current?.focus();
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      items[(at + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
+      all[(at + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length]?.focus();
     }
   };
   return (
     <div ref={box} className="relative" onKeyDown={open ? keys : undefined}>
-      <button ref={trigger} type="button" className={btn.secondary} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined} onClick={() => setOpen((x) => !x)}>
-        + {t('create')}
+      <button ref={trigger} id={triggerId} type="button" className={className} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined} onClick={() => setOpen((x) => !x)}>
+        {label}
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
       </button>
       {open && (
-        <div id={menuId} role="menu" aria-label={t('create')} className="absolute right-0 top-full mt-1.5 z-70 min-w-44 flex flex-col py-1 bg-white border border-line rounded-xl shadow-[0_12px_32px_rgba(11,18,32,0.14)]">
-          {(['project', 'customer'] as const).map((what) => (
-            <button key={what} type="button" role="menuitem" className="min-h-10 px-4 text-left border-0 bg-transparent text-sm font-medium text-ink cursor-pointer hover:bg-[#F9FAFB] focus-visible:bg-[#F2F4F7] focus-visible:outline-none" onClick={() => pick(what)}>
-              {t(what)}
+        <div id={menuId} role="menu" aria-labelledby={triggerId} className="absolute right-0 top-full mt-1.5 z-70 min-w-44 flex flex-col py-1 bg-white border border-line rounded-xl shadow-[0_12px_32px_rgba(11,18,32,0.14)]">
+          {items.map((it) => (
+            <button
+              key={it.key}
+              type="button"
+              role="menuitem"
+              className={`min-h-10 px-4 text-left border-0 bg-transparent text-sm font-medium ${it.danger ? 'text-removed' : 'text-ink'} cursor-pointer hover:bg-[#F9FAFB] focus-visible:bg-[#F2F4F7] focus-visible:outline-none`}
+              onClick={() => {
+                setOpen(false);
+                it.onPick();
+              }}
+            >
+              {it.label}
             </button>
           ))}
         </div>
@@ -355,7 +379,7 @@ function MoveProject({ s, project, customers, onCancel, onDone }: { s: Screen; p
     <div role="group" aria-label={t('moveProjectTitle', { slug: project.ref })} className="flex flex-col gap-2.5 bg-changed-bg border border-[#FEDF89] rounded-[10px] p-3 text-sm text-ink">
       <strong className="font-semibold">{t('moveProjectTitle', { slug: project.ref })}</strong>
       <Select label={t('moveTarget')} value={to} onChange={setTo} options={options} placeholder={t('moveTargetPick')} className="min-h-10 px-3 rounded-lg border border-[#D0D5DD] bg-white text-sm text-ink" />
-      {to && !error && <span aria-live="polite" className="font-semibold text-changed">{impact ? t('moveImpact', { ...impact }) : t('moveImpactLoading')}</span>}
+      {to && !error && <span aria-live="polite" className="font-semibold text-changed">{impact ? t('moveImpact', { gain: impact.gain, lose: impact.lose, tokens: impact.tokens }) : t('moveImpactLoading')}</span>}
       {impact && <span className="text-[13px] text-ink">{t(moveNewNameKey(project), { ref: impact.newRef, old: project.ref })}</span>}
       <span className="text-[13px] text-ink-2">{t('moveImpactText')}</span>
       <div className="flex justify-end gap-2">
@@ -365,6 +389,128 @@ function MoveProject({ s, project, customers, onCancel, onDone }: { s: Screen; p
       </div>
       <ErrorText error={error} />
     </div>
+  );
+}
+
+/**
+ * Renaming a project in place (project:create): the client stays, only the slug changes. The server preview (300 ms after
+ * typing stops) gives the new full name, or why it is taken, and where the old bare name would then lead; then 2FA.
+ */
+function RenameProject({ s, project, onCancel, onDone }: { s: Screen; project: Project; onCancel: () => void; onDone: () => void }) {
+  const { t } = s;
+  const [slug, setSlug] = useState(project.slug);
+  const [preview, setPreview] = useState<MoveImpact | null>(null);
+  const [error, setError] = useState<Error | null>(null);
+  const path = `/api/v1/projects/${encodeURIComponent(project.ref)}`;
+  const changedSlug = slug !== project.slug;
+  useEffect(() => {
+    setPreview(null);
+    setError(null);
+    if (!changedSlug) return;
+    let live = true; // the answer for a previous name must not show for this one
+    const wait = setTimeout(() => api.get<MoveImpact>(`${path}/move-preview?slug=${encodeURIComponent(slug)}`).then((r) => live && setPreview(r), (e: Error) => live && setError(e)), 300);
+    return () => {
+      live = false;
+      clearTimeout(wait);
+    };
+  }, [slug, changedSlug, path]);
+  // the preview of exactly this name (not of one typed before)
+  const ready = changedSlug && !error && preview?.newRef === renameRef(project, slug);
+  const label = t('renameProjectTitle', { ref: project.ref });
+  return (
+    <form
+      aria-label={label}
+      className="flex flex-col gap-2.5 bg-changed-bg border border-[#FEDF89] rounded-[10px] p-3 text-sm text-ink"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!ready) return;
+        setError(null);
+        s.run(() => api.patch<{ ref: string }>(path, { slug })).then((r) => {
+          try {
+            const next = rememberedAfterRename(localStorage.getItem(PROJECT_KEY), project.ref, r.ref);
+            if (next) localStorage.setItem(PROJECT_KEY, next);
+          } catch {
+            // no storage (private mode): nothing remembered to follow
+          }
+          onDone();
+        }, (err: Error) => setError(err));
+      }}
+    >
+      <strong className="font-semibold">{label}</strong>
+      <Field label={t('renameNewName')}>
+        {/* as the new-project form: the client is a fixed prefix, only the slug is typed */}
+        <span className="flex items-stretch rounded-[10px] border border-[#D0D5DD] bg-white overflow-hidden focus-within:outline-2 focus-within:outline-accent">
+          {project.customer && <span className="flex items-center px-2.5 bg-[#F6F7F9] text-ink-2 font-mono text-sm font-medium border-r border-[#D0D5DD]">{project.customer.slug}/</span>}
+          <input className={`${input} font-mono min-w-0 flex-1 !border-0 !rounded-none focus:!outline-0`} required maxLength={100} spellCheck={false} autoComplete="off" value={slug} onChange={(e) => setSlug(e.target.value)} />
+        </span>
+      </Field>
+      {changedSlug && !error && !preview && <span aria-live="polite" className="font-semibold text-changed">{t('moveImpactLoading')}</span>}
+      {ready && <span className="text-[13px] text-ink">{t('renameNewNameText', { ref: preview.newRef, old: project.ref })}</span>}
+      <span className="text-[13px] text-ink-2">{t('renameKeeps')}</span>
+      {ready && preview.oldNameGoesTo && <span className="font-semibold text-changed">⚠ {t('oldNameGoesTo', { old: project.ref, ref: preview.oldNameGoesTo })}</span>}
+      <div className="flex justify-end gap-2">
+        {/* focus lands on the safe choice */}
+        <button type="button" className={btn.secondary} autoFocus onClick={onCancel}>{t('cancel')}</button>
+        <button type="submit" className={btn.dangerFill} disabled={!ready}>{t('renameConfirm')}</button>
+      </div>
+      <ErrorText error={error} />
+    </form>
+  );
+}
+
+/**
+ * Deleting a project for good (project:create): what goes with it (server preview, counts only), and only the exact full
+ * name typed confirms (no trimming, no case folding); then 2FA. The audit log stays.
+ */
+function DeleteProject({ s, project, onCancel, onDone }: { s: Screen; project: Project; onCancel: () => void; onDone: () => void }) {
+  const { t } = s;
+  const [preview, setPreview] = useState<DeletePreview | null>(null);
+  const [typed, setTyped] = useState('');
+  const [error, setError] = useState<Error | null>(null);
+  const path = `/api/v1/projects/${encodeURIComponent(project.ref)}`;
+  const typeId = useId();
+  useEffect(() => {
+    let live = true;
+    api.get<DeletePreview>(`${path}/delete-preview`).then((r) => live && setPreview(r), (e: Error) => live && setError(e));
+    return () => {
+      live = false;
+    };
+  }, [path]);
+  const ready = !!preview && deleteConfirmed(typed, project.ref);
+  const label = t('deleteProjectTitle', { ref: project.ref });
+  return (
+    <form
+      aria-label={label}
+      className="flex flex-col gap-2.5 bg-removed-bg border border-removed rounded-[10px] p-3 text-sm text-ink"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!ready) return;
+        setError(null);
+        s.run(() => api.call('DELETE', path, { confirm: typed })).then(() => {
+          // a remembered deleted project is dropped: its bare name could now lead to another project (chooseProject)
+          try {
+            if (localStorage.getItem(PROJECT_KEY) === project.ref) localStorage.removeItem(PROJECT_KEY);
+          } catch {
+            // no storage: nothing remembered
+          }
+          onDone();
+        }, (err: Error) => setError(err));
+      }}
+    >
+      <strong className="font-semibold text-removed">{label}</strong>
+      {preview ? <span className="font-semibold text-removed">{deleteImpactLine(preview, t)}</span> : !error && <span aria-live="polite" className="text-ink-2">{t('moveImpactLoading')}</span>}
+      {!!preview?.vaultValues && <span className="font-semibold text-removed">⚠ {t('deleteVaultWarning')}</span>}
+      <span className="text-[13px] text-ink">{t('deleteText')}</span>
+      {preview?.oldNameGoesTo && <span className="font-semibold text-changed">⚠ {t('oldNameGoesTo', { old: project.ref, ref: preview.oldNameGoesTo })}</span>}
+      <label htmlFor={typeId} className="text-[13px] font-semibold text-ink">{t('deleteTypeName', { ref: project.ref })}</label>
+      <input id={typeId} className={`${input} font-mono`} autoComplete="off" spellCheck={false} autoCapitalize="off" autoCorrect="off" value={typed} onChange={(e) => setTyped(e.target.value)} />
+      <div className="flex justify-end gap-2">
+        {/* focus lands on the safe choice */}
+        <button type="button" className={btn.secondary} autoFocus onClick={onCancel}>{t('cancel')}</button>
+        <button type="submit" className={btn.dangerFill} disabled={!ready}>{t('deleteConfirm')}</button>
+      </div>
+      <ErrorText error={error} />
+    </form>
   );
 }
 

@@ -7,7 +7,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ALL_CUSTOMERS, chooseProject, customerForProject, filterByCustomer, withQuery } from '../model.js';
 import { useCustomer } from './useCustomer.js';
 
-const KEY = 'envguard.project';
+/** the remembered project (its full name) – also followed by a rename and dropped by a delete on the Overview */
+export const PROJECT_KEY = 'envguard.project';
 
 /** Merges `patch` into the URL query without a new history entry (null removes a key). */
 export function replaceQuery(patch: Record<string, string | null>): void {
@@ -27,7 +28,7 @@ export function useProject<P extends { ref: string; customer: string | { slug: s
   onSwitch?: () => void,
 ): [string | null, (ref: string) => void, P[] | null, boolean] {
   const [customer, setCustomer, ready] = useCustomer();
-  const [initial] = useState(() => [new URLSearchParams(location.search).get('project'), globalThis.localStorage?.getItem(KEY)]);
+  const [initial] = useState(() => [new URLSearchParams(location.search).get('project'), globalThis.localStorage?.getItem(PROJECT_KEY)]);
   const [picked, setPicked] = useState<string | null>(null);
   // an old link: ?project= of another customer wins and switches the menu to its customer – once, when both lists are there
   const [checked, setChecked] = useState(false);
@@ -48,7 +49,7 @@ export function useProject<P extends { ref: string; customer: string | { slug: s
     if (!project) return;
     if (prev.current && prev.current !== project) switched.current?.();
     prev.current = project;
-    globalThis.localStorage?.setItem(KEY, project);
+    globalThis.localStorage?.setItem(PROJECT_KEY, project);
     replaceQuery({ project });
   }, [project]);
   return [project, setPicked, visible, shown === ALL_CUSTOMERS];
