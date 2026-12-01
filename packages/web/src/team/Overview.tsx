@@ -450,7 +450,7 @@ function RenameProject({ s, project, onCancel, onDone }: { s: Screen; project: P
           <input className={`${input} font-mono min-w-0 flex-1 !border-0 !rounded-none focus:!outline-0`} required maxLength={100} spellCheck={false} autoComplete="off" value={slug} onChange={(e) => setSlug(e.target.value)} />
         </span>
       </Field>
-      {changedSlug && !error && !preview && <span aria-live="polite" className="font-semibold text-changed">{t('moveImpactLoading')}</span>}
+      {changedSlug && !error && !preview && <span aria-live="polite" className="font-semibold text-changed">{t('previewLoading')}</span>}
       {ready && <span className="text-[13px] text-ink">{t('renameNewNameText', { ref: preview.newRef, old: project.ref })}</span>}
       <span className="text-[13px] text-ink-2">{t('renameKeeps')}</span>
       {ready && preview.oldNameGoesTo && <span className="font-semibold text-changed">⚠ {t('oldNameGoesTo', { old: project.ref, ref: preview.oldNameGoesTo })}</span>}
@@ -507,7 +507,7 @@ function DeleteProject({ s, project, onCancel, onDone }: { s: Screen; project: P
       }}
     >
       <strong className="font-semibold text-removed">{label}</strong>
-      {preview ? <span className="font-semibold text-removed">{deleteImpactLine(preview, t)}</span> : !error && <span aria-live="polite" className="text-ink-2">{t('moveImpactLoading')}</span>}
+      {preview ? <span className="font-semibold text-removed">{deleteImpactLine(preview, t)}</span> : !error && <span aria-live="polite" className="text-ink-2">{t('previewLoading')}</span>}
       {!!preview?.vaultValues && <span className="font-semibold text-removed">⚠ {t('deleteVaultWarning')}</span>}
       <span className="text-[13px] text-ink">{t('deleteText')}</span>
       {preview?.oldNameGoesTo && <span className="font-semibold text-changed">⚠ {t('oldNameGoesTo', { old: project.ref, ref: preview.oldNameGoesTo })}</span>}
