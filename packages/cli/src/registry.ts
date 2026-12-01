@@ -20,6 +20,9 @@ export interface Registry {
 /** Messages already shown in this run – several Registry objects (check, then sync, …) share the one-time notice. */
 const warned = new WeakMap<Context, Set<string>>();
 
+/** Text from the server as it may reach a terminal: without C0/C1 control characters (a hostile registry could retitle, erase or fake output). */
+export const printable = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f]/g, '');
+
 /** `https://envguard.firma.sk/x` → `//envguard.firma.sk/x/` (the npm-style key prefix, always with a trailing slash). */
 export const registryKey = (url: string) => `//${url.replace(/^https?:\/\//, '').replace(/\/*$/, '/')}`;
 
@@ -118,7 +121,7 @@ export async function call<T>(reg: Registry, method: string, path: string, body?
     data = {};
   }
   const error = (data as { error?: unknown }).error;
-  const msg = typeof error === 'string' ? error : `HTTP ${res.status}`;
+  const msg = typeof error === 'string' ? printable(error) : `HTTP ${res.status}`;
   // four-eyes (Enterprise): a protected environment's vault values need an approved release – its own exit code
   if ((data as { code?: unknown }).code === 'approval_pending') throw new CliError(ExitCode.ApprovalPending, `Registry: ${msg}. Ask for approval with envguard sync (without --dry-run) or in the web (Approvals).`);
   if (res.status === 401 || res.status === 403) throw new CliError(ExitCode.AuthFailed, `Registry refused the token: ${msg}`);
@@ -164,7 +167,7 @@ export async function reportSnapshot(reg: Registry, project: string, env: string
   // one key per environment (SEC-06): a staging token never learns the key that fingerprints prod
   const res = await call<{ key?: unknown; env?: unknown }>(reg, 'GET', `${p(project)}/fingerprint-key?env=${encodeURIComponent(env)}`);
   if (typeof res.key !== 'string' || !/^[0-9a-f]{64}$/i.test(res.key)) throw new CliError(ExitCode.TargetUnreachable, 'Registry returned no valid fingerprint key');
-  if (res.env !== undefined && res.env !== env) throw new CliError(ExitCode.TargetUnreachable, `Registry returned the fingerprint key of another environment (${String(res.env)}, expected ${env})`);
+  if (res.env !== undefined && res.env !== env) throw new CliError(ExitCode.TargetUnreachable, `Registry returned the fingerprint key of another environment (${printable(String(res.env))}, expected ${env})`);
   const fp = await createFingerprinter(Uint8Array.from(Buffer.from(res.key, 'hex')));
   const values = new Map([...entriesOf(doc).keys()].map((k) => [k, getValue(doc, k)]));
   const keys = [...new Set([...Object.keys(manifest.vars), ...values.keys()])].filter((k) => /^[A-Za-z_][A-Za-z0-9_.]{0,199}$/.test(k)).sort();
@@ -223,7 +226,8 @@ export async function releaseGate(ctx: Context, project: string, env: string, ve
     throw e;
   }
   if (!check.required || check.approved) return;
-  const why = (check as { reason?: string }).reason;
+  const reason = (check as { reason?: unknown }).reason;
+  const why = typeof reason === 'string' ? printable(reason) : undefined;
   let r: { id?: string };
   try {
     r = await call<{ id?: string }>(reg, 'POST', `${p(project)}/releases`, { version, env });
@@ -235,7 +239,7 @@ export async function releaseGate(ctx: Context, project: string, env: string, ve
     }
     throw e;
   }
-  throw new CliError(ExitCode.ApprovalPending, `Release ${version} → ${env} waits for approval${why ? ` (${why})` : ''} (request ${r.id ?? '?'}). A second person approves it in the web (Approvals); then run this again.`);
+  throw new CliError(ExitCode.ApprovalPending, `Release ${version} → ${env} waits for approval${why ? ` (${why})` : ''} (request ${printable(String(r.id ?? '?'))}). A second person approves it in the web (Approvals); then run this again.`);
 }
 
 /**

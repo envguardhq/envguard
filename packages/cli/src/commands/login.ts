@@ -12,7 +12,7 @@ import { parse } from '../args.js';
 import { context } from '../context.js';
 import { ExitCode } from '../exit-codes.js';
 import { CliError, type Io } from '../io.js';
-import { call, checkRegistryUrl, registryKey } from '../registry.js';
+import { call, checkRegistryUrl, printable, registryKey } from '../registry.js';
 
 
 export const help = 'Store a registry URL and a personal token in ~/.envguardrc';
@@ -53,11 +53,11 @@ async function deviceToken(url: string, io: Io): Promise<string> {
   };
   const start = await post('/api/v1/auth/device', { name: hostname().slice(0, 60) });
   if (start.status === 404) throw new CliError(ExitCode.Usage, 'This server has no device sign-in (Enterprise) – create a personal token in the web and run envguard login');
-  if (start.status !== 200) throw new CliError(start.status === 403 ? ExitCode.AuthFailed : ExitCode.Unexpected, `Registry: ${String(start.data.error ?? `HTTP ${start.status}`)}`);
+  if (start.status !== 200) throw new CliError(start.status === 403 ? ExitCode.AuthFailed : ExitCode.Unexpected, `Registry: ${printable(String(start.data.error ?? `HTTP ${start.status}`))}`);
   const { deviceCode, userCode, verificationUri } = start.data as { deviceCode: string; userCode: string; verificationUri: string };
   let interval = Number(start.data.interval ?? 5);
   const until = Date.now() + Number(start.data.expiresIn ?? 600) * 1000;
-  io.stdout(`Open ${verificationUri} and enter the code ${userCode}\nWaiting for the confirmation…\n`);
+  io.stdout(`Open ${printable(String(verificationUri))} and enter the code ${printable(String(userCode))}\nWaiting for the confirmation…\n`);
   for (;;) {
     if (Date.now() > until) throw new CliError(ExitCode.AuthFailed, 'The code expired – run envguard login --device again');
     await new Promise((r) => setTimeout(r, interval * 1000));
@@ -68,7 +68,7 @@ async function deviceToken(url: string, io: Io): Promise<string> {
       interval += 5;
       continue;
     }
-    throw new CliError(ExitCode.AuthFailed, String(r.data.error ?? `HTTP ${r.status}`));
+    throw new CliError(ExitCode.AuthFailed, printable(String(r.data.error ?? `HTTP ${r.status}`)));
   }
 }
 
@@ -113,6 +113,6 @@ export async function run(args: string[], io: Io): Promise<number> {
   chmodSync(tmp, 0o600);
   renameSync(tmp, file);
   const what = who.kind === 'token' ? `${who.type === 'pat' ? 'personal' : 'deploy'} token ${who.name ?? ''}${who.project ? ` (${who.project}${who.env ? `/${who.env}` : ''})` : ''}` : `user ${who.email}`;
-  io.stdout(`Logged in to ${url} as ${what.trim()}. Saved to ${file} (mode 0600).\n`);
+  io.stdout(`Logged in to ${url} as ${printable(what).trim()}. Saved to ${file} (mode 0600).\n`);
   return ExitCode.Ok;
 }

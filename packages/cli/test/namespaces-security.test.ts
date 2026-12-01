@@ -38,4 +38,14 @@ describe('CLI warning and hint from a client/project name', () => {
     await call(w.reg, 'GET', '/api/v1/projects/shop/manifests');
     expect(w.warnings.join('\n')).not.toContain('\x1b');
   });
+
+  it('an error text from the registry reaches the terminal without control characters (ESC, BEL, C1)', async () => {
+    const evil = '\x1b]0;pwned\x07\x1b[2Kforged\x9b2J';
+    for (const status of [400, 403, 404, 409, 423, 500]) {
+      const w = registry({}, status, JSON.stringify({ error: evil, code: status === 409 ? 'approval_pending' : 'x' }));
+      const e = (await call(w.reg, 'GET', '/api/v1/projects/acme%2Fshop/manifests').catch((x: Error) => x)) as Error;
+      expect(e.message, String(status)).toContain('forged');
+      expect(e.message, String(status)).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/);
+    }
+  });
 });

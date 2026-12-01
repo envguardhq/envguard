@@ -10,7 +10,7 @@ import { parse } from '../args.js';
 import { context } from '../context.js';
 import { ExitCode } from '../exit-codes.js';
 import { CliError, type Io } from '../io.js';
-import { fetchFailure, NO_REDIRECT, registryOf } from '../registry.js';
+import { fetchFailure, NO_REDIRECT, printable, registryOf } from '../registry.js';
 import { encryptSend, isPrivateKey, lockKey, MIN_PASSWORD } from '../send-crypto.js';
 
 export const help = 'Share a file (e.g. one with secrets) via a one-time link';
@@ -82,9 +82,9 @@ export async function run(args: string[], io: Io): Promise<number> {
     throw new CliError(ExitCode.TargetUnreachable, `Server ${reg.url} is not reachable (${fetchFailure(e)})`);
   }
   const body = (await res.json().catch(() => ({}))) as { id?: string; error?: string };
-  const msg = body.error ?? `HTTP ${res.status}`;
+  const msg = typeof body.error === 'string' ? printable(body.error) : `HTTP ${res.status}`;
   if (res.status === 401 || res.status === 403) throw new CliError(ExitCode.AuthFailed, `Server refused the token: ${msg}`);
   if (!res.ok || !body.id) throw new CliError(res.status >= 500 ? ExitCode.TargetUnreachable : ExitCode.Usage, `Server: ${msg}`);
-  io.stdout(`${reg.url}/s/${body.id}#${fragment}\n`);
+  io.stdout(`${reg.url}/s/${printable(String(body.id))}#${fragment}\n`);
   return ExitCode.Ok;
 }
