@@ -220,8 +220,12 @@ const advisories = `${GITHUB_URL}/security/advisories/new`;
           <li>The server stores only a hash of each token. The token itself is shown once, when it is created.</li>
           <li>
             A deploy token is bound to a project, its scopes (for example <code>manifest:read</code>,
-            {' '}<code>env:report</code>) and an expiry, and optionally to one environment. Reading the vault requires a token
+            {' '}<code>env:report</code>), and optionally to one environment. Reading the vault requires a token
             bound to exactly that environment; the server rejects any other.
+          </li>
+          <li>
+            Every token expires after the validity chosen at creation (90 days by default). A token that never expires has to be
+            chosen explicitly: the web warns before creating it and marks it in the token list.
           </li>
           <li>
             A personal token is valid only while its creator is active. Its effective scopes are the token's scopes
