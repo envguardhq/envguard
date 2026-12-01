@@ -85,5 +85,5 @@ Transit je overený len proti OpenBao 2.7.3. Ak by verzia HashiCorp Vault ignoro
 
 1. HashiCorp Vault (aktuálna verzia), `vault secrets enable transit`, kľúč typu `aes256-gcm96`, token s právom `update` na `transit/encrypt/<kľúč>` a `transit/decrypt/<kľúč>`.
 2. `ENVGUARD_KMS=transit`, `ENVGUARD_KMS_KEY=<kľúč>`, `ENVGUARD_KMS_TRANSIT_ADDR`, `ENVGUARD_KMS_TRANSIT_TOKEN_FILE`; vault A alebo B → `envguard-server kms-wrap` → reštart bez `root.key`: vault sa odomkne.
-3. Iná organizácia nesmie obal rozbaliť: v `ee/server` spusti `OPENBAO_ADDR=<adresa HashiCorp Vault> OPENBAO_TOKEN=<token> pnpm vitest run test/kms-openbao.test.ts` (test rozbaľuje s iným `organization_id` a čaká chybu), alebo ručne `vault write transit/decrypt/<kľúč> ciphertext=<obal> associated_data=<base64 iného ID>` – musí zlyhať.
+3. Iná organizácia nesmie obal rozbaliť: v `ee/server` spusti `OPENBAO_ADDR=<adresa HashiCorp Vault> OPENBAO_TOKEN=<root/admin token> pnpm vitest run test/kms-openbao.test.ts` (test si sám vytvorí mount cez `sys/mounts`, preto token z kroku 1 nestačí; adresa `https://` alebo loopback) (test rozbaľuje s iným `organization_id` a čaká chybu), alebo ručne `vault write transit/decrypt/<kľúč> ciphertext=<obal> associated_data=<base64 iného ID>` – musí zlyhať.
 4. Až potom písať na webe „overené“ aj pre HashiCorp Vault.
