@@ -1,8 +1,11 @@
 /** KMS settings from the environment (spec: Nastavenie). Bad settings never stop the server: see misconfigured(). */
 import { readFileSync } from 'node:fs';
 import { KMS_PROVIDERS, KmsError, type KeyWrapper, type KmsProvider } from '@envguardhq/server';
+import type { KMSClient } from '@aws-sdk/client-kms';
+import { awsKms } from './aws.js';
 import { transitKms } from './transit.js';
 
+export { awsKms, type AwsOptions } from './aws.js';
 export { transitKms, type TransitOptions } from './transit.js';
 
 type Env = Record<string, string | undefined>;
@@ -26,7 +29,14 @@ export function kmsFromEnv(env: Env, deps: { fetch?: typeof fetch; awsClient?: u
   const keyRef = env.ENVGUARD_KMS_KEY?.trim() ?? '';
   const bad = (provider: KmsProvider, reason: string) => misconfigured(provider, keyRef, reason);
 
-  if (kind === 'aws') return bad('aws', 'aws not available in this build'); // Task 6 replaces this branch
+  if (kind === 'aws') {
+    if (!keyRef) return bad('aws', 'ENVGUARD_KMS_KEY is missing');
+    try {
+      return awsKms({ keyId: keyRef, ...(deps.awsClient ? { client: deps.awsClient as KMSClient } : {}) }); // one client for the process
+    } catch {
+      return bad('aws', 'AWS client could not be created'); // the cause is not echoed
+    }
+  }
   if (kind !== 'transit') return bad(KMS_PROVIDERS.includes(kind as KmsProvider) ? (kind as KmsProvider) : 'transit', `unknown provider "${kind.slice(0, 40)}"`);
   if (!keyRef) return bad('transit', 'ENVGUARD_KMS_KEY is missing');
 

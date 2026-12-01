@@ -1,10 +1,12 @@
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { DecryptCommand, EncryptCommand, KMSClient } from '@aws-sdk/client-kms';
+import { mockClient } from 'aws-sdk-client-mock';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { KmsError } from '@envguardhq/server';
 import { enterprise } from '../src/extension.js';
-import { kmsFromEnv, transitKms } from '../src/kms/index.js';
+import { awsKms, kmsFromEnv, transitKms } from '../src/kms/index.js';
 
 const ORG = '0192f3a4-0000-7000-8000-000000000001';
 const KEY = new Uint8Array(32).fill(7);
@@ -113,7 +115,7 @@ describe('transit settings from the environment', () => {
       ['ok http 127', { ...base, ENVGUARD_KMS_TRANSIT_ADDR: 'http://127.0.0.1:8200' }, null],
       ['ok http ::1', { ...base, ENVGUARD_KMS_TRANSIT_ADDR: 'http://[::1]:8200' }, null],
       ['ok http localhost', { ...base, ENVGUARD_KMS_TRANSIT_ADDR: 'http://localhost:8200' }, null],
-      ['aws', { ENVGUARD_KMS: 'aws', ENVGUARD_KMS_KEY: 'alias/x' }, 'aws not available in this build'],
+      ['aws no key', { ENVGUARD_KMS: 'aws' }, 'ENVGUARD_KMS_KEY is missing'],
     ];
     for (const [name, env, reason] of cases) {
       const w = kmsFromEnv(env, { fetch: fake().f })!;
@@ -141,5 +143,108 @@ describe('enterprise extension and KMS', () => {
     const ext = enterprise({ describe: 'x', read: () => null }, [], w);
     expect(ext.keyWrapper!()).toBe(w);
     expect(enterprise({ describe: 'x', read: () => null }, []).keyWrapper!()).toBeNull();
+  });
+});
+
+describe('aws kms', () => {
+  const KEY_ID = 'arn:aws:kms:eu-west-1:111122223333:key/abcd';
+  const blob = (s: string) => new TextEncoder().encode(s);
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('aws wraps with the organization as encryption context and unwraps with the stored key id', async () => {
+    const client = new KMSClient({ region: 'eu-west-1' });
+    const mock = mockClient(client);
+    mock.on(EncryptCommand).resolves({ CiphertextBlob: blob('sealed') });
+    mock.on(DecryptCommand).resolves({ Plaintext: KEY.slice() });
+    const w = awsKms({ keyId: KEY_ID, client });
+    expect(w.provider).toBe('aws');
+    expect(w.keyRef).toBe(KEY_ID);
+    expect(w.describe()).toBe(`AWS KMS ${KEY_ID}`);
+
+    const wrapped = await w.wrap(KEY, { organizationId: ORG });
+    expect(wrapped).toBe(b64('sealed'));
+    const enc = mock.commandCalls(EncryptCommand)[0]!.args[0].input;
+    expect(enc).toMatchObject({ KeyId: KEY_ID, EncryptionContext: { organization_id: ORG } });
+    expect(Buffer.from(enc.Plaintext as Uint8Array)).toEqual(Buffer.from(KEY));
+
+    const key = await w.unwrap(wrapped, 'arn:aws:kms:eu-west-1:111122223333:key/stored', { organizationId: ORG });
+    expect(key).toEqual(KEY);
+    const dec = mock.commandCalls(DecryptCommand)[0]!.args[0].input;
+    expect(dec).toMatchObject({ KeyId: 'arn:aws:kms:eu-west-1:111122223333:key/stored', EncryptionContext: { organization_id: ORG } });
+    expect(Buffer.from(dec.CiphertextBlob as Uint8Array).toString()).toBe('sealed');
+  });
+
+  it('aws unwrap returns a fresh array, zeroes the SDK buffer and insists on 32 bytes', async () => {
+    const client = new KMSClient({ region: 'eu-west-1' });
+    const mock = mockClient(client);
+    const sdk = Buffer.from(KEY);
+    mock.on(DecryptCommand).resolvesOnce({ Plaintext: sdk }).resolvesOnce({ Plaintext: new Uint8Array(16).fill(9) }).resolvesOnce({});
+    const w = awsKms({ keyId: KEY_ID, client });
+    const key = await w.unwrap('c2VhbGVk', KEY_ID, { organizationId: ORG });
+    expect(key).toEqual(KEY);
+    expect(key.buffer).not.toBe(sdk.buffer);
+    expect([...sdk]).toEqual(new Array(32).fill(0));
+    await expect(w.unwrap('c2VhbGVk', KEY_ID, { organizationId: ORG })).rejects.toThrow(new KmsError('aws', 'AWS KMS decrypt failed: unexpected key length'));
+    await expect(w.unwrap('c2VhbGVk', KEY_ID, { organizationId: ORG })).rejects.toThrow(new KmsError('aws', 'AWS KMS decrypt failed: unexpected response'));
+  });
+
+  it('aws errors carry only the error name', async () => {
+    const client = new KMSClient({ region: 'eu-west-1' });
+    const mock = mockClient(client);
+    const err = Object.assign(new Error('SENTINEL arn:aws:iam::1:user/x secret'), { name: 'AccessDeniedException', $metadata: { requestId: 'SENTINEL' } });
+    mock.on(EncryptCommand).rejects(err);
+    mock.on(DecryptCommand).rejects(Object.assign(new Error('SENTINEL'), { name: 'SENTINEL bad name' }));
+    const w = awsKms({ keyId: KEY_ID, client });
+    const e1 = await w.wrap(KEY, { organizationId: ORG }).catch((e: unknown) => e);
+    expect(e1).toEqual(new KmsError('aws', 'AWS KMS encrypt failed: AccessDeniedException'));
+    const e2 = await w.unwrap('c2VhbGVk', KEY_ID, { organizationId: ORG }).catch((e: unknown) => e);
+    expect(e2).toEqual(new KmsError('aws', 'AWS KMS decrypt failed: Error'));
+    for (const e of [e1, e2]) expect(JSON.stringify([(e as Error).message, (e as Error).stack?.split('\n')[0]])).not.toContain('SENTINEL');
+  });
+
+  it('aws region comes from the key ARN when AWS_REGION is not set', async () => {
+    vi.stubEnv('AWS_REGION', '');
+    vi.stubEnv('AWS_DEFAULT_REGION', '');
+    const mock = mockClient(KMSClient);
+    mock.on(EncryptCommand).resolves({ CiphertextBlob: blob('x') });
+    await awsKms({ keyId: 'arn:aws:kms:ap-south-1:111122223333:key/abcd' }).wrap(KEY, { organizationId: ORG });
+    const used = mock.send.thisValues[0] as KMSClient;
+    expect(await used.config.region()).toBe('ap-south-1');
+    mock.restore();
+  });
+
+  it('aws leaves the region to the environment when AWS_REGION is set', async () => {
+    vi.stubEnv('AWS_REGION', 'us-east-2');
+    const mock = mockClient(KMSClient);
+    mock.on(EncryptCommand).resolves({ CiphertextBlob: blob('x') });
+    await awsKms({ keyId: 'arn:aws:kms:ap-south-1:111122223333:key/abcd' }).wrap(KEY, { organizationId: ORG });
+    expect(await (mock.send.thisValues[0] as KMSClient).config.region()).toBe('us-east-2');
+    mock.restore();
+  });
+
+  it('kmsFromEnv builds the AWS wrapper for ENVGUARD_KMS=aws', async () => {
+    const client = new KMSClient({ region: 'eu-west-1' });
+    const mock = mockClient(client);
+    mock.on(EncryptCommand).resolves({ CiphertextBlob: blob('sealed') });
+    const w = kmsFromEnv({ ENVGUARD_KMS: 'aws', ENVGUARD_KMS_KEY: 'alias/envguard' }, { awsClient: client })!;
+    expect(w.misconfigured).toBeFalsy();
+    expect(w.provider).toBe('aws');
+    expect(w.keyRef).toBe('alias/envguard');
+    expect(w.describe()).toBe('AWS KMS alias/envguard');
+    await w.wrap(KEY, { organizationId: ORG });
+    await w.wrap(KEY, { organizationId: ORG });
+    expect(mock.commandCalls(EncryptCommand)).toHaveLength(2);
+    expect(kmsFromEnv({ ENVGUARD_KMS: 'aws' })).toMatchObject({ misconfigured: true, provider: 'aws' });
+  });
+
+  it('the AWS client is created once, not per call', async () => {
+    vi.stubEnv('AWS_REGION', 'eu-west-1');
+    const mock = mockClient(KMSClient);
+    mock.on(EncryptCommand).resolves({ CiphertextBlob: blob('x') });
+    const w = kmsFromEnv({ ENVGUARD_KMS: 'aws', ENVGUARD_KMS_KEY: 'alias/envguard' })!;
+    await w.wrap(KEY, { organizationId: ORG });
+    await w.wrap(KEY, { organizationId: ORG });
+    expect(mock.send.thisValues[0]).toBe(mock.send.thisValues[1]);
+    mock.restore();
   });
 });

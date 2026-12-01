@@ -53,7 +53,7 @@ describe('edition', () => {
 });
 
 describe('AGPL boundary', () => {
-  it('nothing under packages/ imports Enterprise code (ee/)', () => {
+  it('nothing under packages/ imports Enterprise code (ee/) or the AWS SDK', () => {
     const root = fileURLToPath(new URL('../../', import.meta.url));
     const offenders: string[] = [];
     const walk = (dir: string) => {
@@ -61,8 +61,8 @@ describe('AGPL boundary', () => {
         if (['node_modules', 'dist', 'bundle'].includes(name)) continue;
         const p = join(dir, name);
         if (statSync(p).isDirectory()) walk(p);
-        // from '…', import '…', import('…'), require('…') of the Enterprise package or a relative path into ee/
-        else if (/\.(ts|tsx|mts|js|mjs)$/.test(name) && /(?:\bfrom|\bimport|\bimport\(|\brequire\()\s*['"](?:@envguardhq\/ee[-/]|(?:\.\.\/)+ee\/)/.test(readFileSync(p, 'utf8'))) offenders.push(p);
+        // from '…', import '…', import('…'), require('…') of the Enterprise package, the AWS SDK (ee only) or a relative path into ee/
+        else if (/\.(ts|tsx|mts|js|mjs)$/.test(name) && /(?:\bfrom|\bimport|\bimport\(|\brequire\()\s*['"](?:@envguardhq\/ee[-/]|@aws-sdk\/|(?:\.\.\/)+ee\/)/.test(readFileSync(p, 'utf8'))) offenders.push(p);
       }
     };
     walk(root);

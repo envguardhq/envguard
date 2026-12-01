@@ -11,6 +11,7 @@
     "license": "esbuild src/license-tool.ts --bundle --platform=node --target=node24 --format=esm --outfile=dist/license-tool.mjs --log-level=warning --banner:js=\"import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);\" && node dist/license-tool.mjs"
   },
   "dependencies": {
+    "@aws-sdk/client-kms": "^3.1181.0",
     "@envguardhq/core": "workspace:*",
     "@envguardhq/server": "workspace:*",
     "drizzle-orm": "^0.45.4",
@@ -20,6 +21,7 @@
   },
   "devDependencies": {
     "@types/libsodium-wrappers": "^0.8.2",
+    "aws-sdk-client-mock": "^4.1.0",
     "esbuild": "0.28.2",
     "jose": "^6.2.18"
   }
