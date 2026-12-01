@@ -400,12 +400,15 @@ function RenameProject({ s, project, onCancel, onDone }: { s: Screen; project: P
   const { t } = s;
   const [slug, setSlug] = useState(project.slug);
   const [preview, setPreview] = useState<MoveImpact | null>(null);
+  /** the preview's error (a taken or invalid name) gates Rename; a failed submit (cancelled 2FA too) does not – a retry stays possible */
   const [error, setError] = useState<Error | null>(null);
+  const [submitError, setSubmitError] = useState<Error | null>(null);
   const path = `/api/v1/projects/${encodeURIComponent(project.ref)}`;
   const changedSlug = slug !== project.slug;
   useEffect(() => {
     setPreview(null);
     setError(null);
+    setSubmitError(null);
     if (!changedSlug) return;
     let live = true; // the answer for a previous name must not show for this one
     const wait = setTimeout(() => api.get<MoveImpact>(`${path}/move-preview?slug=${encodeURIComponent(slug)}`).then((r) => live && setPreview(r), (e: Error) => live && setError(e)), 300);
@@ -424,7 +427,7 @@ function RenameProject({ s, project, onCancel, onDone }: { s: Screen; project: P
       onSubmit={(e) => {
         e.preventDefault();
         if (!ready) return;
-        setError(null);
+        setSubmitError(null);
         s.run(() => api.patch<{ ref: string }>(path, { slug })).then((r) => {
           try {
             const next = rememberedAfterRename(localStorage.getItem(PROJECT_KEY), project.ref, r.ref);
@@ -433,7 +436,7 @@ function RenameProject({ s, project, onCancel, onDone }: { s: Screen; project: P
             // no storage (private mode): nothing remembered to follow
           }
           onDone();
-        }, (err: Error) => setError(err));
+        }, (err: Error) => setSubmitError(err));
       }}
     >
       <strong className="font-semibold">{label}</strong>
@@ -453,7 +456,7 @@ function RenameProject({ s, project, onCancel, onDone }: { s: Screen; project: P
         <button type="button" className={btn.secondary} autoFocus onClick={onCancel}>{t('cancel')}</button>
         <button type="submit" className={btn.dangerFill} disabled={!ready}>{t('renameConfirm')}</button>
       </div>
-      <ErrorText error={error} />
+      <ErrorText error={error ?? submitError} />
     </form>
   );
 }
