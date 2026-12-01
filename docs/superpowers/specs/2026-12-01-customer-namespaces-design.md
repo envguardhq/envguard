@@ -49,6 +49,7 @@ Vstup je plné meno z URL, `.envguardrc` alebo tela požiadavky:
 1. `acme/project-one` → zákazník `acme` (v organizácii) a jeho projekt `project-one`.
 2. `project-one` (bez `/`) → projekt **bez zákazníka** s týmto slugom.
 3. Ak taký nie je (**alias pre staré meno**): token viazaný na projekt (deploy token) → jeho projekt, ak má tento slug. Inak práve jeden projekt so slugom `project-one` u niektorého zákazníka → ten. Viac takých → chyba (nižšie).
+   Alias platí len pre volajúceho s globálnou rolou a pre deploy token (jeho vlastný projekt). Používateľ bez globálnej roly (rola „Len pridelené“) musí použiť plné meno – inak by z rozdielu odpovedí zistil, či iný zákazník má projekt s rovnakým slugom (bezpečnostný nález NS-1, *zmena 1. 12. 2026*). Nejednoznačné holé meno vráti 409 `project_ambiguous` rovnako na všetkých cestách (aj v telách požiadaviek a filtroch), volajúci bez globálnej roly dostane rovnakú odpoveď ako pri neexistujúcom projekte.
 - Výsledok nesie **kanonické meno** a príznak `viaAlias`.
 - Neznámy, cudzí aj nejednoznačný projekt bez prístupu: rovnaká 403/404 ako dnes. Nejednoznačné holé meno s prístupom: 409 `project_ambiguous` – „Project project-one exists for several clients; use <client>/project-one“ **bez vymenovania** zákazníkov.
 

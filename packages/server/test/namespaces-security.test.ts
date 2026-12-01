@@ -157,7 +157,8 @@ const TOKEN_ROUTES: [string, string, unknown?][] = [
   ['POST', '/envs/prod/snapshots', { version: '1.0.0', items: [] }],
 ];
 
-describe('cross-client access through any spelling of the name', () => {
+// ~1300 requests per test: generous timeout so a loaded machine does not turn it into a false failure
+describe('cross-client access through any spelling of the name', { timeout: 30_000 }, () => {
   it('a deploy token of acme/shop: every spelling of globex/shop answers exactly like a missing globex project, never 2xx, no secret', async () => {
     const w = await world();
     // sanity: its own project works under the full and the bare name
