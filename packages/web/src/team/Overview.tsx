@@ -28,6 +28,8 @@ interface MoveImpact {
   gain: number;
   lose: number;
   tokens: number;
+  /** the full name after the move (`client/project`, a bare slug without a client) */
+  newRef: string;
 }
 interface TokenRow {
   id: string;
@@ -281,6 +283,8 @@ function NewProject({ s, customers, initial, onDone }: { s: Screen; customers: C
   const shownSlug = slug || customerSlug(name);
   const [customer, setCustomer] = useState(initial);
   const [error, setError] = useState<Error | null>(null);
+  /** the fixed `client/` before the slug – the picked client, or the slug a typed new one gets */
+  const prefix = customer ? `${customers.find((c) => c.slug === customer)?.slug ?? customerSlug(customer)}/` : '';
   const hintId = useId();
   return (
     <Panel title={t('newProject')} subtitle={t('newProjectText')}>
@@ -300,7 +304,10 @@ function NewProject({ s, customers, initial, onDone }: { s: Screen; customers: C
         </Field>
         <Field label={t('projectSlug')}>
           {/* = SLUG in packages/server/src/routes/manage.ts; made from the name until typed by hand */}
-          <input className={`${input} font-mono`} required pattern="[a-z0-9][a-z0-9._\-]*" maxLength={100} title={t('projectSlugHint')} aria-describedby={hintId} value={shownSlug} onChange={(e) => setSlug(e.target.value)} placeholder="shop-backend" />
+          <span className="flex items-stretch rounded-[10px] border border-[#D0D5DD] bg-white overflow-hidden focus-within:outline-2 focus-within:outline-accent">
+            {prefix && <span data-testid="slug-prefix" className="flex items-center px-2.5 bg-[#F6F7F9] text-ink-2 font-mono text-sm font-medium border-r border-[#D0D5DD]">{prefix}</span>}
+            <input className={`${input} font-mono min-w-0 flex-1 !border-0 !rounded-none focus:!outline-0`} required pattern="[a-z0-9][a-z0-9._\-]*" maxLength={100} title={t('projectSlugHint')} aria-describedby={hintId} value={shownSlug} onChange={(e) => setSlug(e.target.value)} placeholder="shop-backend" />
+          </span>
         </Field>
         <Field label={t('customer')}>
           <Select label={t('customer')} className={input} creatable value={customer} onChange={setCustomer} options={customerOptions(t, customers)} placeholder={t('noCustomer')} />
@@ -349,6 +356,7 @@ function MoveProject({ s, project, customers, onCancel, onDone }: { s: Screen; p
       <strong className="font-semibold">{t('moveProjectTitle', { slug: project.ref })}</strong>
       <Select label={t('moveTarget')} value={to} onChange={setTo} options={options} placeholder={t('moveTargetPick')} className="min-h-10 px-3 rounded-lg border border-[#D0D5DD] bg-white text-sm text-ink" />
       {to && <span aria-live="polite" className="font-semibold text-changed">{impact ? t('moveImpact', { ...impact }) : t('moveImpactLoading')}</span>}
+      {impact && <span className="text-[13px] text-ink">{t('moveNewName', { ref: impact.newRef, old: project.ref })}</span>}
       <span className="text-[13px] text-ink-2">{t('moveImpactText')}</span>
       <div className="flex justify-end gap-2">
         {/* focus lands on the safe choice */}

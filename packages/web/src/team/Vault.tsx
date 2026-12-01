@@ -379,7 +379,7 @@ function AddValue({ s, project, initial, knownEnvs, onDone, onCancel }: { s: Scr
     });
   };
   return (
-    <Panel title={initial.path ? t('vaultNewVersionOf', { path: initial.path }) : t('vaultAdd')} subtitle={t('vaultWriteOnly')}>
+    <Panel title={initial.path ? t('vaultNewVersionIn', { path: initial.path, project, env: env || '…' }) : t('vaultAddTo', { project, env: env || '…' })} subtitle={t('vaultWriteOnly')}>
       <form
         className="px-5 pb-5 grid grid-cols-[2fr_1fr] max-[800px]:grid-cols-1 gap-3"
         autoComplete="off"
@@ -400,6 +400,7 @@ function AddValue({ s, project, initial, knownEnvs, onDone, onCancel }: { s: Scr
         {invalid && <div className="col-span-full"><InvalidWarning t={t} lang={s.lang} invalid={invalid} anyway={t('vaultSaveAnyway')} onAnyway={() => save(true)} onCancel={() => setInvalid(null)} /></div>}
         {/* QA-21: an environment grant covers only its environment – say so before the 2FA prompt, not after */}
         {env && !canAt(s.me, 'vault:write', project, env) && <div className="col-span-full text-sm text-removed">{t('vaultNoWriteHere', { env })}</div>}
+        <div className="col-span-full text-[13px] text-ink-2">{t('vaultSavesTo', { project, env: env || '…' })}</div>
         <div className="col-span-full flex justify-between items-center gap-3">
           <ErrorText error={error} />
           <div className="flex gap-2 ml-auto">
