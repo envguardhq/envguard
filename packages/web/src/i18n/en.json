@@ -555,7 +555,7 @@
   "vaultKmsBackup": "Backup handled by KMS",
   "vaultLocked": "The vault is locked",
   "vaultLockedText": "Everything else works. On the server run envguard-server recover with the recovery key.",
-  "vaultLockedKms": "The KMS is unreachable; the vault unlocks on the next request once it is back (tried at most every 30 s). Check the server's access to the KMS.",
+  "vaultLockedKms": "The KMS is unreachable. Once it is back, a request starts a retry (at most every 30 s) and the vault is unlocked from the request after that, without a restart. Check the server's access to the KMS.",
   "vaultLockedKmsBundle": "If the KMS key itself was deleted, the last resort is envguard-server recover with the emergency bundle.",
   "vaultLockedKmsKey": "The KMS returned a key that does not belong to this database.",
   "vaultLockedKmsProvider": "The server is set up for a different KMS provider than the one that wrapped the key.",

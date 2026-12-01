@@ -57,6 +57,7 @@ The server re-reads the licence at most once a minute, so a renewed key applies 
 - **Deploys never stop.** `check` and `sync` keep working, and admins keep access.
 - For 30 days after expiry everything works as before. After that, Enterprise settings (SSO, SCIM, approvals, audit export, grants) become read-only. SSO sign-in still works; approvals stay switched on (the safer state); audit export keeps sending.
 - An expired licence never deletes data. The audit log stays unlimited.
+- A vault whose root key is in a KMS keeps unlocking. Only setting up KMS and `kms-wrap` need a valid or grace licence.
 - The user limit is a warning only (red text under System); it never blocks sign-in, new users or deploys.
 
 ## Licence terms

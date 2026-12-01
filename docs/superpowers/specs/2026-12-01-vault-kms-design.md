@@ -37,7 +37,7 @@ Dátum: 1. 12. 2026 · Edícia: Enterprise · Fáza: F4c (vyťahuje sa pred pred
 2. **Obalený kľúč je v DB** (`vault_config`), ako pri auto-unseal v HashiCorp Vault. Pravidlo z analýzy je spresnené na „nikdy v DB v čitateľnej podobe“ (`docs/ANALYSIS.md`, hierarchia kľúčov, záloha a tabuľka rozhodnutí). Na obnovu stačí záloha DB a prístup ku KMS.
 3. **Núdzový balík** `EGRK1-…` pri C: zaškrtávacie políčko „uložiť aj núdzový balík“, **predvolene zapnuté**. Chráni pred zmazaním KMS kľúča. Kto ho vypne (compliance), nemá mimo KMS žiadnu kópiu.
 4. **Zmena KMS kľúča alebo poskytovateľa len cez núdzový balík:**
-   - Server má naraz nastavený jeden KMS. Postup na zmenu je `recover` s balíkom (zapíše `root.key`) → zmena `ENVGUARD_KMS*` → `kms-wrap`.
+   - Server má naraz nastavený jeden KMS. Postup na zmenu je `recover` s balíkom (zapíše `root.key`) → zmena `ENVGUARD_KMS*` → `kms-wrap` → zmazať `root.key`.
    - Výmena kľúča u toho istého poskytovateľa ide aj bez balíka, kým aktuálne prístupové údaje vedia rozbaliť starý obal. Príklad: nový ARN v tom istom AWS účte, IAM povoľuje oba kľúče. Rozbaľuje sa vždy kľúčom `kms_key_ref` z DB.
    - Vault bez balíka poskytovateľa zmeniť nevie. Dokumentácia to povie pri voľbe políčka.
 5. **Cesta späť z KMS na súbor sa nestavia.** Rozbalenie funguje aj bez licencie, takže zákazník o secrets nepríde, kým beží Enterprise image a má prístup ku KMS. S núdzovým balíkom sa `recover` dostane k dátam aj na Community buildu. Dokumentácia to povie. `backup_method` ostáva `kms`.

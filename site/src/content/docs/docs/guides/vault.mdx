@@ -77,6 +77,8 @@ The file holds the whole key: keep it on protected storage (for example an encry
 
 `recover` checks the key against the database before writing it and never overwrites a different existing key. In **System → Recovery test** you can check from time to time that your key or shares still work, without changing anything.
 
+With backup **C** (KMS) the vault unlocks by itself once the server can reach the KMS; `recover` is for the emergency bundle, and afterwards see [Self-hosting → KMS](/docs/guides/self-hosting/#vault-root-key-in-a-kms-enterprise) (delete `root.key` after `kms-wrap`). Without an emergency bundle there is no recovery test: System shows "Backup handled by KMS" instead of a date.
+
 Back up the data volume (`root.key`, `server.key`) separately from the database: [Self-hosting → Backups](/docs/guides/self-hosting/#backups).
 
 ## On the roadmap

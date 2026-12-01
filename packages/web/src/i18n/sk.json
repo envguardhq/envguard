@@ -566,7 +566,7 @@
   "vaultKmsBackup": "Zálohu rieši KMS",
   "vaultLocked": "Vault je zamknutý",
   "vaultLockedText": "Ostatné funkcie fungujú. Na serveri spusti envguard-server recover s obnovovacím kľúčom.",
-  "vaultLockedKms": "KMS je nedostupný; vault sa odomkne pri ďalšej požiadavke, keď sa KMS vráti (skúša sa najviac raz za 30 s). Skontroluj prístup servera ku KMS.",
+  "vaultLockedKms": "KMS je nedostupný. Keď sa vráti, požiadavka spustí nový pokus (najviac raz za 30 s) a vault je odomknutý od nasledujúcej požiadavky, bez reštartu. Skontroluj prístup servera ku KMS.",
   "vaultLockedKmsBundle": "Ak bol zmazaný samotný kľúč v KMS, poslednou možnosťou je envguard-server recover s núdzovým balíkom.",
   "vaultLockedKmsKey": "KMS vrátil kľúč, ktorý nepatrí k tejto databáze.",
   "vaultLockedKmsProvider": "Server je nastavený na iného poskytovateľa KMS, než ktorý kľúč obalil.",
