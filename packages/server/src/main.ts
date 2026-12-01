@@ -15,7 +15,7 @@
 import { readFileSync } from 'node:fs';
 import { parseArgs, type ParseArgsConfig } from 'node:util';
 import { assertBareNameFree, createProject, defaultOrganization, findCustomer, resolveProject } from './admin.js';
-import { parseProjectRef } from '@envguardhq/core';
+import { PROJECT_SLUG, parseProjectRef } from '@envguardhq/core';
 import { ApiError } from './http.js';
 import { createApp } from './app.js';
 import { FileBlobStore } from './blobstore.js';
@@ -201,6 +201,7 @@ export async function main(argv: string[], io: ServerIo, extension?: ServerExten
           }
         }
         const slug = values.project ?? parsed[0]?.m.project ?? 'shop-backend';
+        if (!PROJECT_SLUG.test(slug)) throw new UsageError(`seed-demo creates a project without a client: ${slug} is not a project slug (a-z, 0-9, . _ -)`);
         const now = io.now();
         await ensureAuditPartitions(conn.sql, now);
         const organizationId = await defaultOrganization(conn.db);

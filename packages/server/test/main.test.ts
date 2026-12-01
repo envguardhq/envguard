@@ -209,6 +209,13 @@ describe('envguard-server', () => {
     expect(await h.run('reset-2fa')).toBe(2);
   });
 
+  it('seed-demo with a client/project name is a usage error, not a CHECK failure; nothing is written', async () => {
+    const h = await harness();
+    expect(await h.run('seed-demo', '--project', 'acme/shop')).toBe(2);
+    expect(h.err.join('')).toContain('seed-demo creates a project without a client');
+    expect(await h.db.select().from(schema.users)).toEqual([]);
+  });
+
   it('usage errors exit 2', async () => {
     const h = await harness();
     await h.run('migrate');
