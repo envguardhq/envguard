@@ -75,16 +75,23 @@ export function System({ s }: { s: Screen }) {
   );
 }
 
-interface VaultInfo {
+export interface VaultInfo {
   state: 'disabled' | 'locked' | 'ready';
   problem: string | null;
+  /** for backup C: "<provider> KMS · <key>" */
   provider: string;
   encryption: string;
-  backupMethod: string | null;
+  backupMethod: 'bundle' | 'shamir' | 'kms' | null;
   confirmedAt: string | null;
   lastRecoveryTestAt: string | null;
+  /** backup C only (admin) */
+  emergencyBundle: boolean | null;
+  /** can backup C be set up now (admin; otherwise available false, reason null) */
+  kmsSetup: { available: boolean; reason: null | 'enterprise_required' | 'license_expired' | 'kms_not_configured' | 'kms_misconfigured'; describe: string | null };
   projects: { ref: string; enabled: boolean }[];
 }
+
+const BACKUP_TITLE = { bundle: 'vsA', shamir: 'vsB', kms: 'vsC' } as const;
 
 const LICENSE_TONE = { none: 'neutral', invalid: 'removed', valid: 'added', grace: 'changed', expired: 'removed' } as const;
 
@@ -164,13 +171,14 @@ function VaultCard({ s }: { s: Screen }) {
   if (!v) return null;
   const fmt = (x: string | null) => (x ? new Intl.DateTimeFormat(lang, { dateStyle: 'medium' }).format(new Date(x)) : '—');
   const tone = v.state === 'ready' ? 'added' : v.state === 'locked' ? 'removed' : 'neutral';
+  const kmsOnly = v.backupMethod === 'kms' && v.emergencyBundle === false; // nothing to test a recovery with
   return (
     <Panel title={<span className="flex items-center gap-2">Vault <Badge tone={tone}>{t(`vaultState_${v.state}` as never)}</Badge></span>}>
       <div className="px-5 pb-5 flex flex-col">
         <Row label={t('vaultRootKey')}>{v.provider}</Row>
         <Row label={t('vaultEncryptionLabel')}><span className="font-mono text-[13px]">{v.encryption}</span></Row>
-        <Row label={t('vaultBackup')}>{v.backupMethod ? `${t('vsA')} · ${fmt(v.confirmedAt)}` : '—'}</Row>
-        <Row label={t('vaultLastTest')}>{fmt(v.lastRecoveryTestAt)}</Row>
+        <Row label={t('vaultBackup')}>{v.backupMethod ? `${t(BACKUP_TITLE[v.backupMethod])} · ${fmt(v.confirmedAt)}` : '—'}</Row>
+        <Row label={t('vaultLastTest')}>{kmsOnly ? t('vaultKmsBackup') : fmt(v.lastRecoveryTestAt)}</Row>
         {v.state === 'disabled' && (
           <div className="mt-3 bg-changed-bg border border-[#FEDF89] rounded-xl p-4 text-sm text-changed flex flex-col gap-2 items-start">
             <strong>{t('vaultNoBackup')}</strong>
@@ -178,7 +186,7 @@ function VaultCard({ s }: { s: Screen }) {
           </div>
         )}
         {v.state === 'locked' && <p className="m-0 mt-3 text-sm text-removed">{v.problem}</p>}
-        {v.state !== 'disabled' && (
+        {v.state !== 'disabled' && !kmsOnly && (
           <form
             className="mt-3 flex flex-col gap-2"
             autoComplete="off"
