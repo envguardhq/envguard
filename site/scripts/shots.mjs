@@ -217,7 +217,8 @@ async function partB(demo) {
   await page.getByRole('link', { name: 'Audit log' }).click();
   await shot(page, 'Audit', 'text=token.create');
   await page.getByRole('link', { name: /Overview|Projects/ }).first().click();
-  await shot(page, 'Projects', '[data-testid="project-shop-backend"]');
+  await page.getByTestId('project-shop-backend').getByRole('button', { name: 'Manage' }).click(); // the card's menu open: Rename…, Delete… (Move… needs a client)
+  await shot(page, 'Projects', '[role="menu"]');
   await page.context().close();
 }
 
