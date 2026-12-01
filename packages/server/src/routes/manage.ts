@@ -230,6 +230,17 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     return newRef;
   };
 
+  /**
+   * The project row again, locked to this transaction (after lockProjectNames, when that is taken): 404 when it was deleted
+   * meanwhile, 409 project_changed when its slug or client changed since `p` was read – a write from the old read would revert that.
+   */
+  const lockedProject = async (tx: Db, organizationId: string, p: { id: string; slug: string; customerId: string | null }) => {
+    const [now] = await tx.select({ slug: projects.slug, name: projects.name, customerId: projects.customerId }).from(projects).where(and(eq(projects.organizationId, organizationId), eq(projects.id, p.id))).for('update');
+    if (!now) throw fail(404, 'Project not found', { code: 'project_not_found' });
+    if (now.slug !== p.slug || now.customerId !== p.customerId) throw fail(409, 'The project was renamed or moved meanwhile – reload and try again', { code: 'project_changed' });
+    return now;
+  };
+
   /** A project slug from the body or query; anything else is 400 slug_invalid. */
   const slugOf = (v: unknown) => {
     const slug = str(v, 'slug', 100);
@@ -263,26 +274,27 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     const u = ctx.user(c, 'project:create');
     const b = await body(c);
     const p = await projectOf(c, u.organizationId);
-    const name = b.name === undefined ? p.name : str(b.name, 'name');
+    const newName = b.name === undefined ? undefined : str(b.name, 'name');
     const slug = b.slug === undefined ? p.slug : slugOf(b.slug);
     const to = b.customer === undefined ? undefined : await customerOf(u.organizationId, b.customer);
     const customerId = to === undefined ? p.customerId : (to?.id ?? null);
     const moved = customerId !== p.customerId;
     const renamed = slug !== p.slug;
     if (moved || renamed) ctx.requireReauth(c);
-    await db
+    // p was read before the lock: lockedProject checks it is still current, and the name not sent comes from that fresh row
+    const oldName = await db
       .transaction(async (tx) => {
-        if (moved || renamed) {
-          await lockProjectNames(tx, u.organizationId);
-          await assertMoveFree(tx, u.organizationId, p, to === undefined ? (p.customerSlug === null ? null : { slug: p.customerSlug }) : to, slug);
-        }
-        await tx.update(projects).set({ name, slug, customerId }).where(and(eq(projects.organizationId, u.organizationId), eq(projects.id, p.id)));
+        if (moved || renamed) await lockProjectNames(tx, u.organizationId);
+        const now = await lockedProject(tx, u.organizationId, p);
+        if (moved || renamed) await assertMoveFree(tx, u.organizationId, p, to === undefined ? (p.customerSlug === null ? null : { slug: p.customerSlug }) : to, slug);
+        await tx.update(projects).set({ name: newName ?? now.name, slug, customerId }).where(and(eq(projects.organizationId, u.organizationId), eq(projects.id, p.id)));
+        return now.name;
       })
       .catch((e: unknown) => {
         throw isUniqueViolation(e) ? fail(409, `Project ${slug} already exists in the target client`, { code: 'project_exists' }) : e;
       });
     const audit = { organizationId: u.organizationId, ...ctx.actor(c), action: 'project.update', projectId: p.id } as const;
-    if (name !== p.name) await ctx.audit({ ...audit, key: 'name', fromVersion: p.name, toVersion: name });
+    if (newName !== undefined && newName !== oldName) await ctx.audit({ ...audit, key: 'name', fromVersion: oldName, toVersion: newName });
     if (renamed) await ctx.audit({ ...audit, key: 'slug', fromVersion: p.slug, toVersion: slug });
     if (customerId !== p.customerId) {
       // ids, not slugs: readers of this project's audit must not learn the name of a customer they cannot see
@@ -290,7 +302,8 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
       await ctx.projectAccessChanged(c, u.organizationId, p.id, p.customerId);
     }
     const [r] = await projectRows(u.organizationId, p.id);
-    const { slug: s, ref, name: n, customer } = projectView(r as ProjectRow);
+    if (!r) throw fail(404, 'Project not found', { code: 'project_not_found' }); // deleted right after this commit
+    const { slug: s, ref, name: n, customer } = projectView(r);
     c.header('EnvGuard-Project', ref); // the new name after a move or rename
     return c.json({ slug: s, ref, name: n, customer });
   });
@@ -325,8 +338,11 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     ctx.requireReauth(c);
     await db.transaction(async (tx) => {
       await lockProjectNames(tx, u.organizationId);
+      // p was read before the lock: a second DELETE (double-click) finds it gone, and the confirmed name must still be its name
+      await lockedProject(tx, u.organizationId, p);
       for (const t of [vaultValues, vaultKeys, snapshots, manifests, approvalRequests, roleGrants, tokens]) await tx.delete(t).where(and(eq(t.organizationId, u.organizationId), eq(t.projectId, p.id)));
-      await tx.delete(projects).where(and(eq(projects.organizationId, u.organizationId), eq(projects.id, p.id)));
+      const gone = await tx.delete(projects).where(and(eq(projects.organizationId, u.organizationId), eq(projects.id, p.id))).returning({ id: projects.id });
+      if (!gone.length) throw fail(404, 'Project not found', { code: 'project_not_found' });
       await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'project.delete', projectId: p.id, customerId: p.customerId, key: p.ref }, tx);
     });
     return c.body(null, 204);

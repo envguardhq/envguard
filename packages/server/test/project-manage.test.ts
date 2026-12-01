@@ -130,6 +130,41 @@ describe('rename a project', () => {
     expect(rs.map((r) => r.status).sort()).toEqual([200, 409]);
     expect(rs.find((r) => r.status === 409)?.json.code).toBe('project_exists');
   });
+
+  it('a rename racing a move: one wins, the other is project_changed – nothing is silently reverted', async () => {
+    const w = await world();
+    await w.reauth();
+    const rs = await Promise.all([w.b.req('PATCH', '/api/v1/projects/acme%2Fshop', { slug: 'eshop' }), w.b.req('PATCH', '/api/v1/projects/acme%2Fshop', { customer: 'globex' })]);
+    expect(rs.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(rs.find((r) => r.status === 409)?.json.code).toBe('project_changed');
+    const [row] = await w.db.select().from(projects).where(eq(projects.id, w.shop));
+    // exactly the winner's change, and only it in the audit
+    const won = rs[0]?.status === 200 ? { slug: 'eshop', customerId: w.acme } : { slug: 'shop', customerId: w.globex };
+    expect(row).toMatchObject(won);
+    expect((await w.audit('project.update')).map((e) => e.key)).toEqual([rs[0]?.status === 200 ? 'slug' : 'customer']);
+  });
+
+  it('a name-only edit racing a move does not move the project back', async () => {
+    const w = await world();
+    await w.reauth();
+    const rs = await Promise.all([w.b.req('PATCH', '/api/v1/projects/acme%2Fshop', { customer: 'globex' }), w.b.req('PATCH', '/api/v1/projects/acme%2Fshop', { name: 'Shop' })]);
+    const [moved, named] = rs.map((r) => r.status);
+    // the move always lands; the name edit lands too when it ran first, else it is project_changed (it read the old client)
+    expect(moved).toBe(200);
+    expect([200, 409]).toContain(named);
+    if (named === 409) expect(rs[1]?.json.code).toBe('project_changed');
+    const [row] = await w.db.select().from(projects).where(eq(projects.id, w.shop));
+    expect(row).toMatchObject({ customerId: w.globex, name: named === 200 ? 'Shop' : 'shop' });
+  });
+
+  it('a rename racing a delete is never a 500', async () => {
+    const w = await world();
+    await w.reauth();
+    const rs = await Promise.all([w.b.req('PATCH', '/api/v1/projects/acme%2Fshop', { slug: 'eshop' }), w.b.req('DELETE', '/api/v1/projects/acme%2Fshop', { confirm: 'acme/shop' })]);
+    // either the rename wins (the delete confirmed the old name: project_changed) or the delete does (the rename: not found)
+    expect([[200, 409], [404, 204]]).toContainEqual(rs.map((r) => r.status));
+    expect(rs.map((r) => r.json?.code).filter(Boolean)).toEqual([expect.stringMatching(/^project_(changed|not_found)$/)]);
+  });
 });
 
 const SECRET = 's3cr3t-value';
@@ -148,8 +183,8 @@ async function shopWorld(extra: Partial<ServerExtension> = {}) {
   const deploy = (await w.token({ organizationId: org, projectId: project, scopes: ['manifest:read'] })).token;
   const revoked = await w.token({ organizationId: org, projectId: project, scopes: ['manifest:read'] });
   await w.db.update(tokens).set({ revokedAt: w.clock.now }).where(eq(tokens.id, revoked.id));
-  await w.token({ type: 'pat', organizationId: org, projectId: project, scopes: ['manifest:read'] });
   const [u] = await w.db.select({ id: users.id }).from(users).where(eq(users.organizationId, org));
+  const pat = (await w.token({ type: 'pat', organizationId: org, projectId: project, scopes: ['manifest:read'], createdByUserId: (u as { id: string }).id })).token;
   await w.db.insert(roleGrants).values({ organizationId: org, userId: (u as { id: string }).id, projectId: project, role: 'maintainer' });
   await w.db.insert(approvalRequests).values({ organizationId: org, kind: 'vault.write', projectId: project, env: 'prod', target: 'DB_PASS', status: 'pending', expiresAt: new Date(w.clock.now.getTime() + 86_400_000) });
   // not counted: an expired request, a decided one, an expired token (all go with the project all the same)
@@ -158,7 +193,7 @@ async function shopWorld(extra: Partial<ServerExtension> = {}) {
     { organizationId: org, kind: 'vault.write', projectId: project, env: 'prod', target: 'API_KEY', status: 'executed', expiresAt: new Date(w.clock.now.getTime() + 86_400_000) },
   ]);
   await w.token({ organizationId: org, projectId: project, scopes: ['manifest:read'], expiresAt: new Date(w.clock.now.getTime() - 1000) });
-  return { ...w, deploy };
+  return { ...w, deploy, pat };
 }
 
 describe('delete a project', () => {
@@ -192,16 +227,27 @@ describe('delete a project', () => {
   it('deletes the project and everything on it in one go; the audit stays, with the name and no value', async () => {
     const w = await shopWorld();
     await w.db.insert(auditEvents).values({ organizationId: w.org, occurredAt: w.clock.now, actorType: 'user', action: 'snapshot', projectId: w.shop });
+    const manifestsWith = async (token: string) => (await w.call('GET', '/api/v1/projects/acme%2Fshop/manifests', token)).status;
+    expect([await manifestsWith(w.deploy), await manifestsWith(w.pat)]).toEqual([200, 200]);
     await w.reauth();
     expect((await w.b.req('DELETE', '/api/v1/projects/acme%2Fshop', { confirm: 'acme/shop' })).status).toBe(204);
     for (const t of GONE) expect(await w.db.select().from(t).where(eq(t.projectId, w.shop))).toEqual([]);
     expect(await w.db.select().from(projects).where(eq(projects.id, w.shop))).toEqual([]);
-    expect([200, 204]).not.toContain((await w.call('GET', '/api/v1/projects/acme%2Fshop/manifests', w.deploy)).status);
+    expect([await manifestsWith(w.deploy), await manifestsWith(w.pat)]).toEqual([401, 401]);
     expect(await w.db.select().from(auditEvents).where(eq(auditEvents.projectId, w.shop))).toEqual(
       expect.arrayContaining([expect.objectContaining({ action: 'snapshot' }), expect.objectContaining({ action: 'project.delete', key: 'acme/shop', customerId: w.acme, actorType: 'user' })]),
     );
     expect(JSON.stringify(await w.db.select().from(auditEvents))).not.toContain(SECRET);
     expect(await w.b.req('GET', '/api/v1/projects/acme%2Fshop/delete-preview')).toMatchObject({ status: 404, json: { code: 'project_not_found' } });
+  });
+
+  it('a double-click (two DELETEs with one fresh 2FA) deletes once: 204, then 404, one audit row', async () => {
+    const w = await shopWorld();
+    await w.reauth();
+    const rs = await Promise.all([1, 2].map(() => w.b.req('DELETE', '/api/v1/projects/acme%2Fshop', { confirm: 'acme/shop' })));
+    expect(rs.map((r) => r.status).sort()).toEqual([204, 404]);
+    expect(rs.find((r) => r.status === 404)?.json.code).toBe('project_not_found');
+    expect(await w.audit('project.delete')).toHaveLength(1);
   });
 
   it('a bare project is audited without a client; only the other projects stay', async () => {
