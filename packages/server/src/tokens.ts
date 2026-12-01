@@ -30,7 +30,7 @@ export async function createToken(
   db: Db,
   input: { organizationId: string; type: TokenType; name: string; scopes: Scope[]; projectId?: string; env?: string; expiresAt?: Date; createdByUserId?: string },
 ): Promise<{ id: string; token: string }> {
-  if (input.type === 'deploy' && (!input.projectId || !input.expiresAt)) throw new Error('A deploy token needs a project and an expiry');
+  if (input.type === 'deploy' && !input.projectId) throw new Error('A deploy token needs a project');
   if (!input.scopes.length) throw new Error('A token needs at least one scope');
   const token = PREFIX[input.type] + randomBytes(32).toString('base64url');
   const [row] = await db

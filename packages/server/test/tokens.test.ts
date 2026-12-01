@@ -23,7 +23,7 @@ describe('tokens', () => {
     expect(rows.find((r) => r.id === deploy.id)?.tokenHash).toBe(hashToken(deploy.token));
   });
 
-  it('a deploy token needs a project and an expiry', async () => {
+  it('a deploy token needs a project (an expiry is optional)', async () => {
     const t = await setup();
     const org = await t.org('A');
     await expect(createToken(t.db, { organizationId: org, type: 'deploy', name: 'x', scopes: ['manifest:read'], expiresAt: at })).rejects.toThrow(/project/);

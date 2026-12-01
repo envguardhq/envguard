@@ -299,6 +299,8 @@
   "addUser": "Add user",
   "allProjects": "all projects",
   "tokenVaultAllProjects": "Warning: a token with vault:read and no project reads vault values of all projects for the chosen environment.",
+  "validityNever": "Never expires",
+  "tokenNeverWarn": "Warning: this token never expires. If it leaks it works until someone revokes it – prefer a validity and rotate it.",
   "auditHostReported": "reported by client: {host}",
   "auditNoValues": "The audit log never contains secret values – only who, what, when and from where.",
   "auditRetention": "Community keeps 90 days · Enterprise without limit",

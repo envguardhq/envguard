@@ -240,6 +240,11 @@ describe('sessions, CSRF, re-authentication, roles', () => {
     await b.req('POST', '/api/v1/tokens', { type: 'pat', scopes: ['manifest:read'] });
     const names = (await b.req('GET', '/api/v1/tokens')).json.tokens.map((x: { name: string }) => x.name);
     expect(names).toEqual(expect.arrayContaining(['deploy-shop', 'pat']));
+    // expiresDays: null = a token that never expires (the web warns); 0 or junk stays invalid
+    const forever = await b.req('POST', '/api/v1/tokens', { ...body, name: 'forever', expiresDays: null });
+    expect(forever.status).toBe(201);
+    expect((await b.req('GET', '/api/v1/tokens')).json.tokens.find((x: { name: string }) => x.name === 'forever').expiresAt).toBeNull();
+    expect((await b.req('POST', '/api/v1/tokens', { ...body, expiresDays: 0 })).json.code).toBe('expires_invalid');
     // re-auth expires after 5 minutes
     t.clock.now = new Date(t.clock.now.getTime() + 5 * 60_000 + 1000);
     expect((await b.req('POST', '/api/v1/tokens', body)).json.reauthRequired).toBe(true);

@@ -303,6 +303,8 @@
   "addUser": "Pridať používateľa",
   "allProjects": "všetky projekty",
   "tokenVaultAllProjects": "Pozor: token so vault:read bez projektu číta hodnoty z vaultu všetkých projektov pre zvolené prostredie.",
+  "validityNever": "Bez expirácie",
+  "tokenNeverWarn": "Pozor: tento token nikdy nevyprší. Ak unikne, funguje, kým ho niekto neodvolá – radšej zvoľ platnosť a token pravidelne meň.",
   "auditHostReported": "hlásené klientom: {host}",
   "auditNoValues": "Audit nikdy neobsahuje hodnoty secretov – len kto, čo, kedy a odkiaľ.",
   "auditRetention": "Community uchováva 90 dní · Enterprise bez limitu",

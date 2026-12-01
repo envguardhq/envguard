@@ -61,7 +61,7 @@ export function Tokens({ s }: { s: Screen }) {
   };
   const left = (r: TokenRow) => {
     if (r.revokedAt) return <Badge tone="neutral">{t('revoked')}</Badge>;
-    if (!r.expiresAt) return <Badge tone="neutral">—</Badge>;
+    if (!r.expiresAt) return <Badge tone="changed">{t('validityNever')}</Badge>;
     const days = Math.ceil((new Date(r.expiresAt).getTime() - Date.now()) / 86_400_000);
     return <Badge tone={days <= 0 ? 'removed' : days < 14 ? 'removed' : days < 30 ? 'changed' : 'added'}>{days <= 0 ? t('expired') : t('inDays', { n: days })}</Badge>;
   };
@@ -131,7 +131,7 @@ function NewToken({ s, projects, reload, onCreated, allowed }: { s: Screen; proj
   const [project, setProject, visible, grouped] = useProject(projects, (p) => p.latestVersion !== null);
   const [env, setEnv] = useState('prod');
   const [scopes, setScopes] = useState<string[]>(['manifest:read', 'env:report']);
-  const [days, setDays] = useState(90);
+  const [days, setDays] = useState<number | null>(90); // null = never expires
   const [error, setError] = useState<Error | null>(null);
   const [busy, setBusy] = useState(false);
   const proj = project ?? '';
@@ -190,13 +190,14 @@ function NewToken({ s, projects, reload, onCreated, allowed }: { s: Screen; proj
         </fieldset>
         <div className="flex flex-col gap-2">
           <span className="text-sm font-semibold">{t('colValidity')}</span>
-          <div className="flex gap-2">
-            {[30, 90, 180].map((d) => (
-              <button key={d} type="button" aria-pressed={days === d} onClick={() => setDays(d)} className={`min-h-10 px-3.5 rounded-full text-sm font-medium cursor-pointer ${days === d ? 'border-2 border-accent bg-renamed-bg text-accent' : 'border border-line bg-white'}`}>
-                {t('daysN', { n: d })}
+          <div className="flex flex-wrap gap-2">
+            {[30, 90, 180, null].map((d) => (
+              <button key={d ?? 'never'} type="button" aria-pressed={days === d} onClick={() => setDays(d)} className={`min-h-10 px-3.5 rounded-full whitespace-nowrap text-sm font-medium cursor-pointer ${days === d ? 'border-2 border-accent bg-renamed-bg text-accent' : 'border border-line bg-white'}`}>
+                {d === null ? t('validityNever') : t('daysN', { n: d })}
               </button>
             ))}
           </div>
+          {days === null && <p role="alert" className="m-0 text-sm text-removed" data-testid="token-never-warn">{t('tokenNeverWarn')}</p>}
         </div>
         <ErrorText error={error} />
         <button type="submit" className={btn.primary} disabled={busy || !scopes.length}>{t('createToken2fa')}</button>

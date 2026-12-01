@@ -492,8 +492,9 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     if (!Array.isArray(scopes) || !scopes.length || scopes.some((s) => !(SCOPES as readonly string[]).includes(s as string))) {
       throw fail(400, `scopes: a non-empty list from ${SCOPES.join(', ')}`, { code: 'scopes_invalid' });
     }
-    const days = Number(b.expiresDays ?? 90);
-    if (!Number.isInteger(days) || days < 1 || days > 3650) throw fail(400, 'expiresDays must be 1–3650', { code: 'expires_invalid' });
+    // null = never expires (the web asks for it explicitly and warns); left out = 90 days
+    const days = b.expiresDays === null ? null : Number(b.expiresDays ?? 90);
+    if (days !== null && (!Number.isInteger(days) || days < 1 || days > 3650)) throw fail(400, 'expiresDays must be 1–3650 or null', { code: 'expires_invalid' });
     // everything that does not depend on the project first: through a grant, a foreign project and an unknown one
     // must give the same answer (role none must not probe project names)
     const env = b.env === undefined || b.env === null || b.env === '' ? undefined : str(b.env, 'env', 64);
@@ -517,7 +518,7 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
       type,
       name: str(b.name || [type, env, p?.slug].filter(Boolean).join('-'), 'name'), // = the web placeholder; the short slug, never client/project
       scopes: scopes as Scope[],
-      expiresAt: new Date(now.getTime() + days * 86_400_000),
+      ...(days !== null ? { expiresAt: new Date(now.getTime() + days * 86_400_000) } : {}),
       createdByUserId: u.id,
       ...(p ? { projectId: p.id } : {}),
       ...(env ? { env } : {}),
