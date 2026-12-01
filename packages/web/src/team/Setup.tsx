@@ -6,7 +6,7 @@ import { AuthFrame, type Edition } from './Login.js';
 import type { T } from './TeamApp.js';
 import { ErrorText, Field, btn, input } from './ui.js';
 
-export function Setup({ t, me, onDone, lang, setLang, edition }: { t: T; me: Me; onDone: () => void; lang: Lang; setLang: (l: Lang) => void; edition: Edition }) {
+export function Setup({ t, me, onDone, lang, setLang, edition }: { t: T; me: Me; onDone: () => void; lang: Lang; setLang: (l: Lang) => void; edition: Edition | null }) {
   const step = me.setupRequired[0];
   return (
     <AuthFrame t={t} lang={lang} setLang={setLang} edition={edition}>

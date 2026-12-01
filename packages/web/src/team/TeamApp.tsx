@@ -66,7 +66,9 @@ function SignedIn() {
   const [lang, setLangState] = useState<Lang>(initialLang);
   const t = useCallback<T>((key, params) => translate(lang, key, params), [lang]);
   const [me, setMe] = useState<Me | null | 'anonymous'>(null);
-  const [edition, setEdition] = useState<'community' | 'enterprise'>('community');
+  /** null until /api/v1/edition answers: no edition badge is shown before that, so an Enterprise server never flashes "Community". */
+  const [loadedEdition, setEdition] = useState<'community' | 'enterprise' | null>(null);
+  const edition = loadedEdition ?? 'community';
   /** An SSO re-authentication or link that failed comes back to the page with ?sso_error=<code>. */
   const [ssoError] = useState(() => {
     const code = new URLSearchParams(location.search).get('sso_error');
@@ -151,8 +153,8 @@ function SignedIn() {
 
   if (error) return <div className="p-10"><Message title={t('errorTitle')} text={error} /></div>;
   if (me === null) return <Loader messages={[t('loading'), t('loadingStill')]} cycle={false} className="p-10" />;
-  if (me === 'anonymous') return <Login t={t} lang={lang} setLang={setLang} onDone={loadMe} edition={edition} ssoError={ssoError} />;
-  if (me.setupRequired.length) return <Setup t={t} me={me} onDone={loadMe} lang={lang} setLang={setLang} edition={edition} />;
+  if (me === 'anonymous') return <Login t={t} lang={lang} setLang={setLang} onDone={loadMe} edition={loadedEdition} ssoError={ssoError} />;
+  if (me.setupRequired.length) return <Setup t={t} me={me} onDone={loadMe} lang={lang} setLang={setLang} edition={loadedEdition} />;
 
   const screen: Screen = { me, t, lang, go, run, edition, setEdition, notify: setNotice };
   const allowed = (permission: string) => allowedFor(me, permission);
@@ -237,7 +239,7 @@ function SignedIn() {
 
   return (
     <>
-      <Layout t={t} lang={lang} setLang={setLang} page="diff" go={() => {}} project={null} nav={nav} active={route} onNavigate={go} footer={footer} top={top} edition={edition}>
+      <Layout t={t} lang={lang} setLang={setLang} page="diff" go={() => {}} project={null} nav={nav} active={route} onNavigate={go} footer={footer} top={top} edition={loadedEdition}>
         {ssoError && <div role="alert" className="mb-5 rounded-xl border border-[#FDA29B] bg-removed-bg px-4 py-3 text-sm text-removed">{codeText(lang, { code: ssoError }, t('code_sso_failed'))}</div>}
         {notice && <NoticeBar notice={notice} t={t} onClose={() => setNotice(null)} />}
         {content}

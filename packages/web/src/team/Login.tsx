@@ -21,7 +21,7 @@ export function LangSwitch({ lang, setLang }: { lang: Lang; setLang: (l: Lang) =
 /** Two-column frame from docs/design/screenshots/Login.png. */
 export type Edition = 'community' | 'enterprise';
 
-export function AuthFrame({ t, lang, setLang, edition, children }: { t: T; lang: Lang; setLang: (l: Lang) => void; edition: Edition; children: ReactNode }) {
+export function AuthFrame({ t, lang, setLang, edition, children }: { t: T; lang: Lang; setLang: (l: Lang) => void; edition: Edition | null; children: ReactNode }) {
   return (
     <div className="flex flex-wrap min-h-screen">
       <aside className="flex-[1_1_420px] bg-navy text-white px-14 py-12 flex flex-col gap-8 box-border">
@@ -44,7 +44,7 @@ export function AuthFrame({ t, lang, setLang, edition, children }: { t: T; lang:
           ))}
         </ul>
         <div className="mt-auto flex flex-col gap-1.5 text-xs text-side-dim">
-          <span>{t('selfHosted', { edition: edition === 'enterprise' ? 'Enterprise' : 'Community' })}</span>
+          {edition && <span>{t('selfHosted', { edition: edition === 'enterprise' ? 'Enterprise' : 'Community' })}</span>}
           <LegalLinks t={t} />
         </div>
       </aside>
@@ -56,7 +56,7 @@ export function AuthFrame({ t, lang, setLang, edition, children }: { t: T; lang:
           <div className="w-full max-w-100 flex flex-col gap-5">{children}</div>
         </div>
         <div className="flex justify-center">
-          <span className="text-xs font-semibold text-renamed bg-renamed-bg rounded-full px-3 py-1">{t(edition === 'enterprise' ? 'enterpriseEdition' : 'communityEdition')}</span>
+          {edition && <span className="text-xs font-semibold text-renamed bg-renamed-bg rounded-full px-3 py-1">{t(edition === 'enterprise' ? 'enterpriseEdition' : 'communityEdition')}</span>}
         </div>
       </main>
     </div>
@@ -64,7 +64,7 @@ export function AuthFrame({ t, lang, setLang, edition, children }: { t: T; lang:
 }
 
 /** ssoError: the code an SSO round trip came back with (TeamApp takes it off the URL). */
-export function Login({ t, lang, setLang, onDone, edition, ssoError }: { t: T; lang: Lang; setLang: (l: Lang) => void; onDone: () => void; edition: Edition; ssoError?: string | null }) {
+export function Login({ t, lang, setLang, onDone, edition, ssoError }: { t: T; lang: Lang; setLang: (l: Lang) => void; onDone: () => void; edition: Edition | null; ssoError?: string | null }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');

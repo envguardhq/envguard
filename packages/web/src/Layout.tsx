@@ -71,7 +71,7 @@ export function Layout(props: {
   top?: ReactNode;
   footer?: ReactNode;
   /** Team mode: shown as a small badge next to the wordmark. */
-  edition?: 'community' | 'enterprise';
+  edition?: 'community' | 'enterprise' | null;
 }) {
   const { t, lang, setLang, page, go } = props;
   const nav: NavItem[] = props.nav ?? [
