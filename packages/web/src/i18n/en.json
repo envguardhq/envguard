@@ -1053,5 +1053,49 @@
   "moveImpactText": "Moving changes who can see the project: access granted for a client follows the new client, and deploy tokens beyond the new access are revoked.",
   "moveConfirm": "Move",
   "newCustomer": "New client",
-  "noCustomersYet": "No client yet. Add one with Create → Client and move projects to it with Move…"
+  "noCustomersYet": "No client yet. Add one with Create → Client and move projects to it with Move…",
+  "manage": "Manage",
+  "renameProject": "Rename…",
+  "renameProjectTitle": "Rename project {ref}",
+  "renameNewName": "New name",
+  "renameNewNameText": "The project will be called {ref}. Update project in .envguardrc and CI – the old name {old} stops working.",
+  "renameKeeps": "Deploy tokens, access and the vault stay.",
+  "renameConfirm": "Rename",
+  "deleteProject": "Delete…",
+  "deleteProjectTitle": "Delete project {ref} for good?",
+  "deleteImpact": "Removed: {items}",
+  "deleteManifests": {
+    "one": "{n} version",
+    "other": "{n} versions"
+  },
+  "deleteSnapshots": {
+    "one": "{n} snapshot",
+    "other": "{n} snapshots"
+  },
+  "deleteVaultValues": {
+    "one": "{n} vault value",
+    "other": "{n} vault values"
+  },
+  "deleteDeployTokens": {
+    "one": "{n} deploy token",
+    "other": "{n} deploy tokens"
+  },
+  "deletePersonalTokens": {
+    "one": "{n} personal token",
+    "other": "{n} personal tokens"
+  },
+  "deleteGrants": {
+    "one": "{n} grant",
+    "other": "{n} grants"
+  },
+  "deleteApprovals": {
+    "one": "{n} approval",
+    "other": "{n} approvals"
+  },
+  "deleteVaultWarning": "Vault values cannot be recovered – unless you have them elsewhere, they are lost.",
+  "deleteText": "Deploy tokens stop working at once, and CI using this project fails. The audit log stays.",
+  "deleteTypeName": "Type {ref} to confirm:",
+  "deleteConfirm": "Delete for good",
+  "oldNameGoesTo": "Careful: the old name {old} will then point to the project {ref}. If you still use it somewhere, sync will load another project’s values there.",
+  "auditProjectSlug": "Project name"
 }

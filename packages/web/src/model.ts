@@ -2,6 +2,7 @@
 import { compareVersions, type ChangeAction } from '@envguardhq/core';
 import type { CompareResponse, CompareRow, DiffRow, ProfileInfo, ReleaseDiffResponse } from './types.js';
 import type { Option } from './Select.js';
+import type { Key } from './i18n.js';
 
 export const v = (version: string) => (version.startsWith('v') ? version : `v${version}`);
 
@@ -219,6 +220,27 @@ export const projectRefs = (projects: { ref: string }[]): Set<string> => new Set
 
 /** Text of a move's new name: a project without a client has a bare old name, which the server keeps resolving (with a warning) while unambiguous. */
 export const moveNewNameKey = (p: { customer: unknown }) => (p.customer ? 'moveNewName' : 'moveNewNameBare') as 'moveNewName' | 'moveNewNameBare';
+
+/** The full name a project gets when its slug becomes `slug` (the client stays). */
+export const renameRef = (p: { customer: { slug: string } | null }, slug: string): string => (p.customer ? `${p.customer.slug}/${slug}` : slug);
+
+/** Delete is confirmed only by the exact full name – no trimming, no case folding. */
+export const deleteConfirmed = (typed: string, ref: string): boolean => typed === ref;
+
+/** The project remembered in the browser follows its rename; any other stays. */
+export const rememberedAfterRename = (stored: string | null, oldRef: string, newRef: string): string | null => (stored === oldRef ? newRef : stored);
+
+/** What a delete removes (`delete-preview` counts) as one line: "Zanikne: 3 verzie · …". */
+export function deleteImpactLine(
+  c: { manifests: number; snapshots: number; vaultValues: number; deployTokens: number; personalTokens: number; grants: number; approvals: number },
+  t: (key: Key, params?: Record<string, string | number>) => string,
+): string {
+  const items = [
+    t('deleteManifests', { n: c.manifests }), t('deleteSnapshots', { n: c.snapshots }), t('deleteVaultValues', { n: c.vaultValues }),
+    t('deleteDeployTokens', { n: c.deployTokens }), t('deletePersonalTokens', { n: c.personalTokens }), t('deleteGrants', { n: c.grants }), t('deleteApprovals', { n: c.approvals }),
+  ];
+  return t('deleteImpact', { items: items.join(' · ') });
+}
 
 /** A row's `project` (a full name) is among `refs`; a row without a project is not. */
 export const inProjects = (refs: ReadonlySet<string>, project: string | null): boolean => project !== null && refs.has(project);

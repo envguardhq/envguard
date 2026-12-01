@@ -284,7 +284,7 @@
   "action_user.update": "Používateľ zmenený",
   "action_project.create": "Projekt vytvorený",
   "action_project.update": "Projekt zmenený",
-  "action_project.delete": "Zmazanie projektu",
+  "action_project.delete": "Projekt zmazaný",
   "action_customer.create": "Zákazník vytvorený",
   "action_customer.update": "Zákazník premenovaný",
   "action_customer.delete": "Zákazník zmazaný",
@@ -1070,5 +1070,56 @@
   "moveImpactText": "Presun mení, kto projekt vidí: prístupy pridelené na zákazníka sa riadia novým zákazníkom a deploy tokeny nad rámec nových prístupov sa zrušia.",
   "moveConfirm": "Presunúť",
   "newCustomer": "Nový zákazník",
-  "noCustomersYet": "Zatiaľ žiadny zákazník. Založ ho cez Vytvoriť → Zákazník a projekty k nemu presuň cez Presunúť…"
+  "noCustomersYet": "Zatiaľ žiadny zákazník. Založ ho cez Vytvoriť → Zákazník a projekty k nemu presuň cez Presunúť…",
+  "manage": "Spravovať",
+  "renameProject": "Premenovať…",
+  "renameProjectTitle": "Premenovať projekt {ref}",
+  "renameNewName": "Nové meno",
+  "renameNewNameText": "Projekt sa bude volať {ref}. Upravte project v .envguardrc a v CI – staré meno {old} prestane fungovať.",
+  "renameKeeps": "Deploy tokeny, prístupy a vault zostanú.",
+  "renameConfirm": "Premenovať",
+  "deleteProject": "Zmazať…",
+  "deleteProjectTitle": "Zmazať projekt {ref} natrvalo?",
+  "deleteImpact": "Zanikne: {items}",
+  "deleteManifests": {
+    "one": "{n} verzia",
+    "few": "{n} verzie",
+    "other": "{n} verzií"
+  },
+  "deleteSnapshots": {
+    "one": "{n} snímka",
+    "few": "{n} snímky",
+    "other": "{n} snímok"
+  },
+  "deleteVaultValues": {
+    "one": "{n} hodnota vo vaulte",
+    "few": "{n} hodnoty vo vaulte",
+    "other": "{n} hodnôt vo vaulte"
+  },
+  "deleteDeployTokens": {
+    "one": "{n} deploy token",
+    "few": "{n} deploy tokeny",
+    "other": "{n} deploy tokenov"
+  },
+  "deletePersonalTokens": {
+    "one": "{n} osobný token",
+    "few": "{n} osobné tokeny",
+    "other": "{n} osobných tokenov"
+  },
+  "deleteGrants": {
+    "one": "{n} prístup",
+    "few": "{n} prístupy",
+    "other": "{n} prístupov"
+  },
+  "deleteApprovals": {
+    "one": "{n} schvaľovanie",
+    "few": "{n} schvaľovania",
+    "other": "{n} schvaľovaní"
+  },
+  "deleteVaultWarning": "Hodnoty vo vaulte sa nedajú obnoviť – ak ich nemáte inde, stratíte ich.",
+  "deleteText": "Deploy tokeny prestanú fungovať hneď, CI s týmto projektom zlyhá. Audit log zostane.",
+  "deleteTypeName": "Pre potvrdenie napíšte {ref}:",
+  "deleteConfirm": "Zmazať natrvalo",
+  "oldNameGoesTo": "Pozor: staré meno {old} potom povedie na projekt {ref}. Ak ho niekde ešte používate, sync tam načíta hodnoty iného projektu.",
+  "auditProjectSlug": "Meno projektu"
 }

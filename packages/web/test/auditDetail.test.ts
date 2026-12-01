@@ -46,6 +46,8 @@ describe('audit detail (UX-15)', () => {
 
   it('project.update: a rename, and a move between clients by name – never a raw id', () => {
     expect(auditDetail(ev('project.update', 'name', 'Shop', 'Shop backend'), sk)).toBe('Názov: Shop → Shop backend');
+    expect(auditDetail(ev('project.update', 'slug', 'shop', 'eshop'), sk)).toBe('Meno projektu: shop → eshop');
+    expect(auditDetail(ev('project.update', 'slug', 'shop', 'eshop'), en)).toBe('Project name: shop → eshop');
     expect(auditDetail(ev('project.update', 'customer', null, ACME_ID, null, 'acme'), sk, CUSTOMERS)).toBe('Zákazník: Bez zákazníka → ACME Corp');
     expect(auditDetail(ev('project.update', 'customer', ACME_ID, null), en, CUSTOMERS)).toBe('Client: ACME Corp → No client');
     // a client the reader cannot see (or one deleted since): a neutral label
@@ -55,6 +57,13 @@ describe('audit detail (UX-15)', () => {
 });
 
 describe('audit target', () => {
+  it('project.delete: the full name from key (the project row is gone); the detail does not repeat it', () => {
+    const del = { action: 'project.delete', project: null, key: 'acme/shop', env: null, targetLabel: null, customer: 'acme' };
+    expect(auditTarget(del, sk, CUSTOMERS)).toBe('acme/shop');
+    expect(auditTarget({ ...del, customer: null }, sk)).toBe('acme/shop');
+    expect(auditDetail(ev('project.delete', 'acme/shop', null, null, null, 'acme'), sk)).toBe('—');
+  });
+
   const tg = (action: string, project: string | null, customer: string | null, env: string | null = null, targetLabel: string | null = null) => ({ action, project, customer, env, targetLabel });
   it('project (and environment), a client grant names the client, the user of a grant', () => {
     expect(auditTarget(tg('sync', 'shop', 'acme', 'prod'), sk, CUSTOMERS)).toBe('shop / prod');

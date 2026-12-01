@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { checklist, checklistName, chooseProject, compareStatus, inspectorView, joinList, newOptions, pickEnvs, releaseView, searchFocusOnOpen, snapshotRows, syncSummary, targetProfile, versionChoices, withQuery, type SnapshotItem } from '../src/model.js';
+import { checklist, deleteConfirmed, deleteImpactLine, rememberedAfterRename, renameRef, checklistName, chooseProject, compareStatus, inspectorView, joinList, newOptions, pickEnvs, releaseView, searchFocusOnOpen, snapshotRows, syncSummary, targetProfile, versionChoices, withQuery, type SnapshotItem } from '../src/model.js';
+import { translate } from '../src/i18n.js';
 import type { CompareResponse, DiffRow, ReleaseDiffResponse } from '../src/types.js';
 
 const rows: DiffRow[] = [
@@ -164,5 +165,29 @@ describe('searchFocusOnOpen (UX-17)', () => {
     expect(searchFocusOnOpen(true, false)).toBe(true);
     expect(searchFocusOnOpen(true, true)).toBe(false); // touch: no on-screen keyboard until the search is tapped
     expect(searchFocusOnOpen(false, false)).toBe(false);
+  });
+});
+
+describe('renaming and deleting a project', () => {
+  it('renameRef: the full new name, with the client when there is one', () => {
+    expect(renameRef({ customer: { slug: 'acme' } }, 'eshop')).toBe('acme/eshop');
+    expect(renameRef({ customer: null }, 'eshop')).toBe('eshop');
+  });
+
+  it('deleteConfirmed: exact match, no trimming', () => {
+    expect(deleteConfirmed('acme/shop', 'acme/shop')).toBe(true);
+    for (const typed of ['acme/shop ', 'Acme/shop', 'shop', '']) expect(deleteConfirmed(typed, 'acme/shop')).toBe(false);
+  });
+
+  it('rememberedAfterRename: follows the renamed project only', () => {
+    expect(rememberedAfterRename('acme/shop', 'acme/shop', 'acme/eshop')).toBe('acme/eshop');
+    expect(rememberedAfterRename('globex/web', 'acme/shop', 'acme/eshop')).toBe('globex/web');
+    expect(rememberedAfterRename(null, 'acme/shop', 'acme/eshop')).toBeNull();
+  });
+
+  it('deleteImpactLine: every counted item with its plural, in both languages', () => {
+    const counts = { manifests: 1, snapshots: 3, vaultValues: 5, deployTokens: 2, personalTokens: 0, grants: 1, approvals: 4 };
+    expect(deleteImpactLine(counts, (k, p) => translate('sk', k, p))).toBe('Zanikne: 1 verzia · 3 snímky · 5 hodnôt vo vaulte · 2 deploy tokeny · 0 osobných tokenov · 1 prístup · 4 schvaľovania');
+    expect(deleteImpactLine(counts, (k, p) => translate('en', k, p))).toBe('Removed: 1 version · 3 snapshots · 5 vault values · 2 deploy tokens · 0 personal tokens · 1 grant · 4 approvals');
   });
 });

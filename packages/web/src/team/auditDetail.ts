@@ -31,7 +31,8 @@ const clientSlug = (e: Pick<AuditEvent, 'action' | 'project' | 'key'> & { custom
 export function auditTarget(e: Pick<AuditEvent, 'action' | 'project' | 'env' | 'targetLabel'> & { key?: string | null; customer?: string | null }, t: T, customers: CustomerNames = []): string {
   const client = clientSlug({ key: null, ...e });
   // a slug that came from `key` belongs to a deleted client: never a current client's name (a re-created slug would lend it)
-  const scope = e.project ?? (client ? `${t('customer')}: ${e.customer ? clientName(client, customers) : client}` : null);
+  // project.delete: the project row is gone, its full name is in key
+  const scope = e.project ?? (e.action === 'project.delete' ? e.key : null) ?? (client ? `${t('customer')}: ${e.customer ? clientName(client, customers) : client}` : null);
   const where = [scope, e.env].filter(Boolean).join(' / ');
   return [e.action.startsWith('grant.') ? e.targetLabel : null, where].filter(Boolean).join(' · ') || (e.targetLabel ?? '');
 }
@@ -43,11 +44,13 @@ export function auditDetail(e: Pick<AuditEvent, 'action' | 'key' | 'fromVersion'
   if (e.action === 'project.update') {
     // key name: old / new name; key customer: client ids (or null) – a name only for a client the reader sees, never the id
     if (e.key === 'name') return `${t('projectName')}: ${e.fromVersion ?? '?'} → ${e.toVersion ?? '?'}`;
+    if (e.key === 'slug') return `${t('auditProjectSlug')}: ${e.fromVersion ?? '?'} → ${e.toVersion ?? '?'}`;
     if (e.key === 'customer') {
       const client = (id: string | null) => (id === null ? t('noCustomer') : (customers.find((c) => c.id === id)?.name ?? t('auditCustomerUnknown')));
       return `${t('customer')}: ${client(e.fromVersion)} → ${client(e.toVersion)}`;
     }
   }
+  if (e.action === 'project.delete') return '—'; // the full name is the target
   if (e.action === 'user.update') {
     // key = comma-separated codes of what changed, from/to = the roles (older rows have neither)
     const parts = (e.key ?? '').split(',').filter(Boolean).map((c) =>

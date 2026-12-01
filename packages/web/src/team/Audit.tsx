@@ -36,7 +36,7 @@ const GROUPS: { id: string; label: Key; match: (a: string) => boolean }[] = [
   { id: 'login', label: 'filterLogin', match: (a) => ['login', 'login.failed', 'logout', 'reauth', 'totp.enroll', 'password.change', 'passkey.add', 'passkey.remove', 'session.revoke', 'totp.reset'].includes(a) },
   { id: 'tokens', label: 'filterTokens', match: (a) => a.startsWith('token.') || a === 'fingerprint_key.read' },
   { id: 'publish', label: 'filterPublish', match: (a) => a === 'publish' },
-  { id: 'admin', label: 'filterAdmin', match: (a) => a.startsWith('user.') || a.startsWith('grant.') || a.startsWith('customer.') || a === 'project.create' || a === 'project.update' },
+  { id: 'admin', label: 'filterAdmin', match: (a) => a.startsWith('user.') || a.startsWith('grant.') || a.startsWith('customer.') || a === 'project.create' || a === 'project.update' || a === 'project.delete' },
 ];
 const TONE: Record<string, string> = {
   publish: 'bg-renamed-bg text-renamed',
