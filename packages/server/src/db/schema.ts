@@ -89,7 +89,8 @@ export const projects = pgTable(
   (t) => [
     primaryKey({ columns: [t.organizationId, t.id] }),
     foreignKey({ columns: [t.organizationId, t.customerId], foreignColumns: [customers.organizationId, customers.id] }),
-    uniqueIndex('projects_org_slug').on(t.organizationId, t.slug),
+    // a slug is unique per client; projects without a client share one (nil) namespace
+    uniqueIndex('projects_org_customer_slug').on(t.organizationId, sql`coalesce(${t.customerId}, '00000000-0000-0000-0000-000000000000'::uuid)`, t.slug),
     index('projects_org_customer').on(t.organizationId, t.customerId),
     check('projects_slug', sql`${t.slug} ~ '^[a-z0-9][a-z0-9._-]{0,99}$'`),
     check('projects_fingerprint_key', sql`${t.fingerprintKey} ~ '^[0-9a-f]{64}$'`),

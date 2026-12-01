@@ -134,6 +134,13 @@
       "when": 1796047980704,
       "tag": "0018_customers",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796118545505,
+      "tag": "0019_project_namespaces",
+      "breakpoints": true
     }
   ]
 }
