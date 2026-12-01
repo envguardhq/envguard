@@ -218,12 +218,12 @@ describe('reading: organization-wide lists show each principal only what it may 
   const ALL = ['acme-api', 'acme-web', 'beta-app', 'internal-ops'];
   it('GET /projects, /customers, /vault, /approvals – exact contents per principal', async () => {
     const want: Record<string, { projects: string[]; customers: string[]; vault: number | string[]; approvals: string[] }> = {
-      admin: { projects: ALL, customers: ['acme', 'beta'], vault: ALL, approvals: ['release acme-web', 'vault.write acme-web', 'vault.write beta-app'] },
-      maint: { projects: ALL, customers: ['acme', 'beta'], vault: ALL, approvals: ['release acme-web', 'vault.write acme-web', 'vault.write beta-app'] },
+      admin: { projects: ALL, customers: ['acme', 'beta'], vault: ALL, approvals: ['release acme/acme-web', 'vault.write acme/acme-web', 'vault.write beta/beta-app'] },
+      maint: { projects: ALL, customers: ['acme', 'beta'], vault: ALL, approvals: ['release acme/acme-web', 'vault.write acme/acme-web', 'vault.write beta/beta-app'] },
       viewer: { projects: ALL, customers: ['acme', 'beta'], vault: 403, approvals: [] },
-      acmeOp: { projects: ['acme-api', 'acme-web'], customers: ['acme'], vault: ['acme-api', 'acme-web'], approvals: ['release acme-web'] }, // its own request only
+      acmeOp: { projects: ['acme-api', 'acme-web'], customers: ['acme'], vault: ['acme-api', 'acme-web'], approvals: ['release acme/acme-web'] }, // its own request only
       // decidable: requests of the projects it holds vault:write on – never beta-app's
-      acmeMaint: { projects: ['acme-api', 'acme-web'], customers: ['acme'], vault: ['acme-api', 'acme-web'], approvals: ['release acme-web', 'vault.write acme-web'] },
+      acmeMaint: { projects: ['acme-api', 'acme-web'], customers: ['acme'], vault: ['acme-api', 'acme-web'], approvals: ['release acme/acme-web', 'vault.write acme/acme-web'] },
       betaViewer: { projects: ['beta-app'], customers: ['beta'], vault: 403, approvals: [] },
       nobody: { projects: [], customers: [], vault: 403, approvals: [] },
     };
@@ -288,11 +288,11 @@ describe('reading: organization-wide lists show each principal only what it may 
     expect(tokCodes.filter(([path, c]) => c !== (path === '/api/v1/send' ? 'personal_token_required' : 'session_required'))).toEqual([]);
     // K sees only the deploy tokens of acme projects, never admin's token of beta-app; nobody lists none
     const list = (await w.as.acmeMaint({ method: 'GET', path: '/api/v1/tokens' })).json.tokens as { project: string }[];
-    expect(list.map((x) => x.project)).toEqual(['acme-web']);
+    expect(list.map((x) => x.project)).toEqual(['acme/acme-web']);
     // the grants a user carries to the web: exactly its own client's projects
     const me = (await w.as.acmeOp({ method: 'GET', path: '/api/v1/auth/me' })).json;
-    expect(me.grants.map((g: { project: string; customer: string }) => [g.project, g.customer])).toEqual([['acme-api', 'acme'], ['acme-web', 'acme']]);
-    expect((await w.as.betaViewer({ method: 'GET', path: '/api/v1/auth/me' })).json.grants.map((g: { project: string; customer: string | null; env: string }) => [g.project, g.customer, g.env])).toEqual([['beta-app', null, 'prod']]);
+    expect(me.grants.map((g: { project: string; customer: string }) => [g.project, g.customer])).toEqual([['acme/acme-api', 'acme'], ['acme/acme-web', 'acme']]);
+    expect((await w.as.betaViewer({ method: 'GET', path: '/api/v1/auth/me' })).json.grants.map((g: { project: string; customer: string | null; env: string }) => [g.project, g.customer, g.env])).toEqual([['beta/beta-app', null, 'prod']]);
   });
 });
 
@@ -553,7 +553,7 @@ describe('organization B never sees or touches organization A (same slugs on bot
     expect((await b('/api/v1/customers')).customers.map((c: { slug: string; name: string }) => [c.slug, c.name])).toEqual([['acme', 'Acme Org-B Holdings']]);
     expect((await b('/api/v1/users')).users.map((u: { email: string }) => u.email).sort()).toEqual(['b-admin@b.test', 'b-user@b.test']);
     expect((await b('/api/v1/sso')).providers.map((p: { slug: string }) => p.slug)).toEqual(['corp-b']);
-    expect((await b('/api/v1/tokens')).tokens.map((t: { project: string }) => t.project)).toEqual(['acme-web']);
+    expect((await b('/api/v1/tokens')).tokens.map((t: { project: string }) => t.project)).toEqual(['acme/acme-web']);
     expect(slugs({ status: 200, json: await b('/api/v1/vault') }, 'projects')).toEqual(['acme-web']);
     expect((await b('/api/v1/approvals')).approvals).toEqual([]);
     expect((await b(`/api/v1/users/${(await w.db.select({ id: users.id }).from(users).where(eq(users.email, w.bUser.email)))[0]!.id}/grants`)).grants).toEqual([]);

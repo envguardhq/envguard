@@ -141,7 +141,7 @@ export function grantRoutes(app: Hono<Env>, ctx: AppCtx) {
       const p = typeof b.project === 'string' ? await findProject(db, u.organizationId, b.project) : undefined;
       if (!p) throw fail(404, 'Project not found', { code: 'project_not_found' });
       on = { projectId: p.id };
-      out = { project: p.slug };
+      out = { project: p.ref };
     } else {
       const cu = typeof b.customer === 'string' ? await findCustomer(db, u.organizationId, b.customer) : undefined;
       if (!cu) throw fail(404, 'Customer not found', { code: 'customer_not_found' });

@@ -10,6 +10,7 @@ import { compareVersions, parseManifest, resolveSpec, validateValue, validateVal
 import { customers, manifests, projects, snapshots, users, vaultValues } from '../db/schema.js';
 import { fail, type AppCtx, type Ctx, type Env, type ProjectAccess } from '../http.js';
 import { ANY_ENV, visibleProjectIds } from '../access.js';
+import { projectRefSql } from '../admin.js';
 import { ROLE_PERMISSIONS } from '../auth.js';
 import { PATH, type Vault } from '../vault/vault.js';
 import type { SnapshotItem } from './snapshots.js';
@@ -73,7 +74,7 @@ export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
     const visible = await visibleProjectIds(db, u, ctx.edition().edition === 'enterprise');
     const ps = (
       await db
-        .select({ id: projects.id, slug: projects.slug, enabledAt: projects.vaultEnabledAt, customer: customers.slug })
+        .select({ id: projects.id, slug: projects.slug, ref: projectRefSql, enabledAt: projects.vaultEnabledAt, customer: customers.slug })
         .from(projects)
         .leftJoin(customers, and(eq(customers.organizationId, projects.organizationId), eq(customers.id, projects.customerId)))
         .where(eq(projects.organizationId, u.organizationId))
@@ -87,7 +88,7 @@ export function vaultRoutes(app: Hono<Env>, ctx: AppCtx, vault: Vault) {
       confirmedAt: s.config?.confirmedAt ?? null,
       lastRecoveryTestAt: s.config?.lastRecoveryTestAt ?? null,
       encryption: 'XChaCha20-Poly1305 (libsodium)',
-      projects: ps.map((p) => ({ slug: p.slug, enabled: p.enabledAt !== null, customer: p.customer })),
+      projects: ps.map((p) => ({ slug: p.slug, ref: p.ref, enabled: p.enabledAt !== null, customer: p.customer })),
     });
   });
 

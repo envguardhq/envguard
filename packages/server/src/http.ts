@@ -40,6 +40,11 @@ export type AuditInput = Omit<typeof auditEvents.$inferInsert, 'organizationId' 
 export interface ProjectAccess {
   id: string;
   slug: string;
+  /** The full name `<client>/<project>` (bare slug without a client). */
+  ref: string;
+  customerId: string | null;
+  /** Found by the bare slug of a client project (the old name). */
+  viaAlias: boolean;
   organizationId: string;
   principal: Principal;
   /** The permission in `env` of this project (global role, token scopes or a grant). */

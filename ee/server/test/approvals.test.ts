@@ -343,16 +343,17 @@ describe('four-eyes: customers', () => {
   it('role none lists only granted projects and customers (approvals)', async () => {
     const w = await clients();
     const r = await w.b.n.req('GET', '/api/v1/approvals');
-    expect(projectsOf(r)).toEqual(['shop']);
+    expect(projectsOf(r)).toEqual(['acme/shop']);
     for (const s of ['beta-app', 'Beta s.r.o.']) expect(JSON.stringify(r.json)).not.toContain(s);
     expect(projectsOf(await w.b.n.req('GET', '/api/v1/approvals?customer=beta'))).toEqual([]);
   });
 
   it('audit and approvals filter by customer (approvals)', async () => {
     const w = await clients();
-    expect(projectsOf(await w.b.a.req('GET', '/api/v1/approvals')).sort()).toEqual(['beta-app', 'shop']);
-    expect(projectsOf(await w.b.a.req('GET', '/api/v1/approvals?customer=acme'))).toEqual(['shop']);
-    expect(projectsOf(await w.b.a.req('GET', '/api/v1/approvals?customer=beta'))).toEqual(['beta-app']);
+    // the project by its full name (client/project)
+    expect(projectsOf(await w.b.a.req('GET', '/api/v1/approvals')).sort()).toEqual(['acme/shop', 'beta/beta-app']);
+    expect(projectsOf(await w.b.a.req('GET', '/api/v1/approvals?customer=acme'))).toEqual(['acme/shop']);
+    expect(projectsOf(await w.b.a.req('GET', '/api/v1/approvals?customer=beta'))).toEqual(['beta/beta-app']);
     // an unknown customer is an empty list, not a 404: no probing for customer names
     expect(await w.b.a.req('GET', '/api/v1/approvals?customer=nope')).toMatchObject({ status: 200, json: { approvals: [] } });
   });

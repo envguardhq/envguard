@@ -2,11 +2,11 @@
 import { and, count, desc, eq, gte, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { ROLE_PERMISSIONS, hashPassword, removePasskeys, revokeSessions, ssoEnforced, ssoRequired, temporaryPassword } from '../auth.js';
-import { createProject, findCustomer, findProject } from '../admin.js';
+import { assertBareNameFree, createProject, findCustomer, findProject, projectRefSql, resolveProject } from '../admin.js';
 import { AUDIT_ACTIONS, ROLES, SCOPES, auditEvents, customers, manifests, passkeys, projects, sessions, snapshots, tokens, users, vaultValues, type Role, type Scope } from '../db/schema.js';
 import { ENV, UUID, fail, isUniqueViolation, type AppCtx, type Ctx, type Env } from '../http.js';
 import { createToken, type TokenType } from '../tokens.js';
-import { compareVersions } from '@envguardhq/core';
+import { compareVersions, formatProjectRef } from '@envguardhq/core';
 import { VERSION } from '../version.js';
 import { auditRetentionDays } from '../edition.js';
 import { ANY_ENV, effectivePermissions, grantAllows, visibleProjectIds, type Grant } from '../access.js';
@@ -71,14 +71,16 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
       .where(and(...where))
       .orderBy(desc(auditEvents.occurredAt), desc(auditEvents.id))
       .limit(limit);
-    // readable names for the web: users by e-mail, tokens by name, projects by slug
+    // readable names for the web: users by e-mail, tokens by name, projects by full name (client/project)
     const ids = [...new Set(events.flatMap((e) => [e.actorId, e.targetId]).filter((x): x is string => !!x))];
     const pids = [...new Set(events.map((e) => e.projectId).filter((x): x is string => !!x))];
     const cids = withCustomer ? [...new Set(events.map((e) => e.customerId).filter((x): x is string => !!x))] : [];
     const [us, ts, ps, cs] = await Promise.all([
       ids.length ? db.select({ id: users.id, label: users.email }).from(users).where(and(eq(users.organizationId, organizationId), inArray(users.id, ids))) : [],
       ids.length ? db.select({ id: tokens.id, label: tokens.name }).from(tokens).where(and(eq(tokens.organizationId, organizationId), inArray(tokens.id, ids))) : [],
-      pids.length ? db.select({ id: projects.id, label: projects.slug }).from(projects).where(and(eq(projects.organizationId, organizationId), inArray(projects.id, pids))) : [],
+      pids.length
+        ? db.select({ id: projects.id, label: projectRefSql }).from(projects).leftJoin(customers, and(eq(customers.organizationId, projects.organizationId), eq(customers.id, projects.customerId))).where(and(eq(projects.organizationId, organizationId), inArray(projects.id, pids)))
+        : [],
       cids.length ? db.select({ id: customers.id, label: customers.slug }).from(customers).where(and(eq(customers.organizationId, organizationId), inArray(customers.id, cids))) : [],
     ]);
     const label = new Map([...us, ...ts, ...ps, ...cs].map((r) => [r.id, r.label]));
@@ -123,23 +125,24 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     const pr = c.get('principal');
     if (pr.kind === 'user') return c.json({ kind: 'user', email: pr.user?.email, role: pr.user?.role });
     const [row] = await db
-      .select({ name: tokens.name, type: tokens.type, scopes: tokens.scopes, env: tokens.env, expiresAt: tokens.expiresAt, project: projects.slug })
+      .select({ name: tokens.name, type: tokens.type, scopes: tokens.scopes, env: tokens.env, expiresAt: tokens.expiresAt, project: projectRefSql })
       .from(tokens)
       .leftJoin(projects, and(eq(projects.organizationId, tokens.organizationId), eq(projects.id, tokens.projectId)))
+      .leftJoin(customers, and(eq(customers.organizationId, projects.organizationId), eq(customers.id, projects.customerId)))
       .where(and(eq(tokens.organizationId, pr.organizationId), eq(tokens.id, pr.id)));
     // the effective scopes: a personal token is cut to its creator's current role (SEC-01)
     return c.json({ kind: 'token', ...row, scopes: (row?.scopes ?? []).filter((s) => pr.permissions.has(s)) });
   });
 
   // --- projects --------------------------------------------------------------------------------------------------
-  /** Projects with their customer (one by slug, or all). */
-  const projectRows = (organizationId: string, slug?: string) =>
+  /** Projects with their customer (one by id – slugs repeat across clients –, or all). */
+  const projectRows = (organizationId: string, id?: string) =>
     db
-      .select({ id: projects.id, slug: projects.slug, name: projects.name, createdAt: projects.createdAt, customerId: projects.customerId, customerSlug: customers.slug, customerName: customers.name })
+      .select({ id: projects.id, slug: projects.slug, ref: projectRefSql, name: projects.name, createdAt: projects.createdAt, customerId: projects.customerId, customerSlug: customers.slug, customerName: customers.name })
       .from(projects)
       .leftJoin(customers, and(eq(customers.organizationId, projects.organizationId), eq(customers.id, projects.customerId)))
-      .where(and(eq(projects.organizationId, organizationId), ...(slug === undefined ? [] : [eq(projects.slug, slug)])))
-      .orderBy(projects.slug);
+      .where(and(eq(projects.organizationId, organizationId), ...(id === undefined ? [] : [eq(projects.id, id)])))
+      .orderBy(projects.slug, customers.slug);
   type ProjectRow = Awaited<ReturnType<typeof projectRows>>[number];
   const projectView = ({ customerSlug, customerName, ...r }: ProjectRow) => ({ ...r, customer: customerSlug === null ? null : { slug: customerSlug, name: customerName } });
 
@@ -184,10 +187,13 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     if (!SLUG.test(slug)) throw fail(400, 'slug: lowercase letters, digits, . _ - (as project in env.schema.yaml)', { code: 'slug_invalid' });
     const name = b.name === undefined ? slug : str(b.name, 'name');
     const customer = b.customer === undefined ? undefined : await customerOf(u.organizationId, b.customer);
-    if (await findProject(db, u.organizationId, slug)) throw fail(409, `Project ${slug} already exists`, { code: 'project_exists' });
-    const p = await createProject(db, { slug, name, organizationId: u.organizationId, ...(customer ? { customerId: customer.id } : {}) });
+    const ref = formatProjectRef(customer?.slug ?? null, slug);
+    if (!customer) await assertBareNameFree(db, u.organizationId, slug);
+    const p = await createProject(db, { slug, name, organizationId: u.organizationId, ...(customer ? { customerId: customer.id } : {}) }).catch((e: unknown) => {
+      throw isUniqueViolation(e) ? fail(409, `Project ${ref} already exists`, { code: 'project_exists' }) : e;
+    });
     await ctx.audit({ organizationId: u.organizationId, ...ctx.actor(c), action: 'project.create', projectId: p.id, customerId: customer?.id ?? null });
-    return c.json({ slug, name, customer: customer ? { slug: customer.slug, name: customer.name } : null }, 201);
+    return c.json({ slug, ref, name, customer: customer ? { slug: customer.slug, name: customer.name } : null }, 201);
   });
 
   /** A customer by slug from the body (404 when unknown); null = no customer. */
@@ -198,28 +204,58 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
     return cu;
   };
 
+  /** The project of :p by its full name, for a caller with global project:create (sees every project): 404 / 409 ambiguous. */
+  const projectOf = async (c: Ctx, organizationId: string) => {
+    const ref = c.req.param('p') ?? '';
+    const found = await resolveProject(db, organizationId, ref);
+    if (found === 'ambiguous') throw fail(409, `Project ${ref} exists for several clients; use <client>/${ref}`, { code: 'project_ambiguous' });
+    const [p] = found ? await projectRows(organizationId, found.id) : [];
+    if (!p) throw fail(404, 'Project not found', { code: 'project_not_found' });
+    c.header('EnvGuard-Project', p.ref);
+    return p;
+  };
+
+  /** The name a project would have under another customer (or none) – 409 when it is taken there. */
+  const assertMoveFree = async (organizationId: string, p: { id: string; slug: string }, to: { slug: string } | null) => {
+    const newRef = formatProjectRef(to?.slug ?? null, p.slug);
+    const there = await resolveProject(db, organizationId, newRef);
+    if (there && there !== 'ambiguous' && !there.viaAlias && there.id !== p.id) throw fail(409, `Project ${newRef} already exists`, { code: 'project_exists' });
+    if (!to) await assertBareNameFree(db, organizationId, p.slug, p.id);
+    return newRef;
+  };
+
   /**
    * What a move to ?customer=<slug> ('' or absent = no customer) would change: counts only, nothing written. The caller
    * has global project:create (sees every project and customer), so an unknown customer may say so.
    */
   app.get('/api/v1/projects/:p/move-preview', async (c) => {
     const u = ctx.user(c, 'project:create');
-    const [p] = await projectRows(u.organizationId, c.req.param('p'));
-    if (!p) throw fail(404, 'Project not found', { code: 'project_not_found' });
-    const to = (await customerOf(u.organizationId, c.req.query('customer') || null))?.id ?? null;
-    return c.json(to === p.customerId ? { gain: 0, lose: 0, tokens: 0 } : await ctx.previewProjectMove(u.organizationId, p.id, to));
+    const p = await projectOf(c, u.organizationId);
+    const to = await customerOf(u.organizationId, c.req.query('customer') || null);
+    if ((to?.id ?? null) === p.customerId) return c.json({ gain: 0, lose: 0, tokens: 0, newRef: p.ref });
+    const newRef = await assertMoveFree(u.organizationId, p, to);
+    return c.json({ ...(await ctx.previewProjectMove(u.organizationId, p.id, to?.id ?? null)), newRef });
   });
 
   /** Rename a project or move it to another customer (or none) – a move changes who sees it: fresh 2FA first. */
   app.patch('/api/v1/projects/:p', async (c) => {
     const u = ctx.user(c, 'project:create');
     const b = await body(c);
-    const [p] = await projectRows(u.organizationId, c.req.param('p'));
-    if (!p) throw fail(404, 'Project not found', { code: 'project_not_found' });
+    const p = await projectOf(c, u.organizationId);
     const name = b.name === undefined ? p.name : str(b.name, 'name');
-    const customerId = b.customer === undefined ? p.customerId : ((await customerOf(u.organizationId, b.customer))?.id ?? null);
-    if (customerId !== p.customerId) ctx.requireReauth(c);
-    await db.update(projects).set({ name, customerId }).where(and(eq(projects.organizationId, u.organizationId), eq(projects.id, p.id)));
+    const to = b.customer === undefined ? undefined : await customerOf(u.organizationId, b.customer);
+    const customerId = to === undefined ? p.customerId : (to?.id ?? null);
+    if (customerId !== p.customerId) {
+      ctx.requireReauth(c);
+      await assertMoveFree(u.organizationId, p, to ?? null);
+    }
+    await db
+      .update(projects)
+      .set({ name, customerId })
+      .where(and(eq(projects.organizationId, u.organizationId), eq(projects.id, p.id)))
+      .catch((e: unknown) => {
+        throw isUniqueViolation(e) ? fail(409, `Project ${p.slug} already exists in the target client`, { code: 'project_exists' }) : e;
+      });
     const audit = { organizationId: u.organizationId, ...ctx.actor(c), action: 'project.update', projectId: p.id } as const;
     if (name !== p.name) await ctx.audit({ ...audit, key: 'name', fromVersion: p.name, toVersion: name });
     if (customerId !== p.customerId) {
@@ -227,9 +263,10 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
       await ctx.audit({ ...audit, customerId, key: 'customer', fromVersion: p.customerId, toVersion: customerId });
       await ctx.projectAccessChanged(c, u.organizationId, p.id, p.customerId);
     }
-    const [r] = await projectRows(u.organizationId, p.slug);
-    const { slug, name: n, customer } = projectView(r as ProjectRow);
-    return c.json({ slug, name: n, customer });
+    const [r] = await projectRows(u.organizationId, p.id);
+    const { slug, ref, name: n, customer } = projectView(r as ProjectRow);
+    c.header('EnvGuard-Project', ref); // the new name after a move
+    return c.json({ slug, ref, name: n, customer });
   });
 
   // --- users -----------------------------------------------------------------------------------------------------
@@ -362,7 +399,7 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
         type: tokens.type,
         name: tokens.name,
         scopes: tokens.scopes,
-        project: projects.slug,
+        project: projectRefSql,
         env: tokens.env,
         expiresAt: tokens.expiresAt,
         lastUsedAt: tokens.lastUsedAt,
@@ -372,6 +409,7 @@ export function manageRoutes(app: Hono<Env>, ctx: AppCtx) {
       })
       .from(tokens)
       .leftJoin(projects, and(eq(projects.organizationId, tokens.organizationId), eq(projects.id, tokens.projectId)))
+      .leftJoin(customers, and(eq(customers.organizationId, projects.organizationId), eq(customers.id, projects.customerId)))
       .leftJoin(users, and(eq(users.organizationId, tokens.organizationId), eq(users.id, tokens.createdByUserId)))
       .where(eq(tokens.organizationId, u.organizationId))
       .orderBy(desc(tokens.createdAt));

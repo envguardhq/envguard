@@ -9,7 +9,7 @@ import { and, desc, eq, gt, isNotNull, lte, or, sql } from 'drizzle-orm';
 import type { Hono } from 'hono';
 import { isVersion, parseManifest } from '@envguardhq/core';
 import {
-  ENV, ROLE_PERMISSIONS, UUID, approvalRequests, customers, fail, grantAllows, loadGrants, manifests, organizations, projects, tokens, users, uuidv7,
+  ENV, ROLE_PERMISSIONS, UUID, approvalRequests, customers, fail, grantAllows, loadGrants, manifests, organizations, projectRefSql, projects, tokens, users, uuidv7,
   type AppCtx, type Ctx, type Env, type Intercepted,
 } from '@envguardhq/server';
 import { requireEnterprise, requireWritable } from './guard.js';
@@ -282,7 +282,7 @@ export function approvalRoutes(app: Hono<Env>, ctx: AppCtx) {
     await purgeExpired(ctx, u.organizationId);
     const customer = c.req.query('customer');
     const rows = await db
-      .select({ r: approvalRequests, project: projects.slug, requester: users.email, token: tokens.name })
+      .select({ r: approvalRequests, project: projectRefSql, requester: users.email, token: tokens.name })
       .from(approvalRequests)
       .leftJoin(projects, and(eq(projects.organizationId, approvalRequests.organizationId), eq(projects.id, approvalRequests.projectId)))
       .leftJoin(users, and(eq(users.organizationId, approvalRequests.organizationId), eq(users.id, approvalRequests.requestedByUserId)))

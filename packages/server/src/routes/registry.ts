@@ -35,7 +35,8 @@ export function registryRoutes(app: Hono<Env>, ctx: AppCtx) {
     } catch (e) {
       throw fail(400, (e as Error).message, { code: 'manifest_invalid' });
     }
-    if (m.project !== p.slug) throw fail(400, `Manifest is for project ${JSON.stringify(m.project)}, not ${p.slug}`, { code: 'manifest_wrong_project' });
+    // the :p path decides the project; a manifest named by the bare slug (before clients) stays valid
+    if (m.project !== p.ref && m.project !== p.slug) throw fail(400, `Manifest is for project ${JSON.stringify(m.project)}, not ${p.ref}`, { code: 'manifest_wrong_project' });
 
     const at = ctx.now();
     await ctx.prepareAudit(at);

@@ -1,7 +1,7 @@
 /** Setup operations used by `envguard-server create-project` / `create-token` (before users and the admin UI exist). */
 import { randomBytes } from 'node:crypto';
 import { parseProjectRef } from '@envguardhq/core';
-import { and, asc, eq, isNotNull, sql } from 'drizzle-orm';
+import { and, asc, eq, isNotNull, ne, sql } from 'drizzle-orm';
 import type { Db } from './db/client.js';
 import { customers, organizations, projects } from './db/schema.js';
 import { fail } from './http.js';
@@ -63,12 +63,12 @@ export async function findProject(db: Db, organizationId: string, ref: string): 
   return p === 'ambiguous' ? undefined : p;
 }
 
-/** A project without a client may not take a slug client projects use (the bare name is their alias). */
-export async function assertBareNameFree(db: Db, organizationId: string, slug: string): Promise<void> {
+/** A project without a client may not take a slug client projects use (the bare name is their alias); a moved project does not block itself. */
+export async function assertBareNameFree(db: Db, organizationId: string, slug: string, exceptProjectId?: string): Promise<void> {
   const [row] = await db
     .select({ id: projects.id })
     .from(projects)
-    .where(and(eq(projects.organizationId, organizationId), eq(projects.slug, slug), isNotNull(projects.customerId)))
+    .where(and(eq(projects.organizationId, organizationId), eq(projects.slug, slug), isNotNull(projects.customerId), ...(exceptProjectId ? [ne(projects.id, exceptProjectId)] : [])))
     .limit(1);
   if (row) throw fail(409, `${slug} is used by client projects; pick another name or a client`, { code: 'project_name_taken_by_alias' });
 }

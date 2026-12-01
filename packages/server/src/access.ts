@@ -4,7 +4,8 @@
  * (role_grants) for one project, one environment or a whole customer (all its projects, also later ones); a grant only
  * ever adds to the global role. Some permissions exist only globally.
  */
-import { and, eq, or } from 'drizzle-orm';
+import { and, eq, or, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import { ROLE_PERMISSIONS, type Principal } from './auth.js';
 import type { Db } from './db/client.js';
 import { customers, projects, roleGrants, type GrantRole } from './db/schema.js';
@@ -60,12 +61,19 @@ export async function loadGrants(db: Db, organizationId: string, userId: string,
   return rows as Grant[];
 }
 
+/** The project's own client (the plain `customers` join below is the grant's client). */
+const projectCustomer = alias(customers, 'project_customer');
+const projectCustomerJoin = and(eq(projectCustomer.organizationId, projects.organizationId), eq(projectCustomer.id, projects.customerId));
+/** The project's full name `<client>/<project>`; null without a project (a customer grant as stored). */
+const projectRef = sql<string | null>`coalesce(${projectCustomer.slug} || '/', '') || ${projects.slug}`;
+
 /** Grants with project (and customer) slugs, customer grants expanded – for /auth/me and the web. */
 export async function grantsWithSlugs(db: Db, organizationId: string, userId: string) {
   return db
-    .select({ id: roleGrants.id, project: projects.slug, customer: customers.slug, env: roleGrants.env, role: roleGrants.role })
+    .select({ id: roleGrants.id, project: projectRef, customer: customers.slug, env: roleGrants.env, role: roleGrants.role })
     .from(roleGrants)
     .innerJoin(projects, projectJoin)
+    .leftJoin(projectCustomer, projectCustomerJoin)
     .leftJoin(customers, and(eq(customers.organizationId, roleGrants.organizationId), eq(customers.id, roleGrants.customerId)))
     .where(and(eq(roleGrants.organizationId, organizationId), eq(roleGrants.userId, userId)))
     .orderBy(projects.slug, roleGrants.env);
@@ -74,9 +82,10 @@ export async function grantsWithSlugs(db: Db, organizationId: string, userId: st
 /** The grants as stored (a customer grant stays one row) – for the grants panel. */
 export async function grantRows(db: Db, organizationId: string, userId: string) {
   return db
-    .select({ id: roleGrants.id, project: projects.slug, customer: customers.slug, env: roleGrants.env, role: roleGrants.role, source: roleGrants.source })
+    .select({ id: roleGrants.id, project: projectRef, customer: customers.slug, env: roleGrants.env, role: roleGrants.role, source: roleGrants.source })
     .from(roleGrants)
     .leftJoin(projects, and(eq(projects.organizationId, roleGrants.organizationId), eq(projects.id, roleGrants.projectId)))
+    .leftJoin(projectCustomer, projectCustomerJoin)
     .leftJoin(customers, and(eq(customers.organizationId, roleGrants.organizationId), eq(customers.id, roleGrants.customerId)))
     .where(and(eq(roleGrants.organizationId, organizationId), eq(roleGrants.userId, userId)))
     .orderBy(projects.slug, customers.slug, roleGrants.env);

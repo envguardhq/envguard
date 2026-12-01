@@ -78,11 +78,11 @@ describe('customer grants', () => {
     expect((await w.b.req('GET', '/api/v1/projects/shop/manifests')).status).toBe(403);
   });
 
-  it('auth/me carries the expanded grants with the project slug; visibleProjectIds lists the customer projects', async () => {
+  it('auth/me carries the expanded grants with the full project name; visibleProjectIds lists the customer projects', async () => {
     const w = await world();
     await w.grant('viewer');
     const me = await w.b.req('GET', '/api/v1/auth/me');
-    expect(me.json.grants).toMatchObject([{ project: 'shop', customer: 'acme', env: null, role: 'viewer' }]);
+    expect(me.json.grants).toMatchObject([{ project: 'acme/shop', customer: 'acme', env: null, role: 'viewer' }]);
     expect(await loadGrants(w.db, w.org, w.userId)).toMatchObject([{ projectId: w.shop.id, customerId: w.customerId, source: 'manual' }]);
     const principal = { kind: 'user' as const, organizationId: w.org, id: w.userId, permissions: new Set<string>(), projectId: null, env: null };
     expect(await visibleProjectIds(w.db, principal, true)).toEqual(new Set([w.shop.id]));
@@ -190,7 +190,7 @@ describe('customers API', () => {
     const cs = await w.b.req('GET', '/api/v1/customers');
     expect(cs.json.customers).toEqual([{ id: expect.any(String), slug: 'acme', name: 'ACME', projects: 1 }, { id: (g as { id: string }).id, slug: 'gamma', name: 'Gamma', projects: 0 }]); // the id: names for client ids in the audit
     const v = await w.b.req('GET', '/api/v1/vault');
-    expect(v.json.projects).toEqual([{ slug: 'shop', enabled: false, customer: 'acme' }]);
+    expect(v.json.projects).toEqual([{ slug: 'shop', ref: 'acme/shop', enabled: false, customer: 'acme' }]);
     for (const r of [ps, cs, v]) for (const s of ['beta-app', 'Beta s.r.o.', 'blog']) expect(JSON.stringify(r.json)).not.toContain(s);
   });
 
@@ -233,20 +233,23 @@ describe('customers API', () => {
     await m.req('POST', '/api/v1/projects', { slug: 'p-loose' });
     await m.req('PATCH', '/api/v1/customers/acme', { name: 'ACME Corp' });
     const r = await m.req('GET', '/api/v1/audit?customer=acme');
-    expect(r.json.events.map((e: { action: string; project: string | null }) => [e.action, e.project])).toEqual([['customer.update', null], ['project.create', 'p-acme']]);
+    expect(r.json.events.map((e: { action: string; project: string | null }) => [e.action, e.project])).toEqual([['customer.update', null], ['project.create', 'acme/p-acme']]);
     expect((await m.req('GET', '/api/v1/audit?customer=nope')).json.code).toBe('customer_not_found');
     // approvals (Enterprise route): ee/server/test/approvals.test.ts
   });
 
-  it('the org-wide audit names the customer; the project audit never does', async () => {
+  it('the org-wide audit names the customer; the project audit names only the project (by its current full name), never a former client', async () => {
     const w = await world();
+    await beta(w);
     const m = await w.as('maintainer');
     await m.reauth();
     await m.req('PATCH', '/api/v1/projects/blog', { customer: 'acme' });
+    await m.req('PATCH', '/api/v1/projects/acme%2Fblog', { customer: 'beta' });
     const all = (await m.req('GET', '/api/v1/audit?action=project.update')).json.events;
-    expect(all.map((e: { project: string; customer: string | null }) => [e.project, e.customer])).toEqual([['blog', 'acme']]);
-    const own = (await m.req('GET', '/api/v1/projects/blog/audit')).json.events;
-    expect(own).toHaveLength(1);
+    expect(all.map((e: { project: string; customer: string | null }) => [e.project, e.customer])).toEqual([['beta/blog', 'beta'], ['beta/blog', 'acme']]);
+    const own = (await m.req('GET', '/api/v1/projects/beta%2Fblog/audit')).json.events;
+    expect(own).toHaveLength(2);
+    expect(own.map((e: { project: string }) => e.project)).toEqual(['beta/blog', 'beta/blog']);
     expect('customer' in own[0]).toBe(false);
     expect(JSON.stringify(own)).not.toContain('acme');
   });
@@ -303,12 +306,12 @@ describe('moving a project to another client', () => {
     const betaId = await beta(w);
     const m = await w.as('maintainer');
     const before = await w.db.select().from(auditEvents);
-    expect((await m.req('GET', '/api/v1/projects/shop/move-preview?customer=beta')).json).toEqual({ gain: 2, lose: 1, tokens: 3 });
-    expect((await m.req('GET', '/api/v1/projects/shop/move-preview?customer=')).json).toEqual({ gain: 2, lose: 1, tokens: 3 });
-    expect((await m.req('GET', '/api/v1/projects/shop/move-preview')).json).toEqual({ gain: 2, lose: 1, tokens: 3 }); // no parameter = no client
+    expect((await m.req('GET', '/api/v1/projects/shop/move-preview?customer=beta')).json).toEqual({ gain: 2, lose: 1, tokens: 3, newRef: 'beta/shop' });
+    expect((await m.req('GET', '/api/v1/projects/shop/move-preview?customer=')).json).toEqual({ gain: 2, lose: 1, tokens: 3, newRef: 'shop' });
+    expect((await m.req('GET', '/api/v1/projects/shop/move-preview')).json).toEqual({ gain: 2, lose: 1, tokens: 3, newRef: 'shop' }); // no parameter = no client
     expect(calls).toEqual([[w.org, w.shop.id, betaId], [w.org, w.shop.id, null], [w.org, w.shop.id, null]]);
-    expect((await m.req('GET', '/api/v1/projects/shop/move-preview?customer=acme')).json).toEqual({ gain: 0, lose: 0, tokens: 0 }); // already there
-    expect((await m.req('GET', '/api/v1/projects/blog/move-preview?customer=')).json).toEqual({ gain: 0, lose: 0, tokens: 0 });
+    expect((await m.req('GET', '/api/v1/projects/shop/move-preview?customer=acme')).json).toEqual({ gain: 0, lose: 0, tokens: 0, newRef: 'acme/shop' }); // already there
+    expect((await m.req('GET', '/api/v1/projects/blog/move-preview?customer=')).json).toEqual({ gain: 0, lose: 0, tokens: 0, newRef: 'blog' });
     expect(calls).toHaveLength(3);
     expect(await m.req('GET', '/api/v1/projects/shop/move-preview?customer=nope')).toMatchObject({ status: 404, json: { code: 'customer_not_found' } });
     expect(await m.req('GET', '/api/v1/projects/nope/move-preview?customer=beta')).toMatchObject({ status: 404, json: { code: 'project_not_found' } });

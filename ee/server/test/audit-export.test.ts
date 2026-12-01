@@ -1,9 +1,10 @@
 import { createHmac } from 'node:crypto';
 import sodium from 'libsodium-wrappers';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { eq } from 'drizzle-orm';
 import type { AppCtx } from '../../../packages/server/src/http.js';
 import type { ServerExtension } from '../../../packages/server/src/edition.js';
-import { auditExports, customers, roleGrants, users } from '../../../packages/server/src/db/schema.js';
+import { auditExports, customers, projects, roleGrants, users } from '../../../packages/server/src/db/schema.js';
 import { setup } from '../../../packages/server/test/helpers.js';
 import { admin, browser, code } from '../../../packages/server/test/session.js';
 import { auditExportRoutes, deliverAuditExports, forbiddenAddress, signature } from '../src/audit-export.js';
@@ -104,10 +105,14 @@ describe('audit export (SIEM webhook)', () => {
     await w.ctx().prepareAudit(at);
     await w.ctx().audit({ organizationId: w.org, actorType: 'user', actorId: null, action: 'grant.set', customerId: cu!.id, toVersion: 'viewer', occurredAt: at });
     await w.ctx().audit({ organizationId: w.org, actorType: 'user', actorId: null, action: 'project.create', occurredAt: at });
+    // a client project keeps its short slug in the export (customer apart) – the format does not change with client/project names
+    const shop = await w.createProject('shop', w.org);
+    await w.db.update(projects).set({ customerId: cu!.id }).where(eq(projects.id, shop.id));
+    await w.ctx().audit({ organizationId: w.org, actorType: 'user', actorId: null, action: 'publish', projectId: shop.id, customerId: cu!.id, toVersion: '1.0.0', occurredAt: at });
     w.clock.now = new Date(at.getTime() + 61_000);
-    expect(await w.deliver()).toBe(2);
-    const events = JSON.parse(w.rcv.got.at(-1)!.body).events as { action: string; customer: string | null }[];
-    expect(events.map((e) => [e.action, e.customer]).sort()).toEqual([['grant.set', 'acme'], ['project.create', null]]);
+    expect(await w.deliver()).toBe(3);
+    const events = JSON.parse(w.rcv.got.at(-1)!.body).events as { action: string; project: string | null; customer: string | null }[];
+    expect(events.map((e) => [e.action, e.project, e.customer]).sort()).toEqual([['grant.set', null, 'acme'], ['project.create', null, null], ['publish', 'shop', 'acme']]);
   });
 
   it('deleting a client: customer.delete and the grant.remove rows carry its slug in key (customer is gone by then)', async () => {
